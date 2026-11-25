@@ -31,7 +31,7 @@ def current(workspace: Path) -> dict[str, str]:
 
 def note(told: dict[str, str] | None, now: dict[str, str]) -> str:
     """For a conversation that goes on. told: what it was last told of (None: from before this was kept)."""
-    if not now or told == now:
+    if told == now or not (told or now):
         return ""
     if told is None:
         what = "Your skills may have changed since this conversation began"

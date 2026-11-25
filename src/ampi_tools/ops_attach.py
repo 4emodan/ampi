@@ -20,14 +20,14 @@ from pathlib import Path
 from typing import Any
 
 from . import ops
-from .ops import FIELDS, OPS, PRE_RESOLVE, Op, Services, clean, need
+from .ops import FIELDS, OPS, PRE_RESOLVE, Op, Services, _q, clean, need
 from .todoist import ToolError
 
 log = logging.getLogger(__name__)
 
 OP = "todoist.attach"
 MAX_FILE = 10 * 1024 * 1024
-MAX_REQUEST_BYTES = 20 * 1024 * 1024  # all files of a request (MAX_REQUEST of the socket, in base64)
+MAX_REQUEST_BYTES = 12 * 1024 * 1024  # all files of a request (each needs several times its size in memory)
 MAX_FILES = 5
 MAX_STAGED = 100 * 1024 * 1024
 GRACE = 600  # seconds between taking a file in and its request being recorded
@@ -79,19 +79,28 @@ def _tokens(all_ops: list[dict]) -> list[str]:
 
 def drop(s: Services, all_ops: list[dict]) -> None:
     for token in _tokens(all_ops):
-        (_folder(s) / token).unlink(missing_ok=True)
+        try:
+            (_folder(s) / token).unlink(missing_ok=True)
+        except OSError:
+            log.exception("a kept file couldn't be removed")
 
 
-def sweep(s: Services, db: Any) -> None:
+def sweep(s: Services, approvals: Any) -> None:
     """Files of requests that were never recorded, expired or were answered."""
-    if getattr(s, "attach_dir", None) is None:
+    if getattr(s, "attach_dir", None) is None or not s.attach_dir.is_dir():
         return
+    approvals.expire()
     kept: set[str] = set()
-    for (text,) in db.execute(f"SELECT ops FROM approvals WHERE status IN ('pending', 'approved') AND ops LIKE '%\"{OP}\"%'"):
+    for (text,) in approvals.db.execute(f"SELECT ops FROM approvals WHERE status IN ('pending', 'approved') AND ops LIKE '%\"{OP}\"%'"):
         kept.update(_tokens(json.loads(text)))
     for f in _folder(s).iterdir():
-        if f.name not in kept and f.lstat().st_mtime < time.time() - GRACE:
-            f.unlink(missing_ok=True)
+        try:
+            if f.name not in kept and f.lstat().st_mtime < time.time() - GRACE:
+                f.unlink(missing_ok=True)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            log.exception("a kept file couldn't be removed")
 
 
 def _save(folder: Path, text: str) -> tuple[str, int, str]:
@@ -101,7 +110,13 @@ def _save(folder: Path, text: str) -> tuple[str, int, str]:
         raise ToolError("that file came in broken") from None
     if not 0 < len(data) <= MAX_FILE:
         raise ToolError(f"a file of at most {MAX_FILE // 1024 // 1024} MB (and not an empty one)")
-    if sum(f.lstat().st_size for f in folder.iterdir()) + len(data) > MAX_STAGED:
+    total = len(data)
+    for f in folder.iterdir():
+        try:
+            total += f.lstat().st_size
+        except OSError:
+            pass  # (removed meanwhile)
+    if total > MAX_STAGED:
         raise ToolError("too many files are already waiting for the owner; wait for their answer")
     token = secrets.token_hex(16)
     fd = os.open(folder / token, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
@@ -121,6 +136,10 @@ async def _place(s: Services, tid: str) -> dict:
 
 async def _prepare(s: Services, a: dict) -> dict:
     tid, name, path, data = need(a, "id", "name", "path", "data")
+    try:
+        (name + path).encode()
+    except UnicodeEncodeError:
+        raise ToolError("the file's name isn't text; rename it") from None
     name = re.sub(r"[/\\]", "_", clean(name))
     if not name.strip(". "):
         raise ToolError("the file needs a name")
@@ -137,9 +156,8 @@ def _size(n: int) -> str:
 
 async def _describe(s: Services, a: dict) -> str:
     r = a["resolved"]
-    lines = [f"Attach “{r['name']}” ({r['mime']}, {_size(r['size'])}) to “{clean(r['task'], 150)}” ({clean(r['project'])})"]
-    if r["path"].rsplit("/", 1)[-1] != r["name"]:
-        lines.append(f"  file: {r['path']}")
+    lines = [f"Attach to “{_q(r['task'], 150)}” (project “{_q(r['project'], 150)}”):",
+             f"  “{_q(r['name'], 150)}”, {r['mime']}, {_size(r['size'])}", f"  from “{_q(r['path'], 400)}”"]
     if r["shared"]:
         lines.append("  ⚠ SHARED project: its members will see the file and may be notified")
     return "\n".join(lines)
@@ -160,7 +178,7 @@ async def _run(s: Services, a: dict) -> str:
     if now["project_id"] != r["project_id"] or now["shared"] and not r["shared"]:
         raise ToolError("the task was moved, or its project was shared, since you were asked; nothing was uploaded")
     await s.todoist.attach(r["id"], r["name"], r["mime"], data, r["project_id"] if r["workspace"] else None)
-    return f"Attached “{r['name']}” to “{clean(now['task'], 150)}”."
+    return f"Attached “{_q(r['name'], 150)}” to “{_q(now['task'], 150)}”."
 
 
 OPS[OP] = Op(OP, True, _run, _describe, "ATTACH FILE")

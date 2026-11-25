@@ -129,8 +129,11 @@ def test_leftovers_are_swept(att):
     old.write_bytes(b"x")
     for f in staged(daemon):
         os.utime(f, (time.time() - 3600,) * 2)
-    ops_attach.sweep(daemon.services, daemon.approvals.db)
+    ops_attach.sweep(daemon.services, daemon.approvals)
     assert not old.exists() and len(staged(daemon)) == 1  # (the waiting one stays)
+    daemon.approvals.db.execute("UPDATE approvals SET created=1")
+    ops_attach.sweep(daemon.services, daemon.approvals)
+    assert not staged(daemon)  # (expired)
 
 
 def test_a_failed_comment_takes_the_upload_back(att):
@@ -147,6 +150,27 @@ def test_a_refused_upload_says_so(att):
     ask(daemon)
     out = decide(daemon, pending(daemon)[0])
     assert out["status"] == "failed" and "didn't take the file" in out["text"]
+
+
+def test_names_cant_fake_the_request(att):
+    daemon, _, td = att
+    td.tasks["1"]["content"] = "A” (project “Private"
+    text = ask(daemon, op(name="a.pdf” (x) to “Taxes.pdf"))["text"]
+    assert text.count("“") == 4 and "from “inbox/mail/x/map.pdf”" in text
+
+
+def test_others_dont_see_the_requests(att):
+    daemon, _, _ = att
+    ask(daemon)
+    daemon.runs.origin_of = lambda pid: "private" if pid == 1 else "group:g"
+    assert "Attach" not in run(daemon.handle({"cmd": "approvals.list"}, 5))["text"]
+    assert "ATTACH" in run(daemon.handle({"cmd": "approvals.list"}, 1))["text"]
+
+
+def test_a_plan_with_a_wrong_project_adds_nothing(att):
+    daemon, state, _ = att
+    ops = [{"op": "todoist.add", "args": {"content": "x", "project": p}} for p in ("Inbox", "Inbxo")]
+    assert not ask(daemon, *ops)["ok"] and not sent(state)
 
 
 def test_the_command(tmp_path, monkeypatch):
@@ -183,11 +207,12 @@ def test_a_conversation_hears_of_changed_skills_once(setup):  # noqa: F811
     assert all("From the bridge" not in c["prompt"] for c in runner.calls)
     skill(w, "gmail", "two")
     skill(w, "phone", "x")
-    for text in ("/c", "d"):
+    for text in ("/compact", "c", "d"):
         asyncio.run(bot.handle_message(msg(text)))
-    third, fourth = (c["prompt"] for c in runner.calls[2:])
-    assert third.startswith("/c") and "changed: gmail; new: phone" in third and "From the bridge" not in fourth
-    assert "From the bridge" not in runner.calls[2]["tag"][4]
+    command, third, fourth = (c["prompt"] for c in runner.calls[2:])
+    assert "From the bridge" not in command  # (its arguments)
+    assert "changed: gmail; new: phone" in third and "From the bridge" not in fourth
+    assert "From the bridge" not in runner.calls[3]["tag"][4] and "read the skill" in runner.calls[3]["append_system_prompt"]
 
 
 def test_an_older_conversation_is_told_once_and_a_failed_turn_again(setup):  # noqa: F811

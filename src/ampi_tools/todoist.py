@@ -181,10 +181,10 @@ class Todoist:
             raise ToolError("Todoist sent an unexpected reply to the upload; nothing was attached")
         keys = ("file_url", "file_name", "file_size", "file_type", "resource_type", "upload_state")
         try:
-            await self._req("POST", "/comments", body={"task_id": task_id, "content": name,
+            await self._req("POST", "/comments", body={"task_id": task_id, "content": "📎 " + re.sub(r"([\\`*_\[\]()<>~!])", r"\\\1", name),
                                                        "attachment": {k: up[k] for k in keys if up.get(k) is not None}})
         except ToolError as e:
-            if not str(e).startswith("Todoist unreachable"):  # (then it may be attached after all)
+            if not re.match(r"Todoist (unreachable|error 5|sent an unexpected)", str(e)):  # (then it may be attached after all)
                 try:
                     await self._req("DELETE", "/uploads", {"file_url": up["file_url"]})
                 except ToolError:

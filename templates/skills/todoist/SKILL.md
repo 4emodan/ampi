@@ -25,7 +25,7 @@ Filters use Todoist syntax: `today | overdue`, `7 days`, `#Inbox`, `##Work` (wit
 ```
 todoist add "Call the bank" [-p Project] [-s Section] [--due "fri 10am"] [--deadline 2026-12-01]
             [--priority p1..p4] [-l label -l label2] [-d "description"] [--parent TASK_ID]
-todoist attach TASK_ID FILE [FILE ...]   workspace files (10 MB each, at most 5): the owner approves; their own chat only
+todoist attach TASK_ID FILE [FILE ...]   workspace files (10 MB each, at most 5 and 12 MB): the owner approves; their own chat only
 todoist new-project NAME [--parent PROJECT]     todoist new-section PROJECT NAME     todoist new-label NAME
 ```
 

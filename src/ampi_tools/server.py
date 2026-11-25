@@ -390,7 +390,7 @@ class Daemon:
         if any(o["op"] == ops_attach.OP for o in ops):
             if self.approvals.pending_count() >= MAX_PENDING:
                 raise ToolError(f"{MAX_PENDING} requests are already waiting for the owner; wait for their answer")
-            ops_attach.sweep(self.services, self.approvals.db)
+            ops_attach.sweep(self.services, self.approvals)
         asked = [{"op": o["op"], "args": {k: v for k, v in o["args"].items() if k != "data"}} for o in ops]  # as they came: what they do is judged by these
         self._add_places(ops, origin)
         ops = await pre_resolve(self.services, ops)
@@ -420,6 +420,7 @@ class Daemon:
                 critical = True  # no relaxations for a run that reads strangers' text
             elif o["op"] == "todoist.add" and origin == "private":
                 # The owner's own chat: no asking for a new task, in a shared project either (unless they set it to ask).
+                await shares_with_others(self.services, o)  # (a project that doesn't exist refuses the whole request)
                 critical = critical or self.policy.critical(o["op"])
             elif self.policy.critical(o["op"]) or await shares_with_others(self.services, o):
                 critical = True
@@ -848,6 +849,10 @@ class Daemon:
                 self.send_reports()
             except Exception:
                 log.exception("reports failed")
+            try:
+                ops_attach.sweep(self.services, self.approvals)
+            except Exception:
+                log.exception("removing files nobody waits for failed")
             await asyncio.sleep(30)
 
     def _decide_activate(self, current: dict, choice: str) -> dict:
@@ -1412,7 +1417,7 @@ class Daemon:
     def _may_see(row: dict, origin: str) -> bool:
         """Social requests only for social runs (exactly), and social runs see nothing else; requests to the phone only
         for the owner's own chat (their texts say what is set there)."""
-        if origin != "private" and any(f'"op": "{k}' in (row.get("ops") or "") for k in ("phone.", "checkout.flow", "checkout.submit")):
+        if origin != "private" and any(f'"op": "{k}' in (row.get("ops") or "") for k in ("phone.", "checkout.flow", "checkout.submit", "todoist.attach")):
             return False
         return is_social_request(row) == (origin == SOCIAL_ORIGIN)
 
@@ -1621,7 +1626,6 @@ async def _serve(home: Path) -> None:
         daemon = Daemon(services, approvals, policy, systemd_main_pid_check(unit), keeper=Keeper(home / "watch.sqlite3"),
                         permissions=Permissions(home / "permissions.sqlite3"),
                         web=web_sessions.WebSessions(web_sessions.home_url(home / "config.toml")))
-        ops_attach.sweep(services, approvals.db)
         if daemon.web.url:
             certs = asyncio.create_task(web_sessions.watch_cert(daemon.web.url, store.notice))  # noqa: F841
         reporter = asyncio.create_task(daemon.keep_reporting())  # noqa: F841

@@ -210,7 +210,7 @@ def validate(ops: Any) -> list[dict]:
         for key, value in raw.items():
             if value is None:
                 continue
-            if key not in FIELDS:
+            if key not in FIELDS or key in ("data", "path") and o["op"] != "todoist.attach":
                 raise ToolError(f"{o['op']}: unknown argument {key!r}")
             try:
                 args[key] = FIELDS[key](value)

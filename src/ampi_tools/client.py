@@ -193,7 +193,10 @@ def todoist_ops(a: argparse.Namespace) -> list[dict]:
     if c == "comment":
         return [{"op": "todoist.comment", "args": {"id": a.id, "text": a.text}}]
     if c == "attach":
-        return [{"op": "todoist.attach", "args": {"id": a.id, **attachment(f)}} for f in dict.fromkeys(a.files)]
+        files = list(dict.fromkeys(a.files))
+        if len(files) > 5 or sum(workspace_path(f, 10 * 1024 * 1024).stat().st_size for f in files) > 12 * 1024 * 1024:
+            raise SystemExit("todoist: at most 5 files and 12 MB at once")
+        return [{"op": "todoist.attach", "args": {"id": a.id, **attachment(f)}} for f in files]
     if c == "new-project":
         return [{"op": "todoist.add_project", "args": {"name": a.name, "project": a.parent}}]
     if c == "new-section":
