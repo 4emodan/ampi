@@ -44,9 +44,9 @@ OUTSIDE_TOOLS = {"tg-read": ("Bash(tg-read:*)",), "web": ("WebSearch", "WebFetch
 CHANGES = frozenset(ws.WRITE_OPS) - {"checkout.snapshot", "checkout.open", "checkout.click", "checkout.type", "checkout.choose",
                                      "checkout.back", "checkout.close", "info.reveal", "info.collect"} | {
     "phone.notify", "phone.alarm", "phone.timer", "phone.cancel", "info.save_place", "info.revoke", "telegram.revoke",
-    "gmail.download", "signin.fill", "signin.code", "signin.session"}
+    "gmail.download", "signin.fill", "signin.code", "signin.session", "signin.connect", "signin.disconnect"}
 # Already confirmed in their own way (a fingerprint on the phone), or their result is for Ampi: no "ask each time" for these.
-NO_ASK = frozenset({"signin.fill", "signin.code", "signin.session", "gmail.download", "telegram.revoke", "info.revoke"})
+NO_ASK = frozenset({"signin.fill", "signin.code", "signin.session", "signin.disconnect", "gmail.download", "telegram.revoke", "info.revoke"})
 MAX_ROLE = 1000
 
 _SCHEMA = """
@@ -193,7 +193,7 @@ class Permissions:
         return self._own_mode(scope, op, args)
 
     def _own_mode(self, scope: str, op: str, args: dict | None = None) -> str:
-        kinds = {op.split(".", 1)[0]} | {"checkout.pay": {"payment"}, "checkout.flow": {"signin"},
+        kinds = {op.split(".", 1)[0]} | {"checkout.pay": {"payment"}, "checkout.flow": {"signin"}, "signin.connect": {"gmail", "wolt"},
                                          "checkout.fill": {"info"}}.get(op, set())
         if any(self.get(scope, f"{k}.*") == "off" for k in kinds):
             return "off"

@@ -55,7 +55,7 @@ from .maps import LATLNG_RE, Maps, latlng, zone
 from .ops_wolt import BASKET_OPS as WOLT_BASKET_OPS
 from .ops_checkout import PRIVATE_ONLY as CHECKOUT_PRIVATE, CheckoutClient, CheckoutSide, PaymentRules
 from . import ops_phone
-from . import ops_attach, ops_flow, ops_signin
+from . import ops_attach, ops_connect, ops_flow, ops_signin
 from .vault import Vault, mask_cards, mask_coords, mask_text
 from .wolt import Wolt, WoltAuth
 from .meta import INSTAGRAM, THREADS, MetaAuth, MetaClient, MetaService, RedactingFormatter, redact, register_secret
@@ -348,7 +348,7 @@ class Daemon:
         ops_phone.check_phone(ops, origin)
         ops_signin.check(ops, origin)
         ops_attach.check(ops, origin)
-        if any(o["op"].startswith(("checkout.", "signin.")) for o in ops):
+        if any(o["op"].startswith(("checkout.", "signin.")) and o["op"] not in ops_connect.BROWSERLESS for o in ops):
             await ops_flow.free(self.services)
         ops_flow.check_busy(self.services, ops)
         if any(o["op"] == "gmail.download" for o in ops):
@@ -387,6 +387,8 @@ class Daemon:
             if self.approvals.pending_count() >= MAX_PENDING:  # (again below: nothing is even looked at before this)
                 raise ToolError(f"{MAX_PENDING} requests are already waiting for the owner; wait for their answer")
             ops_phone.defer(ops, origin)
+        if ops[0]["op"] == "signin.connect" and self._pending_pay("signin.connect"):
+            raise ToolError("connecting an account is already waiting for the owner's answer")
         if any(o["op"] == ops_attach.OP for o in ops):
             if self.approvals.pending_count() >= MAX_PENDING:
                 raise ToolError(f"{MAX_PENDING} requests are already waiting for the owner; wait for their answer")
@@ -471,7 +473,8 @@ class Daemon:
             card = cards.make_card(ops, actions, who or ("Ampi, in your chat" if origin == "private" else
                                                          "an unidentified process"), OUTSIDE if who else None)
             # A phone action approved much later would do something else than meant (an alarm for tomorrow, a timer).
-            ttl = ops_phone.APPROVAL_TTL if any(o["op"] in ops_phone.WRITES for o in ops) else None
+            ttl = ops_phone.APPROVAL_TTL if any(o["op"] in ops_phone.WRITES for o in ops) else \
+                ops_connect.APPROVAL_TTL if ops[0]["op"] == "signin.connect" else None
             approval_id = self.approvals.add(ops, summary, reason, grants, meta={"origin": origin, "scope": scope, **self._where(scope)},
                                              card=card, ttl=ttl)
             for o in telegram:
@@ -1399,6 +1402,12 @@ class Daemon:
                                               (row_id,))
         self.approvals.db.commit()
 
+    def still_allowed(self, approval_id: int) -> None:
+        """For what goes on after its approval: the owner may have switched it off meanwhile."""
+        row = self.approvals.get(approval_id) or {}
+        meta = json.loads(row.get("meta") or "{}")
+        self.permissions.refuse(str(meta.get("scope") or self._scope(str(meta.get("origin") or ""))), json.loads(row.get("ops") or "[]"))
+
     def _pending_pay(self, op: str = "checkout.pay") -> bool:
         self._expire_checkout()
         rows = self.approvals.db.execute("SELECT ops FROM approvals WHERE status='pending'").fetchall()
@@ -1618,6 +1627,8 @@ async def _serve(home: Path) -> None:
         services.checkout_side = CheckoutSide(CheckoutClient(), Vault(home), load_payment_rules(home / "config.toml"))
         services.phone_client = ops_phone.PhoneClient()
         services.signin_client = ops_signin.SigninClient()
+        services.connector = ops_connect.Connector(store.notice)
+        services.wolt_client.auth.notify = store.notice
         services.flows = ops_flow.Flows(home / "flows", ops_flow.Journal(home / "flows.sqlite3"))
         approvals = Approvals(home / "approvals.sqlite3")
         for approval_id in approvals.recover():
@@ -1626,6 +1637,7 @@ async def _serve(home: Path) -> None:
         daemon = Daemon(services, approvals, policy, systemd_main_pid_check(unit), keeper=Keeper(home / "watch.sqlite3"),
                         permissions=Permissions(home / "permissions.sqlite3"),
                         web=web_sessions.WebSessions(web_sessions.home_url(home / "config.toml")))
+        services.connector.allowed = daemon.still_allowed
         if daemon.web.url:
             certs = asyncio.create_task(web_sessions.watch_cert(daemon.web.url, store.notice))  # noqa: F841
         reporter = asyncio.create_task(daemon.keep_reporting())  # noqa: F841

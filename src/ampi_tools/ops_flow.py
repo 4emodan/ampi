@@ -832,7 +832,8 @@ async def free(s: Services, tries: int = 1, sleep: Any = asyncio.sleep) -> None:
 
 def check_busy(s: Services, ops: list[dict]) -> None:
     """While a scenario uses the browser (or a session of one may still be open there), nothing else does."""
-    if s.flows is not None and s.flows.busy and any(o["op"].startswith(("checkout.", "signin.")) and o["op"] != "checkout.flows" for o in ops):
+    if s.flows is not None and s.flows.busy and any(o["op"].startswith(("checkout.", "signin.")) and o["op"] not in
+                                                  ("checkout.flows", "signin.connect", "signin.connections", "signin.disconnect") for o in ops):
         raise ToolError("a scenario is using the checkout browser right now; wait until it is done")
 
 

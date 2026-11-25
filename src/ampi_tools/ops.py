@@ -59,6 +59,7 @@ class Services:
     phone_client: Any = None  # ops_phone.PhoneClient
     signin_client: Any = None  # ops_signin.SigninClient
     flows: Any = None  # ops_flow.Flows
+    connector: Any = None  # ops_connect.Connector
     attach_dir: Path | None = None  # files waiting for the owner's answer (ops_attach)
 
     @property
@@ -1507,3 +1508,4 @@ from . import ops_phone  # noqa: E402,F401
 from . import ops_signin  # noqa: E402,F401
 from . import ops_flow  # noqa: E402,F401
 from . import ops_attach  # noqa: E402,F401
+from . import ops_connect  # noqa: E402,F401

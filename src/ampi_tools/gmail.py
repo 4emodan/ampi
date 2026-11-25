@@ -230,6 +230,9 @@ class Gmail:
         names = await self.label_names()
         return [format_summary(m, names) for m in await self.metadata(ids)]
 
+    async def address(self) -> str:
+        return str((await self._req("GET", "/profile") or {}).get("emailAddress") or "")
+
     async def message(self, mid: str) -> dict:
         return await self._req("GET", f"/messages/{mid}", {"format": "full"})
 

@@ -264,7 +264,7 @@ async def _resolve_basket(s: Services, a: dict, replace: bool) -> dict:
     venue, wanted = need(a, "venue", "items")
     w = wo(s)
     if not w.connected:
-        raise ToolError("filling a Wolt basket needs the owner's Wolt account (`ampi-tools wolt-login`); "
+        raise ToolError("filling a Wolt basket needs the owner's Wolt account (`signin connect wolt`); "
                         "until then, give the owner the venue link and the items")
     st = await w.venue_static(venue)
     v = st.get("venue") or {}

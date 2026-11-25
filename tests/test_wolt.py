@@ -277,7 +277,7 @@ def test_no_login(tmp_path):
     s = make(fake, tmp_path, logged_in=False)
     assert op(s, "wolt.venues", query="x")[0]  # lookups work
     ok, text = op(s, "wolt.orders")
-    assert not ok and "wolt-login" in text
+    assert not ok and "signin connect wolt" in text
 
 
 def test_refresh_token_rotates_and_is_saved_private(tmp_path):
@@ -296,7 +296,7 @@ def test_dead_login_says_how_to_fix(tmp_path):
     fake = FakeWolt()
     fake.refresh_ok = False
     ok, text = op(make(fake, tmp_path), "wolt.orders")
-    assert not ok and "wolt-login" in text and "R" * 40 not in text
+    assert not ok and "signin connect wolt" in text and "R" * 40 not in text
 
 
 def test_block_pauses_everything(tmp_path):

@@ -243,7 +243,8 @@ WOLT_LANGUAGE=en
 **Your account (optional):** your orders, order status, and filling your basket. **Ampi never places or pays for an
 order** (Wolt requires a device fingerprint for that, which we don't fake): it fills the basket, and you check out
 in the Wolt app. Replacing a basket you already have at that venue, or a basket requested from a group or watcher
-run, asks you first. To connect:
+run, asks you first. To connect, **tell Ampi to connect Wolt** (docs/CONNECT.md): approve, then ask wolt.com for its sign-in email and
+leave its link to Ampi. Or by hand, on the server:
 ```bash
 sudo -u ampitools -H bash -c 'set -a; . ~/env; ~/app/.venv/bin/ampi-tools wolt-login'
 ```

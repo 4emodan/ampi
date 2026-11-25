@@ -38,6 +38,7 @@ NOTES = {
     "phone.alarm": "Sets an alarm on your phone; can be undone there",
     "phone.timer": "Sets a timer on your phone; can be undone there",
     "phone.cancel": "Cancels an alarm on your phone: it won't ring",
+    "signin.connect": "Ampi's commands can use that account until you disconnect it",
     "wolt.basket": "Fills a Wolt basket; nothing is ordered",
     "wolt.basket_replace": "Replaces your Wolt basket; nothing is ordered",
 }

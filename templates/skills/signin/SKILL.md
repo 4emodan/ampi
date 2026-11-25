@@ -16,7 +16,14 @@ signin fill --user f0:3 --password f0:4 --press f0:5    sign in on the page open
 signin code --code f0:7 --press f0:8                    the one-time code the site asks for next (two-factor)
 signin session example.com                               open a site with the session the owner gives from Firefox (below)
 signin test example.com                                  only tests: the phone unlocks, nothing is sent or filled in
+signin connections                                       accounts Ampi's own commands can use (wolt), and which are connected
+signin connect wolt                                      connect one; asks the owner
+signin disconnect wolt                                   sign out there and forget it
 ```
+
+**Connecting** (the owner asked for it, or said yes when a command said it isn't connected): run `signin connect NAME`, then tell them: approve,
+open the site's sign-in page in their own browser, enter their email there, and **not** open the link in the email. The server takes it from
+the mail; they get the outcome as a message. Never look for that email or its link yourself, and don't open the site for it.
 
 1. `checkout open` the site's own sign-in page in a new session (not one that was on other sites), and take the refs of the
    user name field, the password field and the form's sign-in button from the snapshot. Press a "Log in" link or an "email"

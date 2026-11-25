@@ -44,6 +44,7 @@ suggests it.
   limited; fetch what you need, not everything. If Wolt refuses (paused), tell the owner and stop: don't try
   the browser or any other way. Wolt pages aren't opened in the browser.
 - Allergies and diets: menus may be incomplete; tell the owner to check with the venue when it matters.
+- Not connected, or the login stopped working: offer to connect it (`signin connect wolt`, see the signin skill).
 - Without the owner's Wolt login, lookups still work but `orders`, `order` and `basket` don't; then give the
   owner the venue link and the exact items to add themselves.
 

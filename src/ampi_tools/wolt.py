@@ -9,8 +9,8 @@ order, fees) and its menu, and with the owner's Wolt login: their orders and ord
 in their account. **It never places or pays for an order**: Wolt requires a fraud-check device fingerprint and
 signed fields for that, which we won't fake. The owner checks out in the Wolt app, where the basket is waiting.
 
-The login is a refresh token the owner copies from their own browser (`ampi-tools wolt-login`); Wolt rotates it
-on every use, so the newest one is saved each time (/home/ampitools/wolt-token.json, mode 600).
+The login comes from the sign-in email the owner asks Wolt for (`signin connect wolt`, ops_connect.py; or a refresh token
+they copy from their browser: `ampi-tools wolt-login`). It is a refresh token; Wolt rotates it on every use, so the newest one is saved each time (/home/ampitools/wolt-token.json, mode 600).
 """
 
 from __future__ import annotations
@@ -40,7 +40,7 @@ CONSUMER = "https://consumer-api.wolt.com"
 RESTAURANT = "https://restaurant-api.wolt.com"
 AUTH = "https://authentication.wolt.com"
 USER_AGENT = "AmpiAssistant/1.0 (personal assistant; one user)"
-NOT_LOGGED_IN = "the owner's Wolt account isn't connected (`ampi-tools wolt-login` on the server)"
+NOT_LOGGED_IN = "the owner's Wolt account isn't connected (`signin connect wolt`)"
 
 SLUG_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,120}")
 ID_RE = re.compile(r"[0-9a-f]{24}")
@@ -157,6 +157,10 @@ class Limiter:
         log.warning("Wolt refused or blocked a request; pausing for %s minutes", BACKOFF // 60)
 
 
+class WoltBlocked(ToolError):
+    """Wolt's check for bots said no."""
+
+
 class WoltAuth:
     """The owner's refresh token (rotated by Wolt on every use) and a short-lived access token."""
 
@@ -167,6 +171,8 @@ class WoltAuth:
         self._access: str | None = None
         self._expires = 0.0
         self._lock = asyncio.Lock()
+        self.notify: Any = None  # tells the owner when the login stopped working
+        self._told = ""
         register_secret(self._refresh_token())
 
     def configured(self) -> bool:
@@ -205,8 +211,11 @@ class WoltAuth:
             except httpx.TransportError as e:
                 raise ToolError(f"Wolt login service unreachable ({type(e).__name__})") from e
             if resp.status_code in (400, 401):
+                if self.notify is not None and self._told != refresh:
+                    self._told = refresh
+                    self.notify("⚠️ Wolt no longer accepts the login Ampi keeps. Tell Ampi to connect Wolt again.")
                 raise ToolError("Wolt no longer accepts the saved login (it expires, or was used elsewhere); "
-                                "run `ampi-tools wolt-login` again")
+                                "connect it again: `signin connect wolt`")
             if resp.status_code != 200:
                 raise ToolError(f"Wolt login service answered {resp.status_code}")
             try:
@@ -218,6 +227,57 @@ class WoltAuth:
             self.save(new_refresh)  # before anything else: the old one is already invalid
             self._access, self._expires = access, time.monotonic() + max(30.0, lifetime - 60)
             return access
+
+    async def redeem(self, link_token: str) -> None:
+        """The value of a sign-in email's link becomes the kept login. Asked once: a refusal is final."""
+        async with self._lock:
+            try:
+                resp = await self._client.post(
+                    f"{self._auth_url}/v1/wauth2/access_token", timeout=TOKEN_TIMEOUT, follow_redirects=False,
+                    data={"grant_type": "email_login", "token": link_token, "audience": "wolt-com"},
+                    headers={"Accept": "application/json", "Origin": "https://wolt.com", "User-Agent": USER_AGENT})
+            except httpx.TransportError as e:
+                raise ToolError(f"Wolt's login service can't be reached ({type(e).__name__}); the link may be used up") from e
+            self._client.cookies.clear()  # (Wolt's: the login is only in the file)
+            try:
+                data = resp.json()
+            except ValueError:
+                data = None
+            data = data if isinstance(data, dict) else {}
+            if resp.status_code == 200:
+                access, refresh, lifetime = (data.get(k) for k in ("access_token", "refresh_token", "expires_in"))
+                if not isinstance(access, str) or not access or not isinstance(refresh, str) or isinstance(lifetime, bool) \
+                        or not isinstance(lifetime, (int, float)):
+                    raise ToolError("Wolt wants another step (or answered something new); that can't be done here")
+                register_secret(access)
+                self.save(refresh)
+                self._access, self._expires = access, time.monotonic() + max(30.0, float(lifetime) - 60)
+                return
+            if "access_confirmation_token" in data or data.get("error_code") == 130:
+                raise ToolError("Wolt wants a code from the phone as well; that can't be done here")
+            if looks_blocked(resp) or "captcha" in str(data.get("message") or data.get("msg") or "").lower():
+                raise WoltBlocked("Wolt didn't accept a sign-in from the server (its check for bots); nothing more is tried")
+            raise ToolError("Wolt didn't accept the link " + ("(used already, or too old?)" if resp.status_code in (400, 401, 404, 410)
+                                                              else f"(error {resp.status_code})"))
+
+    async def sign_out(self) -> bool:
+        """Forgets the login here, whatever Wolt answers. True: Wolt ended it, too."""
+        done, notify, self.notify = False, self.notify, None
+        try:
+            access, refresh = await self.token(), self._refresh_token()
+            resp = await self._client.post(
+                f"{self._auth_url}/v1/wauth2/logout", timeout=TOKEN_TIMEOUT, follow_redirects=False, json={"refresh_tokens": [refresh]},
+                headers={"Accept": "application/json", "Origin": "https://wolt.com", "User-Agent": USER_AGENT, "Authorization": f"Bearer {access}"})
+            done = resp.status_code < 300
+        except (ToolError, httpx.HTTPError):
+            pass
+        finally:
+            self.notify = notify
+        async with self._lock:
+            self._client.cookies.clear()
+            self._access, self._expires = None, 0.0
+            self.path.unlink(missing_ok=True)
+        return done
 
 
 # --- client -------------------------------------------------------------------------------------
@@ -269,7 +329,7 @@ class Wolt:
             raise ToolError(f"Wolt refused the request ({resp.status_code}); Wolt requests are paused for an hour. "
                             "Tell the owner; don't try another way.")
         if resp.status_code == 401 and account:
-            raise ToolError("Wolt rejected the login; run `ampi-tools wolt-login` again")
+            raise ToolError("Wolt rejected the login; connect it again: `signin connect wolt`")
         if resp.status_code == 404:
             raise ToolError("Wolt: not found (wrong venue or item?)")
         if resp.status_code >= 300:  # a redirect (e.g. to a login page) is not an answer either

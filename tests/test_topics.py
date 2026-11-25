@@ -69,7 +69,7 @@ def test_every_operation_is_either_a_change_or_known_not_to_be():
                                    "subscriptions", "liked", "feed", "profile", "posts", "post", "stories", "story", "inbox", "dm",
                                    "media", "insights", "replies", "link", "place", "route", "status", "weather", "venue", "venues",
                                    "menu", "item", "dishes", "order", "orders", "log", "permissions", "fields", "reveal", "collect",
-                                   "fill", "open", "click", "type", "choose", "back", "close", "snapshot", "flows", "alarms", "test"}, o
+                                   "fill", "open", "click", "type", "choose", "back", "close", "snapshot", "flows", "alarms", "test", "connections"}, o
 
 
 def test_an_approval_keeps_its_topic(topic):
