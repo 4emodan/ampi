@@ -33,6 +33,14 @@ final class LogicTest {
         return n < 0 ? "none" : Instant.ofEpochMilli(n).atZone(ZoneId.of(zone)).toOffsetDateTime().toString();
     }
 
+    static void apps() {
+        Apps.Other w = Apps.get("wolt");
+        for (String u : new String[] {"", "https://wolt.com/fi/fin/helsinki/restaurant/noodle-story"}) eq(u, true, Apps.link(w, u));
+        for (String u : new String[] {"https://wolt.com.evil.com/x", "http://wolt.com/x", "https://wolt.com/x?a=b", "https://wolt.com/a/../b", "https://wolt.com//evil.com",
+                "wolt-app://login", "https://wolt.com/me/x#y", "https://wolt.com/a\nb"}) eq(u, false, Apps.link(w, u));
+        eq("app", true, Apps.get("evil") == null);
+    }
+
     static void connectSites() {
         Sites.Site w = Sites.get("wolt");
         eq("unknown", true, Sites.get("evil") == null && Sites.get(null) == null);
@@ -242,6 +250,7 @@ final class LogicTest {
         frames();
         texts();
         connectSites();
+        apps();
         loginProblems();
         sites();
         codes();

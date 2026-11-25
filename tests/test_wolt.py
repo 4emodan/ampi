@@ -340,3 +340,31 @@ def test_wolt_auth_refuses_junk(tmp_path):
     a = WoltAuth(tmp_path / "t.json", httpx.AsyncClient())
     with pytest.raises(ToolError):
         a.save("short")
+
+
+class Phone:
+    def __init__(self, answer):
+        self.asked, self.answer = [], answer
+
+    async def call(self, req):
+        self.asked.append((req["kind"], req["body"]))
+        return {"ok": True, "answer": self.answer, "hello": {}}
+
+
+@pytest.mark.parametrize("answer,ok", [({"ok": True, "data": {}}, True), ({"ok": False, "error": "unknown_kind"}, False)])
+def test_the_phone_opens_wolt(tmp_path, answer, ok):
+    s = make(FakeWolt(), tmp_path)
+    s.phone_client = Phone(answer)
+    res = run(daemon(s, tmp_path).run(basket_req(), None, origin="private"))
+    assert res["ok"] and "✅" in res["text"] and ("opens the Wolt app" in res["text"]) == ok
+    assert ("the app on the phone is too old" in res["text"]) != ok and "https://wolt.com/fi" in res["text"]
+    ((kind, body),) = s.phone_client.asked
+    assert kind == "app.open" and body["url"] == "https://wolt.com/fi/fin/helsinki/restaurant/noodle-story-kamppi" and "Noodle" in body["text"]
+
+
+def test_a_basket_that_fails_opens_nothing(tmp_path):
+    fake = FakeWolt()
+    fake.status["/order-xp/v1/baskets"] = 500
+    s = make(fake, tmp_path)
+    s.phone_client = Phone({"ok": True, "data": {}})
+    assert not run(daemon(s, tmp_path).run(basket_req(), None, origin="private"))["ok"] and not s.phone_client.asked

@@ -6,6 +6,8 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.SystemClock;
 import android.service.notification.StatusBarNotification;
 import android.util.AtomicFile;
@@ -23,7 +25,7 @@ import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 
-/** Notifications and the list of messages. Tapping one only ever opens the app. */
+/** Notifications and the list of messages. Tapping one opens the app, or one of the apps in Apps (when it says so). */
 final class Notes {
     static final int SUMMARY = 13;
     private static final int MESSAGE = 10, CHANGE = 11, BACKUP = 12;
@@ -35,6 +37,21 @@ final class Notes {
 
     /** A message from Ampi; the same id is shown once. */
     static void message(Context c, String id, String title, String text) throws AlarmStore.Refused, IOException, JSONException {
+        message(c, id, title, text, null, null);
+    }
+
+    /** A message that opens another app, there where it is about. */
+    static void opening(Context c, String id, String title, String text, Apps.Other other, String url)
+            throws AlarmStore.Refused, IOException, JSONException {
+        PackageManager pm = c.getPackageManager();
+        Intent i = url.isEmpty() ? null : new Intent(Intent.ACTION_VIEW, Uri.parse(url)).setPackage(other.id());
+        if (i == null || i.resolveActivity(pm) == null) i = pm.getLaunchIntentForPackage(other.id());
+        if (i == null) throw new AlarmStore.Refused("no_app");
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        message(c, id, title, text, "Open " + other.title(), PendingIntent.getActivity(c, id.hashCode(), i, PendingIntent.FLAG_IMMUTABLE));
+    }
+
+    private static void message(Context c, String id, String title, String text, String actionName, PendingIntent to) throws AlarmStore.Refused, IOException, JSONException {
         NotificationManager nm = c.getSystemService(NotificationManager.class);
         synchronized (Notes.class) {
             List<Message> all = messages(c);
@@ -50,7 +67,7 @@ final class Notes {
             while (all.size() > KEEP) all.remove(0);
             save(c, all);
             trim(nm, MESSAGE, KEEP_SHOWN);
-            post(c, App.AMPI, id, MESSAGE, title, text, null, null, R.drawable.ic_ampi);
+            post(c, App.AMPI, id, MESSAGE, title, text, actionName, to, R.drawable.ic_ampi);
         }
         if (appeared(nm, id)) return;  // not under the lock: the app's screen also needs it
         synchronized (Notes.class) {
@@ -100,10 +117,11 @@ final class Notes {
                              PendingIntent action, int icon) {
         PendingIntent open = PendingIntent.getActivity(c, 0, new Intent(c, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
         Notification.Builder b = new Notification.Builder(c, channel).setSmallIcon(icon).setContentTitle(title)
-                .setContentText(text).setStyle(new Notification.BigTextStyle().bigText(text)).setContentIntent(open)
+                .setContentText(text).setStyle(new Notification.BigTextStyle().bigText(text))
+                .setContentIntent(channel.equals(App.AMPI) && action != null ? action : open)
                 .setAutoCancel(true).setVisibility(Notification.VISIBILITY_PRIVATE).setShowWhen(true)
                 .setAllowSystemGeneratedContextualActions(false);
-        if (channel.equals(App.AMPI)) b.setSubText("from Ampi");
+        if (channel.equals(App.AMPI)) b.setSubText(action == null ? "from Ampi" : "from Ampi · opens another app");
         if (!channel.equals(App.BACKUP)) grouped(c, channel, b, icon);
         if (action != null) b.addAction(new Notification.Action.Builder(null, actionName, action).setAuthenticationRequired(true).build());
         c.getSystemService(NotificationManager.class).notify(tag, id, b.build());

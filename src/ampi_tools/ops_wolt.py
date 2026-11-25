@@ -9,13 +9,17 @@ Nothing here can place or pay for an order.
 from __future__ import annotations
 
 import json
+import logging
 import re
 from typing import Any
 
+from . import ops_phone
 from .maps import latlng
 from .ops import FIELDS, OPS, PRE_RESOLVE, Op, Result, Services, _bool, need
 from .todoist import ToolError
 from .wolt import Wolt, build_basket, item_id, money, one_line, share_url, slug, text
+
+log = logging.getLogger(__name__)
 
 MAX_LINES = 20
 BASKET_OPS = {"wolt.basket", "wolt.basket_replace"}
@@ -349,7 +353,22 @@ async def wolt_basket(s: Services, a: dict) -> Result:
     if not isinstance(saved, dict) or not saved.get("id"):
         raise ToolError("Wolt didn't confirm the basket; the owner should check the Wolt app")
     return (_basket_text(r) + "\n✅ The basket is in the owner's Wolt account. Nothing is ordered or paid: they check "
-            "out in the Wolt app" + (f" ({r['url']})" if r.get("url") else "") + ", where the final total is shown.")
+            "out in the Wolt app" + (f" ({r['url']})" if r.get("url") else "") + ", where the final total is shown.\n"
+            + await _on_phone(s, r))
+
+
+async def _on_phone(s: Services, r: dict) -> str:
+    """A notification on the owner's phone that opens the Wolt app there."""
+    url = re.sub(r"[?#].*", "", r.get("url") or "").replace("https://www.", "https://")
+    try:
+        await ops_phone.ask(s, "app.open", {"app": "wolt", "title": "Your Wolt basket is ready", "url": url,
+                                            "text": f"{r['venue_name']}: items {money(r['total'], r['currency'])}. Check it and order in Wolt."})
+        return "A notification on their phone opens the Wolt app there."
+    except ToolError as e:
+        return f"(No notification on the phone: {e}. Give them the link.)"
+    except Exception:
+        log.exception("asking the phone failed")
+        return "(No notification on the phone. Give them the link.)"
 
 
 async def describe_basket(s: Services, a: dict) -> str:

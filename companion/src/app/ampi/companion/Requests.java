@@ -67,6 +67,13 @@ final class Requests {
             case "alarm.cancel":
                 Alarms.cancel(c, id, body.optString("id"));
                 return new JSONObject();
+            case "app.open": {
+                Apps.Other o = Apps.get(body.optString("app"));
+                String title = Texts.line(body.optString("title"), 80), text = Texts.lines(body.optString("text"), 1000), url = body.optString("url");
+                if (o == null || title.isEmpty() || !Apps.link(o, url)) throw new AlarmStore.Refused("bad_request");
+                Notes.opening(c, id, title, text, o, url);
+                return new JSONObject();
+            }
             case "connect":
                 Connect.request(c, body.optString("account"), body.optString("email"), body.optLong("id"), body.optLong("wait"));
                 return new JSONObject();
