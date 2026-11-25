@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="app.ampi.companion"
-    android:versionCode="5"
-    android:versionName="0.5">
+    android:versionCode="6"
+    android:versionName="0.6">
 
     <uses-sdk android:minSdkVersion="36" android:targetSdkVersion="36" />
 
@@ -59,6 +59,10 @@
         </activity>
         <activity android:name=".UnlockActivity" android:exported="false" android:launchMode="singleTask" android:taskAffinity=""
             android:excludeFromRecents="true" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode|density|fontScale" />
+        <!-- A site's own sign-in page, to connect an account: in a process that loads none of the app's keys or logins. -->
+        <activity android:name=".ConnectActivity" android:exported="false" android:process=":web" android:launchMode="singleTask"
+            android:taskAffinity="" android:excludeFromRecents="true" android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode|density|fontScale" />
         <service android:name=".LinkService" android:exported="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Keeps the connection to the owner's own assistant server, which sends notifications and alarms." />

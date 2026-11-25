@@ -67,7 +67,7 @@ src/ampi_tools/         optional Todoist, Gmail, YouTube, Threads, Instagram wit
                         routes, weather, link resolving; local daily/monthly budget; answers carry source links
   wolt.py, ops_wolt.py  Wolt via wolt.com's own (unofficial) web API, owner's choice: venues, menus, orders,
                         filling the basket; never places/pays an order; polite limiter, pause on any block
-  ops_connect.py        connecting an adapter's account (docs/CONNECT.md): the site's sign-in email, taken from Gmail once
+  ops_connect.py        connecting an adapter's account (docs/CONNECT.md): the site's sign-in email, taken from Gmail once; its page opens in the phone app
   ops_flow.py           scenarios (docs/FLOWS.md): bookings a fixed script makes from a contract on the server, one approval,
                         journal, one press that books
   permissions.py, report.py, hub_data.py

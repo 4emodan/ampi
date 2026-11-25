@@ -33,6 +33,19 @@ final class LogicTest {
         return n < 0 ? "none" : Instant.ofEpochMilli(n).atZone(ZoneId.of(zone)).toOffsetDateTime().toString();
     }
 
+    static void connectSites() {
+        Sites.Site w = Sites.get("wolt");
+        eq("unknown", true, Sites.get("evil") == null && Sites.get(null) == null);
+        for (String u : new String[] {"https://wolt.com/en/login", "https://WOLT.com:443/x"}) eq(u, true, Sites.page(w, u));
+        for (String u : new String[] {"http://wolt.com/", "https://wolt.com.evil.com/", "https://evilwolt.com/", "https://x@wolt.com/", "https://wolt.com:8443/",
+                "https://accounts.google.com/", "javascript:alert(1)", "data:text/html,x", "intent://wolt.com/#Intent;end", "https://wolt.com\\@evil.com/", ""}) eq(u, false, Sites.page(w, u));
+        for (String u : new String[] {"https://consumer-api.wolt.com/a?b=c|d", "https://newassets.hcaptcha.com/x", "https://hcaptcha.com/{}"}) eq(u, true, Sites.part(w, u));
+        for (String u : new String[] {"https://www.googletagmanager.com/x", "https://evilhcaptcha.com/", "https://evil.com/.hcaptcha.com", "https://evil.com?.hcaptcha.com",
+                "https://evil.com\\.hcaptcha.com", "https://a@hcaptcha.com/", "http://hcaptcha.com/", "file:///x"}) eq(u, false, Sites.part(w, u));
+        eq("email", true, Sites.email("a.b+c@gmail.com") && !Sites.email("a\"b@gmail.com") && !Sites.email("a@b") && !Sites.email(""));
+        eq("js", "\"a\\u0022\\u005c\\u003cb\\u2028\"", Sites.js("a\"\\<b\u2028"));
+    }
+
     static void loginProblems() {
         eq("email", "", Texts.loginProblem("", "me.x+y@sub.example.co.uk", "pw"));
         eq("name", "", Texts.loginProblem("Personal", "jane", "pw"));
@@ -228,6 +241,7 @@ final class LogicTest {
         clockChanges();
         frames();
         texts();
+        connectSites();
         loginProblems();
         sites();
         codes();

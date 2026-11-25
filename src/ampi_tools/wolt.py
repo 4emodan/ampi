@@ -41,6 +41,9 @@ RESTAURANT = "https://restaurant-api.wolt.com"
 AUTH = "https://authentication.wolt.com"
 USER_AGENT = "AmpiAssistant/1.0 (personal assistant; one user)"
 NOT_LOGGED_IN = "the owner's Wolt account isn't connected (`signin connect wolt`)"
+REFUSED = ("Wolt no longer accepts the saved login (it expires, or was used elsewhere); connect it again: "
+           "`signin connect wolt`")
+DEAD_AGAIN = 6 * 3600
 
 SLUG_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,120}")
 ID_RE = re.compile(r"[0-9a-f]{24}")
@@ -172,8 +175,20 @@ class WoltAuth:
         self._expires = 0.0
         self._lock = asyncio.Lock()
         self.notify: Any = None  # tells the owner when the login stopped working
-        self._told = ""
+        self._dead, self._dead_at = "", 0.0  # the login Wolt refused, and when it last did
         register_secret(self._refresh_token())
+
+    @property
+    def dead(self) -> bool:
+        return bool(self._dead) and self._dead == self._refresh_token()
+
+    def age(self) -> float:
+        """Seconds since it was last renewed."""
+        try:
+            saved = json.loads(self.path.read_text()).get("saved")
+        except (OSError, ValueError, AttributeError):
+            saved = None
+        return time.time() - saved if isinstance(saved, (int, float)) and not isinstance(saved, bool) else 1e12
 
     def configured(self) -> bool:
         return bool(self._refresh_token())
@@ -203,6 +218,8 @@ class WoltAuth:
             refresh = self._refresh_token()
             if not refresh:
                 raise ToolError(NOT_LOGGED_IN)
+            if self._dead == refresh and time.monotonic() < self._dead_at + DEAD_AGAIN:  # (asking again won't change it soon)
+                raise ToolError(REFUSED)
             try:
                 resp = await self._client.post(
                     f"{self._auth_url}/v1/wauth2/access_token", timeout=TOKEN_TIMEOUT, follow_redirects=False,
@@ -211,11 +228,11 @@ class WoltAuth:
             except httpx.TransportError as e:
                 raise ToolError(f"Wolt login service unreachable ({type(e).__name__})") from e
             if resp.status_code in (400, 401):
-                if self.notify is not None and self._told != refresh:
-                    self._told = refresh
+                first = self._dead != refresh
+                self._dead, self._dead_at = refresh, time.monotonic()
+                if self.notify is not None and first:
                     self.notify("⚠️ Wolt no longer accepts the login Ampi keeps. Tell Ampi to connect Wolt again.")
-                raise ToolError("Wolt no longer accepts the saved login (it expires, or was used elsewhere); "
-                                "connect it again: `signin connect wolt`")
+                raise ToolError(REFUSED)
             if resp.status_code != 200:
                 raise ToolError(f"Wolt login service answered {resp.status_code}")
             try:

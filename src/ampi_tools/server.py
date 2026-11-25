@@ -335,8 +335,8 @@ class Daemon:
             return {"ok": False, "error": redact(f"{type(e).__name__}: {e}")}
 
     async def run(self, ops: list[dict], reason: Any, claimed_origin: Any = None, origin: str = "unknown",
-                  own: bool = False, topic: str | None = None) -> dict:
-        """`origin` is where the request really came from ("private", "group:…", "watcher:…" or "unknown");
+                  own: bool = False, topic: str | None = None, asker: str = "") -> dict:
+        """`asker`: this service itself, and why. `origin` is where the request really came from ("private", "group:…", "watcher:…" or "unknown");
         `claimed_origin` is what the caller said, used only to label approvals from unknown processes."""
         # Instagram/Threads web-session reads: only social-mode conversations; direct messages: never through here.
         check_social_origin(ops, origin, "run")
@@ -470,7 +470,7 @@ class Daemon:
                 raise ToolError("a payment is already waiting for the owner's answer")
             if ops[0]["op"] == "checkout.submit" and self._pending_pay("checkout.submit"):
                 raise ToolError("a button press is already waiting for the owner's answer")
-            card = cards.make_card(ops, actions, who or ("Ampi, in your chat" if origin == "private" else
+            card = cards.make_card(ops, actions, who or asker or ("Ampi, in your chat" if origin == "private" else
                                                          "an unidentified process"), OUTSIDE if who else None)
             # A phone action approved much later would do something else than meant (an alarm for tomorrow, a timer).
             ttl = ops_phone.APPROVAL_TTL if any(o["op"] in ops_phone.WRITES for o in ops) else \
@@ -1402,6 +1402,26 @@ class Daemon:
                                               (row_id,))
         self.approvals.db.commit()
 
+    def reconnect(self, account: str, text: str) -> None:
+        """A site refused the login kept for it: the owner gets the question whether to connect it again, or else is told."""
+        if self.services.connector.waiting or self._pending_pay("signin.connect"):
+            return
+
+        async def ask() -> None:
+            try:
+                # (A request only: nothing happens before the owner's answer.)
+                resp = await self.run(validate([{"op": "signin.connect", "args": {"account": account}}]), None, None, "private",
+                                      asker="the tools service: the site no longer accepts the login kept for it")
+                if resp.get("approval"):
+                    return
+            except ToolError as e:
+                log.info("reconnecting %s wasn't asked: %s", account, redact(e))
+            except Exception:
+                log.exception("asking to reconnect failed")
+            if self.tg_store:
+                self.tg_store.notice(text)
+        self._asking = asyncio.create_task(ask())
+
     def still_allowed(self, approval_id: int) -> None:
         """For what goes on after its approval: the owner may have switched it off meanwhile."""
         row = self.approvals.get(approval_id) or {}
@@ -1628,7 +1648,6 @@ async def _serve(home: Path) -> None:
         services.phone_client = ops_phone.PhoneClient()
         services.signin_client = ops_signin.SigninClient()
         services.connector = ops_connect.Connector(store.notice)
-        services.wolt_client.auth.notify = store.notice
         services.flows = ops_flow.Flows(home / "flows", ops_flow.Journal(home / "flows.sqlite3"))
         approvals = Approvals(home / "approvals.sqlite3")
         for approval_id in approvals.recover():
@@ -1638,6 +1657,8 @@ async def _serve(home: Path) -> None:
                         permissions=Permissions(home / "permissions.sqlite3"),
                         web=web_sessions.WebSessions(web_sessions.home_url(home / "config.toml")))
         services.connector.allowed = daemon.still_allowed
+        services.wolt_client.auth.notify = lambda text: daemon.reconnect("wolt", text)
+        renewer = asyncio.create_task(ops_connect.keep_renewed(services))  # noqa: F841
         if daemon.web.url:
             certs = asyncio.create_task(web_sessions.watch_cert(daemon.web.url, store.notice))  # noqa: F841
         reporter = asyncio.create_task(daemon.keep_reporting())  # noqa: F841

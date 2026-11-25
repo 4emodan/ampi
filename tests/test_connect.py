@@ -71,9 +71,7 @@ def connect(tmp_path, gmail, site, approve=True):
         s = Services(gmail_client=gmail, wolt_client=Wolt(httpx.AsyncClient(transport=httpx.MockTransport(site)), tmp_path))
         s.connector = oc.Connector(said.append, sleep, lambda: now[0])
         text = await oc.co_connect(s, {"account": "wolt", "approval_id": 1})
-        assert "wolt.com/en/login" in text
-        with pytest.raises(ToolError, match="right now"):
-            await oc.co_connect(s, {"account": "wolt", "approval_id": 2})
+        assert "wolt.com/en/login" in text and "couldn't be opened on your phone" in text
         await s.connector.task
         assert not s.connector.waiting
         return s
@@ -153,7 +151,7 @@ def test_a_dead_login_is_told_once(tmp_path):
     for _ in range(2):
         with pytest.raises(ToolError, match="signin connect wolt"):
             run(w.auth.token())
-    assert len(said) == 1
+    assert len(said) == 1 and w.auth.dead and len(site.calls) == 1  # (not asked again)
 
 
 def test_only_the_owners_chat_and_only_after_approval(tools, tmp_path):  # noqa: F811
@@ -163,14 +161,14 @@ def test_only_the_owners_chat_and_only_after_approval(tools, tmp_path):  # noqa:
     s.wolt_client = Wolt(httpx.AsyncClient(transport=httpx.MockTransport(Site())), tmp_path)
     started = []
     s.connector = oc.Connector(lambda t: None)
-    s.connector.start = lambda s_, su, n: started.append(su.name)
+    s.connector.start = lambda s_, su, n: (started.append(su.name), setattr(s.connector, "attempt", n))
     req = {"cmd": "run", "ops": [{"op": "signin.connect", "args": {"account": "wolt"}}]}
     assert "own chat" in run(daemon.handle(req, 99))["error"]
     resp = run(daemon.handle(req, 1))
     assert "already waiting" in run(daemon.handle(req, 1))["error"]
     assert "approval" in resp and "seeing your orders" in resp["text"] and not started
     out = decide(daemon, pending(daemon)[0])
-    assert out["status"] == "done" and "Don't open the link" in out["text"] and started == ["wolt"]
+    assert out["status"] == "done" and "Don't open the link" in out["text"] and "wolt.com/en/login" in out["text"] and started == ["wolt"]
     assert "wolt: Wolt, not connected" in run(daemon.handle({"cmd": "run", "ops": [{"op": "signin.connections", "args": {}}]}, 1))["text"]
     for bad in ("gmail", "../x", 1):
         with pytest.raises(ToolError, match="can be connected"):
@@ -264,3 +262,90 @@ def test_cancelled_before_it_ran(tmp_path):
         c.claim(oc.SETUPS["wolt"])
         assert not c.cancel()
     asyncio.run(main())
+
+
+class Phone:
+    def __init__(self, answer=None):
+        self.asked, self.answer = [], answer or {"ok": True, "data": {}}
+
+    async def call(self, req):
+        self.asked.append((req["kind"], req["body"]))
+        return {"ok": True, "answer": self.answer, "hello": {}}
+
+
+@pytest.mark.parametrize("answer,ok", [(None, True), ({"ok": False, "error": "unknown_kind"}, False)])
+def test_the_page_opens_on_the_phone(tmp_path, answer, ok):
+    phone, said = Phone(answer), []
+
+    async def main():
+        s = Services(gmail_client=FakeGmail([], [mail()]), phone_client=phone,
+                     wolt_client=Wolt(httpx.AsyncClient(transport=httpx.MockTransport(Site())), tmp_path))
+        s.connector = oc.Connector(said.append, lambda t: asyncio.sleep(0.01))
+        text = await oc.co_connect(s, {"account": "wolt", "approval_id": 1})
+        await s.connector.task
+        return text
+
+    text = asyncio.run(main())
+    assert ("Look at your phone" in text) == ok and ("any browser" in text) != ok and said[0].startswith("✅")
+    assert phone.asked[0] == ("connect", {"account": "wolt", "email": "jdoe@gmail.com", "id": 1, "wait": oc.WAIT - 20})
+    assert phone.asked[-1] == ("connect.end", {"account": "wolt", "id": 1})
+
+
+def test_renewed_when_unused(tmp_path):
+    site = Site()
+    w = Wolt(httpx.AsyncClient(transport=httpx.MockTransport(site)), tmp_path)
+    s = Services(wolt_client=w)
+    w.auth.save("R" * 40)
+    run(oc._wolt_renew(s))
+    assert not site.calls
+    f = tmp_path / "wolt-token.json"
+    f.write_text('{"refresh_token": "' + "R" * 40 + '", "saved": 1000}')
+    run(oc._wolt_renew(s))
+    assert len(site.calls) == 1 and w.auth.age() < 60
+
+
+def test_a_refused_login_is_asked_about(tools, tmp_path):  # noqa: F811
+    daemon, _, _ = tools()
+    s = daemon.services
+    s.gmail_client = FakeGmail()
+    s.wolt_client = Wolt(httpx.AsyncClient(transport=httpx.MockTransport(Site(400, {}))), tmp_path)
+    s.connector = oc.Connector(lambda t: None)
+    s.wolt_client.auth.save("R" * 40)
+    s.wolt_client.auth.notify = lambda text: daemon.reconnect("wolt", text)
+
+    async def main():
+        with pytest.raises(ToolError):
+            await s.wolt_client.auth.token()
+        await daemon._asking
+
+    asyncio.run(main())
+    (item,) = pending(daemon)
+    assert "Connect your Wolt account" in item["summary"] and "the tools service" in str(item) and "in your chat" not in str(item)
+    assert "doesn't accept" in run(oc.co_list(s, {}))
+
+
+def test_stopped_before_the_phone_was_asked(tmp_path):
+    phone, said = Phone(), []
+
+    class Slow(FakeGmail):
+        async def address(self):
+            await asyncio.sleep(0.05)
+            return "jdoe@gmail.com"
+
+    async def main():
+        s = Services(gmail_client=Slow(), phone_client=phone, wolt_client=Wolt(httpx.AsyncClient(transport=httpx.MockTransport(Site())), tmp_path))
+        s.connector = oc.Connector(said.append, lambda t: asyncio.sleep(0.01))
+        ask = asyncio.create_task(oc.co_connect(s, {"account": "wolt", "approval_id": 1}))
+        await asyncio.sleep(0.01)
+        await oc.co_disconnect(s, {"account": "wolt"})
+        return await ask
+
+    assert "stopped" in asyncio.run(main()) and not phone.asked and len(said) == 1
+
+
+def test_one_at_a_time(tmp_path):
+    async def second(s):
+        with pytest.raises(ToolError, match="right now"):
+            await oc.co_connect(s, {"account": "wolt", "approval_id": 2})
+        return await oc.co_disconnect(s, {"account": "wolt"})
+    assert "Stopped" in waiting(tmp_path, FakeGmail(), second)[0]

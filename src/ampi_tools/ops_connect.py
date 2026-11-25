@@ -1,8 +1,8 @@
 """Connecting the accounts the adapters use (`signin connect NAME`; docs/CONNECT.md; registered into ops.OPS).
 
 An adapter declares how its account is connected (a Setup); the rest is the same for all. Now there is one way: the link a
-site emails to sign in. The owner asks the site for it in their own browser (that is where sites check for bots: nothing
-here does that part), and this service takes the link from the owner's Gmail, once, within minutes, and only from a mail
+site emails to sign in. The site's own sign-in page opens in the Ampi app on the owner's phone, with the email filled in: if it
+checks for bots, the owner answers (nothing here does that part). Then this service takes the link from the owner's Gmail, once, within minutes, and only from a mail
 that really came from that site. Ampi never gets the link or the login: it names the adapter, the owner approves, and the
 outcome goes to the owner.
 """
@@ -20,6 +20,7 @@ from typing import Any
 from urllib.parse import unquote, urlsplit
 
 from . import ops as _ops
+from . import ops_phone
 from .gmail import _walk, recipients, sender_address
 from .meta import redact, register_secret
 from .ops import FIELDS, OPS, PRE_RESOLVE, Op, Result, Services, need
@@ -28,7 +29,8 @@ from .wolt import WoltBlocked
 
 log = logging.getLogger(__name__)
 
-APPROVAL_TTL = 1800  # (approved much later, it would take a link the owner asked for themselves)
+APPROVAL_TTL = 24 * 3600  # (what happens then is in the request, and approved at that moment)
+RENEW_EVERY, RENEW_AGE = 6 * 3600, 7 * 86400
 WAIT, EVERY = 600, 5  # seconds for the mail to come; between two looks
 URL_RE = re.compile(r"https://[^\s\"'<>()]{1,3000}")
 
@@ -51,8 +53,10 @@ class Setup:
     link: EmailLink
     connected: Callable[[Services], bool]
     redeem: Callable[[Services, str], Awaitable[None]]  # turns the link's value into a kept login
+    renew: Callable[[Services], Awaitable[None]]        # when it wasn't used for a while (RENEW_AGE)
     test: Callable[[Services], Awaitable[None]]         # one harmless read that needs the login
     disconnect: Callable[[Services], Awaitable[str]]    # signs out there and forgets it here; what to tell the owner
+    state: Callable[[Services], str] = lambda s: "connected"
 
 
 SETUPS: dict[str, Setup] = {}
@@ -159,6 +163,20 @@ def shown(hosts: set[str]) -> str:
     return ", ".join("[.]".join(x if len(x) <= 20 else "…" for x in h.split(".")) for h in ok) or "nowhere"
 
 
+async def keep_renewed(s: Services, sleep: Callable[[float], Awaitable[None]] = asyncio.sleep) -> None:
+    """Logins nobody used for a while are renewed, so that they don't run out."""
+    while True:
+        await sleep(RENEW_EVERY)
+        for su in SETUPS.values():
+            try:
+                if su.connected(s) and not s.connector.waiting:
+                    await su.renew(s)
+            except ToolError as e:
+                log.info("renewing %s: %s", su.name, redact(e))
+            except Exception:
+                log.exception("renewing %s failed", su.name)
+
+
 class Connector:
     """Waits for one mail at a time. `tell`: a message to the owner. `allowed`: raises when the owner switched it off meanwhile."""
 
@@ -169,16 +187,19 @@ class Connector:
         self.waiting = ""      # the account being connected or disconnected
         self.settled = False   # past the waiting: it can't be cancelled any more
         self.task: asyncio.Task | None = None
+        self.attempt = 0  # the approval of what waits now
+        self.phone: asyncio.Task | None = None  # asking the phone to open its page
 
     def start(self, s: Services, su: Setup, approval: int) -> None:
         self.claim(su)
+        self.attempt = approval
         self.task = asyncio.create_task(self._run(s, su, self.clock(), approval))
         self.task.add_done_callback(self._ended)  # (one that is cancelled before it ran at all, too)
 
     def claim(self, su: Setup) -> None:
         if self.waiting:
             raise ToolError(f"{SETUPS[self.waiting].title} is being connected or disconnected right now; wait for that first")
-        self.waiting, self.settled, self.task = su.name, False, None
+        self.waiting, self.settled, self.task, self.phone = su.name, False, None, None
 
     def cancel(self) -> bool:
         if not self.waiting or self.settled or self.task is None or self.task.done():
@@ -188,7 +209,7 @@ class Connector:
 
     def _ended(self, task: asyncio.Task) -> None:
         if self.task is task:
-            self.waiting = ""
+            self.waiting, self.attempt = "", 0
 
     async def _run(self, s: Services, su: Setup, since: float, approval: int) -> None:
         said = f"❌ {su.title} isn't connected: the waiting was stopped. Nothing was changed."
@@ -203,8 +224,15 @@ class Connector:
             log.exception("connecting %s failed", su.name)
             said = f"❌ {su.title} isn't connected: something went wrong (see the service's log)."
         finally:
-            self.waiting = ""
+            self.waiting, self.attempt = "", 0
+            phone, self.phone = self.phone, None
         self.tell(redact(said))
+        if phone is not None:
+            try:
+                await asyncio.wait([phone])  # (the end must not get there first)
+                await ops_phone.ask(s, "connect.end", {"account": su.name, "id": approval})
+            except ToolError:
+                pass  # (it closes by itself when the time is over)
 
     async def _connect(self, s: Services, su: Setup, since: float, approval: int) -> str:
         seen: set[str] = set()
@@ -277,15 +305,33 @@ async def co_connect(s: Services, a: dict) -> Result:
     if not a.get("approval_id"):  # (never without the owner's answer)
         raise ToolError("connecting an account needs the owner's approval")
     su = SETUPS[name]
-    connector(s).start(s, su, int(a["approval_id"]))
-    return (f"Now, within 10 minutes: open {su.page} in your browser, enter your email and continue. Don't open the link in the "
-            f"email: I take it from there and tell you here when {su.title} is connected.")
+    c = connector(s)
+    number = int(a["approval_id"])
+    c.start(s, su, number)
+    rest = f"Don't open the link in the email: I take it from there and tell you here when {su.title} is connected."
+    why = ""
+    try:
+        email = await s.gmail.address()
+        if c.attempt != number:
+            return "It was stopped meanwhile."
+        c.phone = phone = asyncio.create_task(ops_phone.ask(s, "connect", {"account": name, "email": email, "id": number, "wait": WAIT - 20}))
+        phone.add_done_callback(lambda t: t.cancelled() or t.exception())  # (seen, whoever waits for it)
+        await asyncio.shield(phone)
+        return (f"Look at your phone: the notification from Ampi opens {su.title}'s sign-in page, with your email filled in. If it asks "
+                f"whether you are a person, answer there. {rest}")
+    except ToolError as e:
+        why = "no answer from it" if str(e).startswith(ops_phone.UNKNOWN[:20]) else str(e)
+    except Exception as e:
+        log.exception("asking the phone failed")
+        why = type(e).__name__
+    return (f"The page couldn't be opened on your phone ({why}). Within 10 minutes: open {su.page} in any browser, enter your email and "
+            f"continue. {rest}")
 
 
 async def co_list(s: Services, a: dict) -> Result:
     c = connector(s)
     return "\n".join(f"{su.name}: {su.title}, " + ("waiting for the sign-in email" if c.waiting == su.name else
-                                                   "connected" if su.connected(s) else "not connected") for su in SETUPS.values())
+                                                   su.state(s) if su.connected(s) else "not connected") for su in SETUPS.values())
 
 
 async def co_disconnect(s: Services, a: dict) -> Result:
@@ -328,6 +374,13 @@ async def _wolt_redeem(s: Services, value: str) -> None:
         raise
 
 
+async def _wolt_renew(s: Services) -> None:
+    w = _wolt(s)
+    if not w.auth.dead and w.auth.age() > RENEW_AGE:
+        w.limiter.check()
+        await w.auth.token()
+
+
 async def _wolt_test(s: Services) -> None:
     await _wolt(s).basket_count()
 
@@ -340,4 +393,5 @@ async def _wolt_out(s: Services) -> str:
 SETUPS["wolt"] = Setup(
     "wolt", "Wolt", "seeing your orders and filling a basket; it never orders or pays.", "https://wolt.com/en/login",
     EmailLink("wolt.com", "wolt.com", re.compile(r"/(?:[a-z]{2}(?:-[a-z]{2})?/)?me/magic_login/?", re.I), "token", re.compile(r"[\x21-\x7e]{8,2048}")),
-    lambda s: bool(s.wolt_client and s.wolt_client.connected), _wolt_redeem, _wolt_test, _wolt_out)
+    lambda s: bool(s.wolt_client and s.wolt_client.connected), _wolt_redeem, _wolt_renew, _wolt_test, _wolt_out,
+    lambda s: "connected, but the site doesn't accept the login any more: connect it again" if s.wolt_client.auth.dead else "connected")

@@ -11,14 +11,19 @@ import android.provider.Settings;
 /** Runs before the first unlock too (alarms), so it must not touch the normal (credential-encrypted) storage. */
 public final class App extends Application {
     static final String AMPI = "ampi", CHANGES = "changes", ALARMS = "alarms", BACKUP = "alarms_backup", LINK = "link",
-            SIGNIN = "signin";
+            SIGNIN = "signin", CONNECT = "connect";
 
     @Override
     public void onCreate() {
         super.onCreate();
+        if (getProcessName().endsWith(":web")) {  // only ConnectActivity's page: what belongs to the app itself is the other process's
+            android.webkit.WebView.setDataDirectorySuffix("web");
+            return;
+        }
         channels(this);
         try {
             Unlock.clean(this);
+            Connect.hide(this);
         } catch (RuntimeException e) {  // nothing may stand before an alarm
             android.util.Log.e("Ampi", "clean", e);
         }
@@ -38,6 +43,7 @@ public final class App extends Application {
                 .setUsage(AudioAttributes.USAGE_ALARM).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build());
         nm.createNotificationChannel(backup);
         make(nm, SIGNIN, "Sign-in requests", NotificationManager.IMPORTANCE_HIGH, "Ampi wants to use one of your saved logins");
+        make(nm, CONNECT, "Connecting accounts", NotificationManager.IMPORTANCE_HIGH, "A site's sign-in page, after you approved it");
         make(nm, LINK, "Connection", NotificationManager.IMPORTANCE_LOW, "Shows that the app keeps its connection open");
     }
 
