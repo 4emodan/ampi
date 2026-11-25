@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="hands_about">Checks what Ampi would be able to see in one app (Wolt). It only looks while you record, and has no code that presses or types. Turn it off and uninstall it after the test.</string>
+</resources>
