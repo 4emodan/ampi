@@ -252,3 +252,15 @@ def test_still_allowed_reads_the_settings_again(tools):  # noqa: F811
     daemon.permissions.db.execute("INSERT INTO settings VALUES ('chat', 'signin.connect', 'off', 0)")
     with pytest.raises(ToolError):
         daemon.still_allowed(n)
+
+
+def test_cancelled_before_it_ran(tmp_path):
+    async def main():
+        c = oc.Connector(lambda t: None)
+        c.start(Services(gmail_client=FakeGmail()), oc.SETUPS["wolt"], 1)
+        assert c.cancel()
+        await asyncio.sleep(0.01)
+        assert not c.waiting and not c.cancel()
+        c.claim(oc.SETUPS["wolt"])
+        assert not c.cancel()
+    asyncio.run(main())

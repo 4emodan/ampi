@@ -173,17 +173,22 @@ class Connector:
     def start(self, s: Services, su: Setup, approval: int) -> None:
         self.claim(su)
         self.task = asyncio.create_task(self._run(s, su, self.clock(), approval))
+        self.task.add_done_callback(self._ended)  # (one that is cancelled before it ran at all, too)
 
     def claim(self, su: Setup) -> None:
         if self.waiting:
             raise ToolError(f"{SETUPS[self.waiting].title} is being connected or disconnected right now; wait for that first")
-        self.waiting, self.settled = su.name, False
+        self.waiting, self.settled, self.task = su.name, False, None
 
     def cancel(self) -> bool:
-        if not self.waiting or self.settled or self.task is None:
+        if not self.waiting or self.settled or self.task is None or self.task.done():
             return False
         self.task.cancel()
         return True
+
+    def _ended(self, task: asyncio.Task) -> None:
+        if self.task is task:
+            self.waiting = ""
 
     async def _run(self, s: Services, su: Setup, since: float, approval: int) -> None:
         said = f"❌ {su.title} isn't connected: the waiting was stopped. Nothing was changed."
@@ -192,7 +197,8 @@ class Connector:
         except ToolError as e:
             said = f"❌ {su.title} isn't connected: {e}"
         except asyncio.CancelledError:
-            pass
+            if self.settled:
+                said = f"⚠️ {su.title}: stopped while signing in; ask me for the connections to see whether it worked."
         except Exception:
             log.exception("connecting %s failed", su.name)
             said = f"❌ {su.title} isn't connected: something went wrong (see the service's log)."
