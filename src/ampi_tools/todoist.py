@@ -163,6 +163,34 @@ class Todoist:
     async def add_comment(self, task_id: str, content: str) -> dict:
         return await self._req("POST", "/comments", body={"task_id": task_id, "content": content})
 
+    async def attach(self, task_id: str, name: str, mime: str, data: bytes, project_id: str | None = None) -> None:
+        """A file as a comment of the task (that is how Todoist keeps them)."""
+        try:
+            resp = await self._client.request(
+                "POST", f"{self._base}/uploads", headers=self._headers, timeout=120, files={"file": (name, data, mime)},
+                data={"file_name": name, **({"project_id": project_id} if project_id else {})})
+        except httpx.TransportError as e:
+            raise ToolError(f"Todoist unreachable: {e!r}") from e
+        if resp.status_code >= 400:
+            raise ToolError(f"Todoist didn't take the file (HTTP {resp.status_code}): {resp.text[:300]}")
+        try:
+            up = resp.json()
+        except ValueError:
+            up = None
+        if not isinstance(up, dict) or not str(up.get("file_url") or "").startswith("https://"):
+            raise ToolError("Todoist sent an unexpected reply to the upload; nothing was attached")
+        keys = ("file_url", "file_name", "file_size", "file_type", "resource_type", "upload_state")
+        try:
+            await self._req("POST", "/comments", body={"task_id": task_id, "content": name,
+                                                       "attachment": {k: up[k] for k in keys if up.get(k) is not None}})
+        except ToolError as e:
+            if not str(e).startswith("Todoist unreachable"):  # (then it may be attached after all)
+                try:
+                    await self._req("DELETE", "/uploads", {"file_url": up["file_url"]})
+                except ToolError:
+                    pass
+            raise
+
     async def add_project(self, name: str, parent: str | None = None) -> dict:
         self.forget()
         parent_id = await self.project_id(parent) if parent else None

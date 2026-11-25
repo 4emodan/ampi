@@ -63,7 +63,7 @@ def run(coro):
 def test_files_are_numbered_everywhere_the_same():
     g, _ = server()
     text = format_full(MESSAGE, {})
-    assert "Attached files:\n  1) “invoice 1.pdf” (application/pdf, 2 KB)\n  2) “note.txt” (text/plain, 1 KB)\n  3) “deep.png”" in text
+    assert "Attached files (save: gmail download m1 N [N ...]; the owner's chat only):\n  1) “invoice 1.pdf” (application/pdf, 2 KB)\n  2) “note.txt” (text/plain, 1 KB)\n  3) “deep.png”" in text
     assert "See attached" in text and "hello" not in text
     assert [f["name"] for f in run(g.files("m1"))] == ["invoice 1.pdf", "note.txt", "deep.png"]
 

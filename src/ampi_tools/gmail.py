@@ -523,7 +523,7 @@ def format_full(msg: dict, names: dict[str, str]) -> str:
     if h.get("list-unsubscribe"):
         lines.append(f"List-Unsubscribe: {h['list-unsubscribe'][:300]}")
     if files:
-        lines += ["Attached files:", *(f"  {x}" for x in files)]
+        lines += [f"Attached files (save: gmail download {msg['id']} N [N ...]; the owner's chat only):", *(f"  {x}" for x in files)]
     lines += ["", text or "(no text)"]
     return "\n".join(lines)
 

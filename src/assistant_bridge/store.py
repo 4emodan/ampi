@@ -109,6 +109,8 @@ class Store:
         have = {r[1] for r in self._db.execute("PRAGMA table_info(conversations)")}
         if "social" not in have:  # databases created by older versions
             self._db.execute("ALTER TABLE conversations ADD COLUMN social INTEGER NOT NULL DEFAULT 0")
+        if "skills" not in have:
+            self._db.execute("ALTER TABLE conversations ADD COLUMN skills TEXT")
         self._db.commit()
 
     def close(self) -> None:
@@ -154,7 +156,7 @@ class Store:
         people's text is gone, so social mode ends too."""
         self.get_or_create(profile, chat_id, thread_id)
         self._db.execute(
-            "UPDATE conversations SET session_id=?, started=0, social=0, updated_at=?"
+            "UPDATE conversations SET session_id=?, started=0, social=0, skills=NULL, updated_at=?"
             " WHERE profile=? AND chat_id=? AND thread_id=?",
             (str(uuid.uuid4()), now_iso(), profile, chat_id, thread_id),
         )
@@ -169,6 +171,21 @@ class Store:
             " WHERE profile=? AND chat_id=? AND thread_id=? AND session_id=?",
             (now_iso(), profile, chat_id, thread_id, session_id),
         )
+        self._db.commit()
+
+    def skills(self, conv: Conversation) -> dict[str, str] | None:
+        """The skills this session was last told of (see abilities.py); None: never."""
+        row = self._db.execute("SELECT skills FROM conversations WHERE profile=? AND chat_id=? AND thread_id=? AND session_id=?",
+                               (conv.profile, conv.chat_id, conv.thread_id, conv.session_id)).fetchone()
+        try:
+            value = json.loads(row[0]) if row and row[0] else None
+        except ValueError:
+            return None
+        return value if isinstance(value, dict) else None
+
+    def set_skills(self, conv: Conversation, skills: dict[str, str]) -> None:
+        self._db.execute("UPDATE conversations SET skills=? WHERE profile=? AND chat_id=? AND thread_id=? AND session_id=?",
+                         (json.dumps(skills), conv.profile, conv.chat_id, conv.thread_id, conv.session_id))
         self._db.commit()
 
     def set_model(self, profile: str, chat_id: int, thread_id: int, model: str | None) -> None:

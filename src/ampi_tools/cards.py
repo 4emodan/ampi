@@ -22,6 +22,7 @@ NOTES = {
     "gmail.send_draft": "Sends an email as you; can't be undone",
     "gmail.trash": "Moves email to the trash; Gmail deletes it after 30 days",
     "gmail.delete_label": "Deletes a label; can't be undone",
+    "todoist.attach": "Uploads a file to Todoist; whoever sees the task sees it",
     "todoist.complete": "Completes tasks; can be undone",
     "todoist.delete": "Deletes tasks; can't be undone",
     "telegram.send": "Sends a message as you",

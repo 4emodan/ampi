@@ -25,8 +25,13 @@ Filters use Todoist syntax: `today | overdue`, `7 days`, `#Inbox`, `##Work` (wit
 ```
 todoist add "Call the bank" [-p Project] [-s Section] [--due "fri 10am"] [--deadline 2026-12-01]
             [--priority p1..p4] [-l label -l label2] [-d "description"] [--parent TASK_ID]
+todoist attach TASK_ID FILE [FILE ...]   workspace files (10 MB each, at most 5): the owner approves; their own chat only
 todoist new-project NAME [--parent PROJECT]     todoist new-section PROJECT NAME     todoist new-label NAME
 ```
+
+In the owner's own chat `add` never asks, in shared projects either (its members see the task). Elsewhere shared projects ask.
+A file from an email: `gmail download`, then `todoist add`, then one `todoist attach` with all the files.
+An odd size refusal comes from the owner's Todoist plan (the free one takes 5 MB a file).
 
 ## Changing existing tasks (the owner approves each request)
 

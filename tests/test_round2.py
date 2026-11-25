@@ -106,9 +106,10 @@ def test_sent_body_is_exactly_the_normalized_one(tools):
     assert "Thanks!\nBest" in raw.replace("\r\n", "\n") and "​" not in raw
 
 
-def test_adding_to_a_shared_project_needs_approval(tools):
+def test_adding_to_a_shared_project_needs_approval_outside_the_owners_chat(tools):
     daemon, td_server, _ = tools()
     original = td_server.__call__
+    daemon.runs.origin_of = lambda pid: "private" if pid == 1 else "group:family"
 
     def with_shared(request):
         if request.url.path.endswith("/projects") and request.method == "GET":
@@ -117,10 +118,13 @@ def test_adding_to_a_shared_project_needs_approval(tools):
         return original(request)
 
     daemon.services.todoist_client._client = httpx.AsyncClient(transport=httpx.MockTransport(with_shared))
-    resp = run(daemon.handle({"cmd": "run", "ops": [{"op": "todoist.add", "args": {"content": "x", "project": "Family"}}]}, 1))
+    resp = run(daemon.handle({"cmd": "run", "ops": [{"op": "todoist.add", "args": {"content": "x", "project": "Family"}}]}, 7))
     assert "approval" in resp and "SHARED project" in resp["text"]
-    resp = run(daemon.handle({"cmd": "run", "ops": [{"op": "todoist.add", "args": {"content": "y", "project": "Inbox"}}]}, 1))
-    assert resp["ok"] and "approval" not in resp
+    resp = run(daemon.handle({"cmd": "run", "ops": [{"op": "todoist.add", "args": {"content": "y", "project": "Family"}}]}, 1))
+    assert resp["ok"] and "approval" not in resp and resp["text"].startswith("Added")
+    daemon.permissions.db.execute("INSERT INTO settings VALUES ('chat', 'todoist.add', 'ask', 0)")  # set to ask: asks
+    resp = run(daemon.handle({"cmd": "run", "ops": [{"op": "todoist.add", "args": {"content": "y", "project": "Family"}}]}, 1))
+    assert "approval" in resp
 
 
 def test_task_updates_show_the_whole_description(tools):

@@ -59,6 +59,7 @@ WRITE_OPS: dict[str, OpInfo] = {
     "todoist.add_section": OpInfo("medium", route=("project",)),
     "todoist.add_label": OpInfo("medium"),
     "todoist.comment": OpInfo("medium", subject=("id",)),
+    "todoist.attach": OpInfo("medium", subject=("id",)),
     "todoist.update": OpInfo("medium", subject=("id",)),
     "todoist.move": OpInfo("medium", route=("project", "section", "parent"), subject=("id",)),
     "todoist.complete": OpInfo("medium", subject=("id",)),
@@ -134,7 +135,7 @@ NOT_FOR_WATCHERS = frozenset({"telegram.revoke", "telegram.permissions", "info.r
                               "info.fields", "info.reveal", "info.collect", "info.save_place", "payment.log",
                               "checkout.submit", "checkout.flow", "checkout.flows",
                               # a stranger's file in the workspace: only in the owner's own chat
-                              "gmail.download",
+                              "gmail.download", "todoist.attach",
                               # the owner's phone: their own chat only (ops_phone.check_phone)
                               "phone.status", "phone.notify", "phone.alarm", "phone.timer", "phone.alarms",
                               "phone.cancel",

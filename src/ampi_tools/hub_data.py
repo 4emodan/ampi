@@ -47,6 +47,10 @@ def rule(d: Any, scope: str, op: str) -> str:
         return "social conversations only; changes ask"
     if op in ("youtube.ids", "youtube.show", "gmail.meta"):
         return "Ampi's own checks only"
+    if op == "todoist.attach":
+        return "your private chat only; always asks"
+    if op == "todoist.add":
+        return "your private chat freely; elsewhere asks when others would see it" if not d.policy.critical(op) else "asks"
     if op == "gmail.download":
         return "your private chat only"
     if kind == "wolt" and ws.is_write(op):

@@ -59,6 +59,7 @@ class Services:
     phone_client: Any = None  # ops_phone.PhoneClient
     signin_client: Any = None  # ops_signin.SigninClient
     flows: Any = None  # ops_flow.Flows
+    attach_dir: Path | None = None  # files waiting for the owner's answer (ops_attach)
 
     @property
     def todoist(self) -> Todoist:
@@ -264,6 +265,11 @@ async def td_tasks(s: Services, a: dict) -> Result:
     return f"{len(tasks)} tasks:\n" + "\n".join(lines)
 
 
+def _attached(comment: dict) -> str:
+    f = comment.get("file_attachment")
+    return f" [file: {clean(f.get('file_name') or '?', 150)}]" if isinstance(f, dict) else ""
+
+
 async def td_task(s: Services, a: dict) -> Result:
     (tid,) = need(a, "id")
     t = await s.todoist.task(tid)
@@ -271,7 +277,7 @@ async def td_task(s: Services, a: dict) -> Result:
     out += f"\n  added {t.get('added_at', '?')} · updated {t.get('updated_at', '?')}"
     comments = await s.todoist.comments(tid)
     if comments:
-        out += "\nComments:\n" + "\n".join(f"- {c.get('posted_at', '')[:16]}: {c.get('content', '')}" for c in comments)
+        out += "\nComments:\n" + "\n".join(f"- {c.get('posted_at', '')[:16]}: {c.get('content', '')}{_attached(c)}" for c in comments)
     return out
 
 
@@ -1153,7 +1159,7 @@ async def pre_resolve(services: Services, ops: list[dict]) -> list[dict]:
 
 async def shares_with_others(services: Services, o: dict) -> bool:
     """Adding a task or section to a shared Todoist project shows it to (and may notify) other people,
-    so it needs approval like any other message. The same goes for adding videos to a YouTube playlist that
+    so it needs approval like any other message (a task from the owner's own chat doesn't: Daemon.run). The same goes for adding videos to a YouTube playlist that
     isn't private (resolved by pre_resolve; anything unknown counts as shared)."""
     if o["op"] == "youtube.add":
         r = o["args"].get("resolved")
@@ -1246,6 +1252,7 @@ OPS: dict[str, Op] = {op.name: op for op in [
 
 # Never runnable without approval, whatever the config says.
 ALWAYS_CRITICAL = frozenset({"gmail.send", "gmail.send_draft", "gmail.trash", "todoist.delete", "todoist.comment",
+                             "todoist.attach",
                              "youtube.remove", "youtube.subscribe", "youtube.unsubscribe"})
 
 
@@ -1499,3 +1506,4 @@ from . import ops_checkout  # noqa: E402,F401
 from . import ops_phone  # noqa: E402,F401
 from . import ops_signin  # noqa: E402,F401
 from . import ops_flow  # noqa: E402,F401
+from . import ops_attach  # noqa: E402,F401

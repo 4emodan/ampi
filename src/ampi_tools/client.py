@@ -51,7 +51,7 @@ def request(payload: dict, path: str | None = None, timeout: float = 300) -> dic
     return reply if isinstance(reply, dict) else {"ok": False, "error": "the tools service sent a broken reply"}
 
 
-def workspace_file(name: str, max_bytes: int = 200_000) -> str:
+def workspace_path(name: str, max_bytes: int) -> Path:
     """Reads a file the assistant wrote in its workspace (the current directory) and nothing else:
     no absolute paths, no `..`, no symlinks, no hidden files, so these commands can't be used to read secrets."""
     root = Path.cwd().resolve()
@@ -66,7 +66,22 @@ def workspace_file(name: str, max_bytes: int = 200_000) -> str:
         raise SystemExit(f"{name!r} is not a regular file in your working directory")
     if full.stat().st_size > max_bytes:
         raise SystemExit(f"{name!r} is too big")
-    return full.read_text(encoding="utf-8")
+    return full
+
+
+def workspace_file(name: str, max_bytes: int = 200_000) -> str:
+    return workspace_path(name, max_bytes).read_text(encoding="utf-8")
+
+
+def attachment(name: str) -> dict:
+    """A workspace file for `todoist attach`, under the name it had in the email it came from (save_mail_file adds to it)."""
+    path = workspace_path(name, 10 * 1024 * 1024)
+    rel = path.resolve().relative_to(Path.cwd().resolve()).as_posix()
+    shown = path.name
+    if rel.startswith(MAIL_FILES.as_posix() + "/"):
+        shown = re.sub(r"^\d{6}_\d+(-\d+)?_", "", shown) or shown
+    stem, ext = os.path.splitext(shown)
+    return {"name": stem[:120 - len(ext[:12])] + ext[:12], "path": rel[-400:], "data": base64.b64encode(path.read_bytes()).decode()}
 
 
 def _body(args: argparse.Namespace) -> str | None:
@@ -91,6 +106,8 @@ def _load_plan(path: str, prefix: str) -> list[dict]:
             name = f"{prefix}.{name.replace('-', '_')}"
         if name == "gmail.download":
             raise SystemExit("a plan can't download files; use `gmail download ID N`")
+        if name == "todoist.attach":
+            raise SystemExit("a plan can't attach files; use `todoist attach TASK_ID FILE`")
         ops.append({"op": name, "args": item.get("args") or {k: v for k, v in item.items() if k != "op"}})
     return ops
 
@@ -132,6 +149,9 @@ def todoist_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("comment")
     s.add_argument("id")
     s.add_argument("text")
+    s = sub.add_parser("attach", help="attach workspace files to a task (needs approval; 10 MB each)")
+    s.add_argument("id")
+    s.add_argument("files", nargs="+")
     s = sub.add_parser("new-project")
     s.add_argument("name")
     s.add_argument("--parent")
@@ -172,6 +192,8 @@ def todoist_ops(a: argparse.Namespace) -> list[dict]:
                                                 "section": a.section, "parent": a.parent}}]
     if c == "comment":
         return [{"op": "todoist.comment", "args": {"id": a.id, "text": a.text}}]
+    if c == "attach":
+        return [{"op": "todoist.attach", "args": {"id": a.id, **attachment(f)}} for f in dict.fromkeys(a.files)]
     if c == "new-project":
         return [{"op": "todoist.add_project", "args": {"name": a.name, "project": a.parent}}]
     if c == "new-section":

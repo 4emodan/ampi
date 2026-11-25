@@ -55,7 +55,7 @@ from .maps import LATLNG_RE, Maps, latlng, zone
 from .ops_wolt import BASKET_OPS as WOLT_BASKET_OPS
 from .ops_checkout import PRIVATE_ONLY as CHECKOUT_PRIVATE, CheckoutClient, CheckoutSide, PaymentRules
 from . import ops_phone
-from . import ops_flow, ops_signin
+from . import ops_attach, ops_flow, ops_signin
 from .vault import Vault, mask_cards, mask_coords, mask_text
 from .wolt import Wolt, WoltAuth
 from .meta import INSTAGRAM, THREADS, MetaAuth, MetaClient, MetaService, RedactingFormatter, redact, register_secret
@@ -347,6 +347,7 @@ class Daemon:
                 self.permissions.refuse_lost(ops)
         ops_phone.check_phone(ops, origin)
         ops_signin.check(ops, origin)
+        ops_attach.check(ops, origin)
         if any(o["op"].startswith(("checkout.", "signin.")) for o in ops):
             await ops_flow.free(self.services)
         ops_flow.check_busy(self.services, ops)
@@ -386,7 +387,11 @@ class Daemon:
             if self.approvals.pending_count() >= MAX_PENDING:  # (again below: nothing is even looked at before this)
                 raise ToolError(f"{MAX_PENDING} requests are already waiting for the owner; wait for their answer")
             ops_phone.defer(ops, origin)
-        asked = [{"op": o["op"], "args": dict(o["args"])} for o in ops]  # as they came: what they do is judged by these
+        if any(o["op"] == ops_attach.OP for o in ops):
+            if self.approvals.pending_count() >= MAX_PENDING:
+                raise ToolError(f"{MAX_PENDING} requests are already waiting for the owner; wait for their answer")
+            ops_attach.sweep(self.services, self.approvals.db)
+        asked = [{"op": o["op"], "args": {k: v for k, v in o["args"].items() if k != "data"}} for o in ops]  # as they came: what they do is judged by these
         self._add_places(ops, origin)
         ops = await pre_resolve(self.services, ops)
         for o in ops:
@@ -413,6 +418,9 @@ class Daemon:
                 critical = critical or ops_phone.asks_owner(o, origin) or o["op"] in self.policy.require_approval
             elif origin == SOCIAL_ORIGIN and OPS[o["op"]].critical:
                 critical = True  # no relaxations for a run that reads strangers' text
+            elif o["op"] == "todoist.add" and origin == "private":
+                # The owner's own chat: no asking for a new task, in a shared project either (unless they set it to ask).
+                critical = critical or self.policy.critical(o["op"])
             elif self.policy.critical(o["op"]) or await shares_with_others(self.services, o):
                 critical = True
         if critical:
@@ -647,6 +655,7 @@ class Daemon:
             return {"ok": True, "status": state, "text": f"Request #{approval_id} is already {state}."}
         if not approve:
             log.info("approval #%s rejected", approval_id)
+            ops_attach.drop(self.services, json.loads(item["ops"]))
             return {"ok": True, "status": "rejected", "text": "Rejected; nothing was done."}
         ok, text, status = False, "interrupted", "failed"
         try:
@@ -665,6 +674,7 @@ class Daemon:
         finally:
             self.approvals.finish(approval_id, status, text)
             log.info("approval #%s %s", approval_id, status)
+            ops_attach.drop(self.services, json.loads(item["ops"]))
         if always and (self.permissions.restricted(scope) or any(self.permissions.mode(scope, o["op"]) == "ask" for o in json.loads(item["ops"]))):
             always = False  # set to ask each time meanwhile
         if always and ok and grants and grants[0].get("kind") == "site":
@@ -1584,6 +1594,7 @@ def build_services(client: httpx.AsyncClient, home: Path) -> Services:
     services.wolt_client = Wolt(client, home, near=None, language=os.environ.get("WOLT_LANGUAGE", "en").strip())
     # The env settings stand in for a `home` place in personal info (same rules: private chat only).
     services.env_home = env_latlng("MAPS_NEAR") or env_latlng("WOLT_NEAR") or None
+    services.attach_dir = home / "attachments"
     services.env_tz = os.environ.get("MAPS_TIMEZONE", "").strip() or "UTC"
     return services
 
@@ -1610,6 +1621,7 @@ async def _serve(home: Path) -> None:
         daemon = Daemon(services, approvals, policy, systemd_main_pid_check(unit), keeper=Keeper(home / "watch.sqlite3"),
                         permissions=Permissions(home / "permissions.sqlite3"),
                         web=web_sessions.WebSessions(web_sessions.home_url(home / "config.toml")))
+        ops_attach.sweep(services, approvals.db)
         if daemon.web.url:
             certs = asyncio.create_task(web_sessions.watch_cert(daemon.web.url, store.notice))  # noqa: F841
         reporter = asyncio.create_task(daemon.keep_reporting())  # noqa: F841

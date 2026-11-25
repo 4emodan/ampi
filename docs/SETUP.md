@@ -146,7 +146,7 @@ Setup (after sections 7 and 8, with `[tools] approvals = true`): re-run `deploy/
 
 `ampi-tools` lets the assistant read and organize your Todoist and Gmail. The tokens live with a separate `ampitools` user that the assistant can't see. The assistant gets `todoist` and `gmail` commands (and skills explaining them).
 
-**Approvals.** Reading, adding tasks, labelling, archiving and drafting happen directly. Critical actions are only queued: sending email, trashing, deleting, and changing, moving or completing existing Todoist tasks. You get a Telegram message with **✅ Approve / ❌ Reject** buttons, and the result appears under it. Only the bridge process can answer those requests, so the assistant can't approve its own. Change the policy in `/home/ampitools/config.toml` (root-owned): for example, let it move Todoist tasks without asking. Sending, trashing and deleting always ask.
+**Approvals.** Reading, adding tasks (in your private chat also to shared projects; elsewhere those ask), labelling, archiving and drafting happen directly. Critical actions are only queued: sending email, trashing, deleting, and changing, moving or completing existing Todoist tasks. You get a Telegram message with **✅ Approve / ❌ Reject** buttons, and the result appears under it. Only the bridge process can answer those requests, so the assistant can't approve its own. Change the policy in `/home/ampitools/config.toml` (root-owned): for example, let it move Todoist tasks without asking. Sending, trashing and deleting always ask.
 
 1. `sudo bash deploy/install-tools.sh`
 2. **Todoist:** Todoist → Settings → Integrations → Developer → copy the API token into `TODOIST_TOKEN=` in `/home/ampitools/env`.
@@ -163,7 +163,7 @@ Setup (after sections 7 and 8, with `[tools] approvals = true`): re-run `deploy/
    `sudo -u ampitools -H bash -c 'set -a; . ~/env; ~/app/.venv/bin/ampi-tools check'`
 5. In `config.toml`, add `"Bash(todoist:*)"` and `"Bash(gmail:*)"` to `allowed_tools`, add a `[tools]` section with `approvals = true` (see `config.example.toml`), and `systemctl restart claude-assistant`.
 
-Ampi can save files attached to emails when you ask in the private chat (gmail files, gmail download, 10 MB each): they land in its workspace under `inbox/mail/` and it can send them to you. Only runs of your own messages there can (any of them: the check is where the request comes from, not what you wrote); groups, watchers and forwarded messages can neither download nor read them. Old files stay until you or Ampi delete them.
+Ampi can save files attached to emails when you ask in the private chat (gmail files, gmail download, 10 MB each): they land in its workspace under `inbox/mail/` and it can send them to you, or attach them to a Todoist task (`todoist attach`: always approved, from your private chat only; the file waits in `/home/ampitools/attachments` and is uploaded after your answer). Only runs of your own messages there can (any of them: the check is where the request comes from, not what you wrote); groups, watchers and forwarded messages can neither download nor read them. Old files stay until you or Ampi delete them.
 
 ## 8b. YouTube (optional)
 
