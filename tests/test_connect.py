@@ -108,6 +108,9 @@ def test_the_link_becomes_a_login(tmp_path):
     {"body": '<a href="http://wolt.com/en/me/magic_login?token=TOKEN-1234567890">x</a>'},
     {"body": '<a href="https://a@wolt.com/en/me/magic_login?token=TOKEN-1234567890">x</a>'},
     {"body": '<a href="https://click.wolt.com/x?token=TOKEN-1234567890">x</a>'},
+    {"body": '<a href="https://wolt.com/email-login?fallback_url=https%3A%2F%2Fevil.com%2Fme%2Fmagic_login%3Ftoken%3DTOKEN-1234567890">x</a>'},
+    {"body": '<a href="https://wolt.com/other?fallback_url=https%3A%2F%2Fwolt.com%2Fme%2Fmagic_login%3Ftoken%3DTOKEN-1234567890">x</a>'},
+    {"body": '<a href="https://evil.com/email-login?fallback_url=https%3A%2F%2Fwolt.com%2Fme%2Fmagic_login%3Ftoken%3DTOKEN-1234567890">x</a>'},
     {"body": f'<a href="{LINK}">x</a><a href="https://wolt.com/me/magic_login?token=OTHER-1234567890">y</a>'},
 ])
 def test_any_other_mail_is_not_used(tmp_path, kw):
@@ -349,3 +352,32 @@ def test_one_at_a_time(tmp_path):
             await oc.co_connect(s, {"account": "wolt", "approval_id": 2})
         return await oc.co_disconnect(s, {"account": "wolt"})
     assert "Stopped" in waiting(tmp_path, FakeGmail(), second)[0]
+
+
+WRAPPED = ('<a href="https://wolt.com/email-login?login_link=wolt-app%3A%2F%2Flogin%3Femail%3Dme%2540example.com%26token%3DTOKEN-1234567890'
+           '&amp;fallback_url=https%3A%2F%2Fwolt.com%2Fme%2Fmagic_login%3Femail%3Dme%2540example.com%26token%3DTOKEN-1234567890%26attribution%3Dx">Log in</a>')
+
+
+def test_the_link_as_wolt_sends_it(tmp_path):
+    site = Site()
+    _, said = connect(tmp_path, FakeGmail([mail(WRAPPED)]), site)
+    assert said.startswith("✅") and exchanges(site) == ["grant_type=email_login&token=TOKEN-1234567890&audience=wolt-com"]
+
+
+@pytest.mark.parametrize("ago,asked,ok", [(60, 120, True), (60, 30, False), (900, 1200, False)])
+def test_a_mail_that_came_before_the_approval(tmp_path, ago, asked, ok):
+    said, now, site = [], time.time(), Site()
+
+    async def main():
+        s = Services(gmail_client=FakeGmail([mail(at=now - ago)]), wolt_client=Wolt(httpx.AsyncClient(transport=httpx.MockTransport(site)), tmp_path))
+        clock = [now]
+
+        async def sleep(t):
+            clock[0] += t
+        s.connector = oc.Connector(said.append, sleep, lambda: clock[0])
+        s.connector.asked = lambda n: now - asked
+        await oc.co_connect(s, {"account": "wolt", "approval_id": 1})
+        await s.connector.task
+
+    asyncio.run(main())
+    assert said[0].startswith("✅") == ok and bool(site.calls) == ok

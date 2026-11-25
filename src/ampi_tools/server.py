@@ -1657,6 +1657,7 @@ async def _serve(home: Path) -> None:
                         permissions=Permissions(home / "permissions.sqlite3"),
                         web=web_sessions.WebSessions(web_sessions.home_url(home / "config.toml")))
         services.connector.allowed = daemon.still_allowed
+        services.connector.asked = lambda n: float((approvals.get(n) or {}).get("created") or time.time())
         services.wolt_client.auth.notify = lambda text: daemon.reconnect("wolt", text)
         renewer = asyncio.create_task(ops_connect.keep_renewed(services))  # noqa: F841
         if daemon.web.url:

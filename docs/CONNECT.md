@@ -16,7 +16,7 @@ nobody used for a week is renewed by itself. While it waits for the mail, `signi
 ## What it does and doesn't
 
 - Only the private chat may ask, and every connecting asks you (it can't be set to less).
-- For 10 minutes, ampi-tools looks for mail from that site. A mail counts only if it came after your approval, has one sender at the
+- For 10 minutes, ampi-tools looks for mail from that site. A mail counts only if it came after Ampi asked (at most 10 minutes before your approval), has one sender at the
   site's domain, Gmail's own DMARC check passed for that domain, and it is addressed to your Gmail address alone (so nobody can pass on a
   link to their own account). An account at another address, forwarded to your Gmail, can't be connected this way. Exactly one link of the site's known form must be in it.
   Links elsewhere (click trackers) aren't followed: the message names where they lead, so the adapter can be adjusted.

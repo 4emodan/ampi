@@ -42,6 +42,7 @@ class EmailLink:
     path: re.Pattern           # (the whole path)
     param: str                 # the part of the link that signs in
     value: re.Pattern
+    wrapper: tuple[re.Pattern, str] | None = None  # a page of that host that is given the link (path, parameter)
 
 
 @dataclass(frozen=True)
@@ -147,6 +148,9 @@ def link_value(msg: dict, link: EmailLink) -> tuple[str, set[str]]:
             u = urlsplit(url)
             if u.hostname:
                 hosts.add(u.hostname)
+            if link.wrapper and u.scheme == "https" and u.netloc == link.host and link.wrapper[0].fullmatch(u.path):
+                inner = [unquote(v) for k, _, v in (x.partition("=") for x in u.query.split("&")) if k == link.wrapper[1]]
+                u = urlsplit(inner[0] if len(inner) == 1 else "")
             if u.scheme != "https" or u.hostname != link.host or u.port not in (None, 443) or u.username is not None \
                     or not link.path.fullmatch(u.path):
                 continue
@@ -184,6 +188,7 @@ class Connector:
                  clock: Callable[[], float] = time.time):
         self.tell, self.sleep, self.clock = tell, sleep, clock
         self.allowed: Callable[[int], None] = lambda approval: None
+        self.asked: Callable[[int], float] = lambda approval: clock()  # when it was asked for: a mail from then on counts
         self.waiting = ""      # the account being connected or disconnected
         self.settled = False   # past the waiting: it can't be cancelled any more
         self.task: asyncio.Task | None = None
@@ -193,7 +198,7 @@ class Connector:
     def start(self, s: Services, su: Setup, approval: int) -> None:
         self.claim(su)
         self.attempt = approval
-        self.task = asyncio.create_task(self._run(s, su, self.clock(), approval))
+        self.task = asyncio.create_task(self._run(s, su, approval))
         self.task.add_done_callback(self._ended)  # (one that is cancelled before it ran at all, too)
 
     def claim(self, su: Setup) -> None:
@@ -211,10 +216,10 @@ class Connector:
         if self.task is task:
             self.waiting, self.attempt = "", 0
 
-    async def _run(self, s: Services, su: Setup, since: float, approval: int) -> None:
+    async def _run(self, s: Services, su: Setup, approval: int) -> None:
         said = f"❌ {su.title} isn't connected: the waiting was stopped. Nothing was changed."
         try:
-            said = await self._connect(s, su, since, approval)
+            said = await self._connect(s, su, approval)
         except ToolError as e:
             said = f"❌ {su.title} isn't connected: {e}"
         except asyncio.CancelledError:
@@ -234,10 +239,12 @@ class Connector:
             except ToolError:
                 pass  # (it closes by itself when the time is over)
 
-    async def _connect(self, s: Services, su: Setup, since: float, approval: int) -> str:
+    async def _connect(self, s: Services, su: Setup, approval: int) -> str:
+        start = self.clock()
+        since = min(start, max(self.asked(approval), start - WAIT))
         seen: set[str] = set()
         odd, trouble, owner = "", "", ""
-        while self.clock() < since + WAIT:
+        while self.clock() < start + WAIT:
             self.allowed(approval)
             msgs = []
             try:
@@ -296,8 +303,8 @@ async def _prepare(s: Services, a: dict) -> dict:
 async def _describe(s: Services, a: dict) -> str:
     su = SETUPS[a["account"]]
     again = " It is connected already: the login kept now is replaced (at the site, the old one isn't ended)." if su.connected(s) else ""
-    return (f"Connect your {su.title} account.{again}\n  For it: {su.access}\n  After you approve, the next sign-in link "
-            f"{su.link.domain} emails you within 10 minutes is taken from your Gmail and used for this (don't open it yourself).")
+    return (f"Connect your {su.title} account.{again}\n  For it: {su.access}\n  After you approve, a sign-in link "
+            f"{su.link.domain} emails you from now on (until 10 minutes after) is taken from your Gmail and used for this (don't open it yourself).")
 
 
 async def co_connect(s: Services, a: dict) -> Result:
@@ -392,6 +399,7 @@ async def _wolt_out(s: Services) -> str:
 
 SETUPS["wolt"] = Setup(
     "wolt", "Wolt", "seeing your orders and filling a basket; it never orders or pays.", "https://wolt.com/en/login",
-    EmailLink("wolt.com", "wolt.com", re.compile(r"/(?:[a-z]{2}(?:-[a-z]{2})?/)?me/magic_login/?", re.I), "token", re.compile(r"[\x21-\x7e]{8,2048}")),
+    EmailLink("wolt.com", "wolt.com", re.compile(r"/(?:[a-z]{2}(?:-[a-z]{2})?/)?me/magic_login/?", re.I), "token", re.compile(r"[\x21-\x7e]{8,2048}"),
+              (re.compile(r"/email-login/?"), "fallback_url")),
     lambda s: bool(s.wolt_client and s.wolt_client.connected), _wolt_redeem, _wolt_renew, _wolt_test, _wolt_out,
     lambda s: "connected, but the site doesn't accept the login any more: connect it again" if s.wolt_client.auth.dead else "connected")
