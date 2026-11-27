@@ -69,7 +69,7 @@ class FakeTelethon:
         self.messages: dict[int, dict[int, NS]] = {ANNA.id: {5: msg(5, "hi Anna"), 6: msg(6, "from Anna", out=False),
                                                               7: msg(7, "old", minutes_ago=60 * 72),
                                                               8: msg(8, "", media=object())}}
-        self.sent, self.edited, self.deleted = [], [], []
+        self.sent, self.edited, self.deleted, self.marked = [], [], [], []
         self.next_id = 100
         self.fail: Exception | None = None
         self.delete_count = 1
@@ -103,6 +103,10 @@ class FakeTelethon:
         m.message, m.edit_date = text, datetime.now(timezone.utc)
         self.edited.append((self._peer(entity), mid, text))
         return m
+
+    async def send_read_acknowledge(self, entity, max_id=None):
+        self.marked.append((self._peer(entity), max_id))
+        return True
 
     async def delete_messages(self, entity, ids, revoke=False):
         assert revoke is True
@@ -720,3 +724,48 @@ def test_a_busy_automatic_write_sends_nothing(tgd):
 
     reply = run(scenario())
     assert "nothing was sent" in reply["error"] and client.sent == []
+
+
+# --- marking as read --------------------------------------------------------------------------------------
+
+def test_the_writer_marks_only_channels_and_groups_as_read(tmp_path):
+    writer, client = make_writer(tmp_path)
+    assert w(writer, cmd="read", peer_id=NEWS_ID)["ok"]
+    assert w(writer, cmd="read", peer_id=FRIENDS_ID, up_to=7)["up_to"] == 7
+    assert client.marked == [(NEWS.id, 0), (FRIENDS.id, 7)]
+    assert "tell them" in w(writer, cmd="read", peer_id=ANNA.id)["error"]
+    assert "bots" in w(writer, cmd="read", peer_id=AMPI_BOT.id)["error"]
+    assert "off limits" in w(writer, cmd="read", peer_id=777000)["error"]
+    assert "tell them" in w(writer, cmd="read", peer_id=ME)["error"]  # Saved Messages: nothing to mark
+    assert "positive" in w(writer, cmd="read", peer_id=NEWS_ID, up_to=-1)["error"]
+    assert len(client.marked) == 2 and client.sent == []
+
+
+def test_watched_chats_can_be_marked_but_not_written_to(tmp_path):
+    writer, client = make_writer(tmp_path)
+    watched = {"protected": [NEWS_ID]}
+    assert run(writer.handle({"cmd": "read", "peer_id": NEWS_ID, **watched}))["ok"]
+    found = run(writer.handle({"cmd": "resolve", "chat": "News", "purpose": "read", **watched}))
+    assert found["ok"] and found["kind"] == "channel"
+    assert "reads that chat itself" in run(writer.handle({"cmd": "resolve", "chat": "News", **watched}))["error"]
+    assert "reads that chat itself" in run(writer.handle({"cmd": "send", "peer_id": NEWS_ID, "text": "x",
+                                                          **watched}))["error"]
+
+
+def test_marking_as_read_has_its_own_budget(tmp_path):
+    writer, client = make_writer(tmp_path)
+    for _ in range(10):
+        assert w(writer, cmd="read", peer_id=NEWS_ID)["ok"]
+    assert "a minute" in w(writer, cmd="read", peer_id=NEWS_ID)["error"]
+    assert writer.state["writes"] == []  # message writes are untouched
+
+
+def test_marking_a_channel_as_read_doesnt_ask(tgd):
+    daemon, client, store = tgd()
+    reply = tell(daemon, "telegram.mark_read", chat="News", up_to=12)
+    assert reply["ok"] and "approval" not in reply and "Marked as read (up to #12)" in reply["text"]
+    assert client.marked == [(NEWS.id, 12)] and pending(daemon)["items"] == []
+    assert tell(daemon, "telegram.mark_read", chat="Big group")["ok"] and client.marked[-1] == (BIG.id, 0)
+    refused = tell(daemon, "telegram.mark_read", chat="Anna K")
+    assert not refused["ok"] and "tell them" in refused["error"] and len(client.marked) == 2
+    assert store.recent_writes() == []  # not a message: not in the write log or its caps

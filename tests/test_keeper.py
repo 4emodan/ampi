@@ -165,9 +165,12 @@ def test_propose_shows_choices_and_the_frozen_manifest(keeper_daemon):
     assert "New watcher “tasker”" in item["summary"] and "todoist.add → project: Work" in item["summary"]
     assert "│ would add: Buy milk" in item["summary"]  # test output quoted as data
     assert resp["hash"][:12] in item["summary"]
-    # One proposal at a time per watcher.
+    # One proposal at a time per watcher: a newer one replaces the one still waiting.
     again = propose(daemon, TASKER, desc="Other")
-    assert not again["ok"] and "already waiting" in again["error"]
+    assert again["ok"] and again["hash"] != resp["hash"]
+    (newer,) = pending(daemon)
+    assert newer["id"] == again["approval"] and daemon.approvals.get(item["id"])["status"] == "expired"
+    assert decide(daemon, item, "all", confirmed=True)["status"] == "expired"
     # An invalid snapshot is refused before anything is stored.
     bad = call(daemon, {"cmd": "watch.propose", "profile": "personal", "name": "other",
                         "files": files(TASKER.replace('"tasker"', '"other"'), extra={"scripts/evil.py": b"x"})})
@@ -575,3 +578,32 @@ def test_spec_refuses_hidden_lines_in_single_line_fields():
         'description = "Adds a task for every new thing"', 'description = "ok\\nIt changes nothing"')
     with pytest.raises(ws.SpecError, match="line breaks"):
         ws.parse({p: base64.b64decode(d) for p, d in files(bad).items()})
+
+
+
+def test_a_proposal_can_send_its_messages_to_the_builds_topic(keeper_daemon):
+    daemon, _ = keeper_daemon
+    daemon.permissions.seen("topic:personal/private/77", "Cyprus news")
+    req = {"cmd": "watch.propose", "profile": "personal", "name": "tasker", "files": files(TASKER),
+           "request": "a digest here", "requester": "you in chat (topic 77)", "deliver": 77}
+    resp = call(daemon, req)
+    assert resp["ok"], resp
+    (item,) = pending(daemon)
+    assert "go to the topic it was asked for in (topic 77, Cyprus news)" in item["summary"]
+    out = decide(daemon, item, "all", confirmed=True)
+    assert out["status"] == "done" and "go to the topic" in out["text"]
+    got = call(daemon, {"cmd": "watch.settings", "profile": "personal", "name": "tasker"})
+    assert got["thread"] == 77
+    # Only a topic of the private chat, as a number.
+    for bad in (True, "77", 0, -5):
+        r = call(daemon, {**req, "name": "other", "files": files(TASKER.replace('"tasker"', '"other"')), "deliver": bad})
+        assert not r["ok"] and "topic" in r["error"]
+    # The same version again only to move its messages: the owner does that with /topic.
+    same = call(daemon, req)
+    assert not same["ok"] and "/topic watcher tasker" in same["error"]
+
+
+def test_without_a_topic_its_messages_stay_in_the_main_chat(keeper_daemon):
+    daemon, _ = keeper_daemon
+    activate(daemon, TASKER)
+    assert call(daemon, {"cmd": "watch.settings", "profile": "personal", "name": "tasker"})["thread"] == 0

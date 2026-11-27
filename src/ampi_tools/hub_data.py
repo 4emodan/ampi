@@ -41,6 +41,8 @@ def rule(d: Any, scope: str, op: str) -> str:
     kind = op.split(".", 1)[0]
     if op in PRIVATE_ONLY or kind == "signin":
         return "your private chat only; " + ("asks" if d.policy.critical(op) else "doesn't ask by itself")
+    if op == "telegram.mark_read":
+        return "channels and groups only; doesn't ask (nothing is sent)"
     if kind == "telegram" and ws.is_write(op):
         return "asks, unless you allowed the chat"
     if kind in ("igweb", "thweb"):

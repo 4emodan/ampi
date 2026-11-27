@@ -95,7 +95,7 @@ async def poll(t: dict, state: dict | None, *, ask: Ask, ask_tg: AskTg, browse: 
         if after is None or not resp.get("count"):
             return [], mem
         return [{"chat": resp.get("chat", t["chat"]), "count": resp["count"], "text": resp.get("text", ""),
-                 "more": bool(resp.get("more"))}], mem
+                 "more": bool(resp.get("more")), "last_id": resp.get("last_id")}], mem
     if kind == "youtube.new":
         resp = await _run(ask, "youtube.ids", {"source": t["channels"]})
         pairs = [(p[0], p[1]) for p in resp.get("pairs", [])

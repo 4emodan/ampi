@@ -19,8 +19,12 @@ def parser() -> argparse.ArgumentParser:
     sub.add_parser("help")
     sub.add_parser("list")
     sub.add_parser("lib")
-    for c in ("show", "space", "validate", "propose", "pause", "run"):
+    for c in ("show", "space", "validate", "pause", "run"):
         sub.add_parser(c).add_argument("name")
+    pr = sub.add_parser("propose")
+    pr.add_argument("name")
+    pr.add_argument("--here", action="store_true",
+                    help="its messages and requests go to the topic the build was asked for in (shown to the owner)")
     r = sub.add_parser("runs")
     r.add_argument("name")
     r.add_argument("--limit", type=int, default=15)

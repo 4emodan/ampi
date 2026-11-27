@@ -6,7 +6,8 @@ description: Read the owner's own Telegram chats, groups and channels (full hist
 # The owner's Telegram
 
 `tg-read` reads the owner's Telegram account: every chat, group and channel they are in, with full
-history. It never marks anything as read. `telegram` writes **as the owner** (see "Writing" below).
+history. It never marks anything as read (`telegram read` does, see below). `telegram` writes **as the owner** (see
+"Writing" below).
 
 Run them with the Bash tool exactly as shown: one command per call, no pipes (`|`), no `&&`,
 no other commands (anything else is blocked).
@@ -68,6 +69,7 @@ telegram send CHAT -f FILE [--reply-to ID]    send a message (CHAT: exact name, 
 telegram send CHAT "short text"               the same, for one short line
 telegram edit CHAT ID -f FILE                 change one of the owner's text messages (#ID from tg-read)
 telegram delete CHAT ID [ID ...]              delete the owner's messages for everyone (always asks)
+telegram read CHAT [--up-to ID]               mark a channel or group as read (sends nothing, doesn't ask)
 telegram permissions                          what you may write where without asking
 telegram log                                  recent writes
 telegram revoke CHAT [--action send]          remove an "always" permission when the owner asks

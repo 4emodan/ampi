@@ -1,4 +1,5 @@
-"""Telegram writes as the owner (send, edit, delete), with per-chat permissions and one-time requests.
+"""Telegram writes as the owner (send, edit, delete), with per-chat permissions and one-time requests; and
+marking a channel or group as read (it sends nothing and nobody sees it, so it doesn't ask).
 
 The owner's Telegram login lives with tg-reader; ampi-tools reaches its write socket (/run/tg-writer), which
 answers only this user. Everything Ampi writes goes out from the owner's own account, so:
@@ -67,7 +68,7 @@ def _msg_ids(v: Any) -> list[int]:
 
 FIELDS.update({
     "chat": _text(300, True), "message": _msg_id, "messages": _msg_ids, "reply_to_msg": _msg_id,
-    "action": _choice(*ACTIONS),
+    "action": _choice(*ACTIONS), "up_to": _msg_id,
 })
 
 
@@ -454,6 +455,23 @@ async def pre_resolve_telegram(s: Services, a: dict, op: str) -> dict:
 for _name in WRITE_OPS:
     PRE_RESOLVE[_name] = (lambda name: (lambda s, a: pre_resolve_telegram(s, a, name)))(_name)
 
+MARKABLE = ("channel", "group")
+
+
+async def pre_resolve_mark(s: Services, a: dict) -> dict:
+    """The chat for marking as read: fixed before anything happens (a watcher's route is checked against it)."""
+    if not a.get("chat"):
+        raise ToolError("which chat? Give its exact name, @username or id (from `tg-read chats`)")
+    chat = await _ask(s, {"cmd": "resolve", "chat": a["chat"], "purpose": "read"})
+    chat = {k: chat.get(k) for k in ("peer_id", "title", "kind", "username", "members", "admin", "forum")}
+    if chat["kind"] not in MARKABLE:
+        raise ToolError("only channels and groups are marked as read (in a chat with a person it would tell them "
+                        "you read their messages)")
+    return {"resolved": {"chat": chat, "up_to": a.get("up_to")}}
+
+
+PRE_RESOLVE["telegram.mark_read"] = pre_resolve_mark
+
 
 # --- deciding: automatic or a one-time request ---------------------------------------------------
 
@@ -678,6 +696,25 @@ async def tg_delete(s: Services, a: dict) -> str:
     return f"Deleted {len(ids)} message(s) for everyone in {chat_line(chat)}."
 
 
+async def describe_mark(s: Services, a: dict) -> str:
+    r = a["resolved"]
+    upto = f"up to message #{r['up_to']}" if r.get("up_to") else "all its messages"
+    return f"Mark {upto} as read in your Telegram (nothing is sent) in {chat_line(r['chat'])}"
+
+
+async def tg_mark_read(s: Services, a: dict) -> str:
+    side, r = _tg(s), a["resolved"]
+    chat = r["chat"]
+    payload = {"cmd": "read", "peer_id": chat["peer_id"]}
+    if r.get("up_to"):
+        payload["up_to"] = r["up_to"]
+    reply = await side.client.call(payload, timeout=25)
+    if not reply.get("ok"):
+        raise ToolError(reply.get("error", "Telegram refused"))
+    upto = f"up to #{r['up_to']}" if r.get("up_to") else "everything"
+    return f"Marked as read ({upto}) in {chat_line(chat)}."
+
+
 async def tg_permissions(s: Services, a: dict) -> str:
     side = _tg(s)
     lines = ["Telegram writing (always from the owner's own account):",
@@ -693,7 +730,8 @@ async def tg_permissions(s: Services, a: dict) -> str:
     lines.append(f"Without asking only from the owner's private chat, only plain text (no links, @mentions, long "
                  f"numbers or /commands), to contacts, Saved Messages or groups of up to {AUTO_GROUP_MAX_MEMBERS} "
                  f"members; at most {AUTO_PER_CHAT_DAY} per chat and {AUTO_PER_DAY} in total a day. Deleting always "
-                 "asks. Anything else becomes a one-time request to the owner.")
+                 "asks. Anything else becomes a one-time request to the owner. Marking a channel or group as read "
+                 "(`telegram read`) sends nothing and doesn't ask.")
     return "\n".join(lines)
 
 
@@ -730,6 +768,7 @@ TELEGRAM_OPS = [
     Op("telegram.send", True, tg_send, describe_send, "SEND Telegram message as you"),
     Op("telegram.edit", True, tg_edit, describe_edit, "EDIT your Telegram message"),
     Op("telegram.delete", True, tg_delete, describe_delete, "DELETE your Telegram messages"),
+    Op("telegram.mark_read", False, tg_mark_read, describe_mark, "Mark Telegram chat as read"),
     Op("telegram.permissions", False, tg_permissions),
     Op("telegram.log", False, tg_log),
     Op("telegram.revoke", False, tg_revoke),

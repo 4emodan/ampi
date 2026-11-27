@@ -880,6 +880,16 @@ class Daemon:
         how = ("everything it lists is allowed until you change or delete it" if choice == "all"
                else "each change it wants asks you first")
         text = f"Watcher “{w.get('name')}” is on ({how})."
+        if meta.get("deliver"):
+            scope = perms.watcher_scope(w.get("profile") or meta.get("profile"), w.get("name") or meta.get("name"))
+            try:
+                hub_data.check_delivery(scope, meta["deliver"])
+                self.permissions.seen(meta["deliver"], "")
+                self.permissions.set_delivery(scope, meta["deliver"], "approval")
+                text += " Its messages go to the topic it was asked for in."
+            except Exception as e:  # noqa: BLE001 (on anyway; the owner can move them with /topic)
+                log.warning("delivery of %s not set: %s", scope, e)
+                text += f" Its messages come to the main chat (/topic watcher {w.get('name')} in a topic moves them)."
         self.approvals.finish(current["id"], "done", text)
         log.info("watcher %s/%s activated (%s, %s)", w.get("profile"), w.get("name"), choice, (w.get("hash") or "")[:12])
         return {"ok": True, "status": "done", "text": text, "watcher": w.get("name")}
@@ -1030,16 +1040,26 @@ class Daemon:
         current = k.watcher(profile, name)
         if current and current["status"] == "deleted":
             pass  # a new watcher under an old name: allowed
+        deliver, topic = req.get("deliver"), ""
+        if deliver is not None:  # its messages and requests go to this topic of the private chat (the build's)
+            if isinstance(deliver, bool) or not isinstance(deliver, int) or not 0 < deliver < 10**12:
+                raise ToolError("deliver: a topic of the private chat")
+            topic = perms.topic_scope(profile, "private", deliver)
+            hub_data.check_delivery(perms.watcher_scope(profile, name), topic)
+        if current and current.get("hash") == spec.hash and current["status"] in ("active", "paused", "failing"):
+            raise ToolError("that exact version is already approved" + (
+                f"; to have its messages in the topic, the owner types `/topic watcher {name}` there" if topic else ""))
         pending = k.pending_proposal(profile, name)
         if pending:
-            # A proposal whose request expired (or failed) is closed, so it can't block the name forever.
+            # A newer proposal replaces one still waiting (its buttons then say it expired); one whose request
+            # expired (or failed) is closed, so it can't block the name forever.
             self.approvals.expire()
             ap = self.approvals.get(pending["approval_id"]) if pending.get("approval_id") else None
             if ap is not None and ap.get("status") == "pending":
-                raise ToolError(f"a proposal for {name} is already waiting for the owner's answer")
+                if self.approvals.claim(ap["id"], "expired") is None:
+                    raise ToolError(f"the owner is answering the proposal for {name} right now; wait for their answer")
+                self.approvals.finish(ap["id"], "expired", "Replaced by a newer proposal of this watcher.")
             k.close_proposal(pending["id"], "expired")
-        if current and current.get("hash") == spec.hash and current["status"] in ("active", "paused", "failing"):
-            raise ToolError("that exact version is already approved")
         self.approvals.expire()
         waiting = self.approvals.db.execute(
             "SELECT COUNT(*) FROM approvals WHERE status='pending' AND kind='watch.activate'").fetchone()[0]
@@ -1065,6 +1085,10 @@ class Daemon:
                        else [e.get('route', {}).get('chat')]), e.get("chat_titles", []))]
         if titles:
             body += "\nTelegram chats:\n" + "\n".join(dict.fromkeys(titles))
+        if topic:
+            title = next((t.get("title") for t in self.permissions.topics() if t["scope"] == topic), "") or ""
+            body += (f"\nIts messages and requests go to the topic it was asked for in (topic {deliver}"
+                     + (f", {clean(title, 60)}" if title.strip() else "") + ").")
         footer = (f"Version {spec.hash[:12]}. Tapping a button approves exactly this version; later edits need a new "
                   "approval.")
         if level == "high":
@@ -1103,7 +1127,8 @@ class Daemon:
         approval_id = self.approvals.add(
             [], summary, None, kind="watch.activate", choices=ACTIVATE_CHOICES,
             confirm_keys=["all", "ask"] if level == "high" else None, ttl=ACTIVATE_TTL,
-            meta={"proposal": pid, "profile": profile, "name": name, "hash": spec.hash, "risk": level})
+            meta={"proposal": pid, "profile": profile, "name": name, "hash": spec.hash, "risk": level,
+                  **({"deliver": topic} if topic else {})})
         k.link_approval(pid, approval_id)
         log.info("watcher %s/%s proposed (%s, risk %s), approval #%s", profile, name, spec.hash[:12], level, approval_id)
         return {"ok": True, "approval": approval_id, "hash": spec.hash, "risk": level, "text": body}

@@ -28,6 +28,7 @@ NOTES = {
     "telegram.send": "Sends a message as you",
     "telegram.edit": "Changes a message you sent",
     "telegram.delete": "Deletes messages; can't be undone",
+    "telegram.mark_read": "Marks a channel or group as read; nothing is sent",
     "checkout.fill": "Gives personal details to a website",
     "checkout.pay": "Spends money; can't be undone here",
     "checkout.submit": "Sends or books something on a website in your name; may not be undoable",

@@ -458,7 +458,8 @@ async def resolve_routes(services: Any, entries: list[dict]) -> list[dict]:
                 ids, titles = [], []
                 from .ops_telegram import _ask
                 for name in values:
-                    chat = await _ask(services, {"cmd": "resolve", "chat": str(name)})
+                    chat = await _ask(services, {"cmd": "resolve", "chat": str(name),
+                                                 **({"purpose": "read"} if e["op"] == "telegram.mark_read" else {})})
                     if "peer_id" not in chat:
                         raise ToolError(f"can't find the Telegram chat {name!r}")
                     ids.append(chat["peer_id"])

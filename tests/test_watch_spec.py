@@ -151,3 +151,34 @@ def test_trigger_identity_ignores_interval():
     b = ws._trigger({"type": "gmail.new", "query": "in:inbox", "every_minutes": 15}, 0)
     c = ws._trigger({"type": "gmail.new", "query": "label:x"}, 0)
     assert ws.trigger_identity(a) == ws.trigger_identity(b) != ws.trigger_identity(c)
+
+
+DIGEST = b'''
+name = "channel-digest"
+description = "Evening digest of a channel, then marks what it saw as read"
+
+[[triggers]]
+type = "telegram.new"
+chat = "-1001234"
+
+[[steps]]
+id = "send"
+type = "notify"
+text = "{{item.text}}"
+
+[[steps]]
+id = "read"
+type = "adapter"
+op = "telegram.mark_read"
+args = { chat = "-1001234", up_to = "{{item.last_id}}" }
+'''
+
+
+def test_marking_a_fixed_chat_as_read_is_medium():
+    spec = ws.parse({"watcher.toml": DIGEST})
+    entries = ws.manifest(spec)
+    assert ws.risk(entries)[0] == "medium"
+    (action,) = [e for e in entries if e.get("kind") == "action"]
+    assert action["op"] == "telegram.mark_read" and action["route"] == {"chat": "-1001234"}
+    templated = ws.parse({"watcher.toml": DIGEST.replace(b'chat = "-1001234", up_to', b'chat = "{{item.chat}}", up_to')})
+    assert ws.risk(ws.manifest(templated))[0] != "low"

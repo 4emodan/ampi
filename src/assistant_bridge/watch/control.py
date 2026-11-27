@@ -201,7 +201,7 @@ class Control:
         if cmd == "test":
             return await e.test(name, max(1, min(int(req.get("items") or 3), 5)))
         if cmd == "propose":
-            return await e.propose(name)
+            return await e.propose(name, here=req.get("here") is True)
         if cmd == "build":
             text = str(req.get("text") or "").strip()
             if not text or len(text) > 4000:
@@ -281,6 +281,7 @@ watchers lib                           shared helper scripts
 watchers build NAME "what it should do"           (owner's chat) start the builder (Opus)
 watchers build NAME --change "what to change"     (owner's chat) change an existing watcher
 watchers validate NAME / test NAME [--items N]    check the files in watchers/NAME/ / dry run on recent items
-watchers propose NAME                  (builder only) send the owner the approval request
+watchers propose NAME [--here]         (builder only) send the owner the approval request; --here: its messages
+                                       go to the topic the build was asked for in
 watchers pause NAME / run NAME / retry RUN_ID     (owner's chat) pause / run now / retry a failed run
 Resuming, deleting and approving are buttons for the owner (/watchers, /watcher NAME)."""

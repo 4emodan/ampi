@@ -433,3 +433,37 @@ def test_failed_streak_counts_from_resume(tmp_path):
     assert db.failed_streak("p", "w") == 5
     from assistant_bridge.watch.db import iso, now
     assert db.failed_streak("p", "w", iso(now()) + "z") == 0
+
+
+def test_propose_here_sends_the_builds_topic(tmp_path):
+    db = WatchDB(":memory:")
+    asked = []
+
+    async def tools(req, timeout=None):
+        asked.append(req)
+        return {"ok": True, "risk": "low", "approval": 3}
+
+    toml = b'name = "news"\ndescription = "d"\n\n[[triggers]]\ntype = "manual"\n\n[[steps]]\nid = "send"\ntype = "notify"\ntext = "hi"\n'
+    spec = ws.parse({"watcher.toml": toml}, expected_name="news")
+    e = SimpleNamespace(profile=SimpleNamespace(name="personal"), db=db, tools=tools,
+                        draft_files=lambda name: {"watcher.toml": toml}, last_test={"news": (spec.hash, "ok")})
+    db.set_builder("personal", "news", "s1", "a digest", "you in chat (main chat)", 1, 0)
+    assert "main chat" in run(WatchEngine.propose(e, "news", here=True)) and asked == []
+    db.set_builder("personal", "news", "s1", "a digest", "you in chat (topic 77)", 1, 77)
+    assert "Proposed news" in run(WatchEngine.propose(e, "news", here=True))
+    assert asked[-1]["deliver"] == 77
+    run(WatchEngine.propose(e, "news"))
+    assert "deliver" not in asked[-1]
+
+
+def test_telegram_items_carry_the_newest_id():
+    async def ask_tg(req):
+        if req.get("after_id") is None:
+            return {"ok": True, "count": 0, "last_id": 40, "peer_id": -1001}
+        return {"ok": True, "count": 2, "text": "two posts", "last_id": 42, "peer_id": -1001, "chat": "News"}
+
+    t = {"type": "telegram.new", "chat": "News"}
+    items, mem = run(trig.poll(t, None, ask=None, ask_tg=ask_tg, browse=None, tz="UTC"))
+    assert items == [] and mem["last_id"] == 40
+    items, mem = run(trig.poll(t, mem, ask=None, ask_tg=ask_tg, browse=None, tz="UTC"))
+    assert items[0]["last_id"] == 42 and items[0]["count"] == 2 and mem["last_id"] == 42

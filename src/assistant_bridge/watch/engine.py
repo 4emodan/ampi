@@ -756,10 +756,13 @@ class WatchEngine:
 
     # --- proposing --------------------------------------------------------------------------------------
 
-    async def propose(self, name: str) -> str:
+    async def propose(self, name: str, here: bool = False) -> str:
         b = self.db.builder(self.profile.name, name)
         if b is None:
             return "Only a watcher started with `watchers build` can be proposed."
+        if here and not b["thread_id"]:
+            return ("Not proposed: this build was asked for in the main chat, not in a topic; leave out --here (its "
+                    "messages come to the main chat).")
         files = self.draft_files(name)
         spec = ws.parse(files, expected_name=name)
         tested = self.last_test.get(name)
@@ -768,7 +771,8 @@ class WatchEngine:
             tested = self.last_test[name]
         resp = await self.tools({"cmd": "watch.propose", "name": name,
                                  "files": {p: base64.b64encode(d).decode() for p, d in files.items()},
-                                 "request": b["request"], "requester": b["requester"], "test_text": tested[1][:6000]},
+                                 "request": b["request"], "requester": b["requester"], "test_text": tested[1][:6000],
+                                 **({"deliver": int(b["thread_id"])} if here else {})},
                                 timeout=120)
         if not resp.get("ok"):
             return f"Not proposed: {resp.get('error')}"

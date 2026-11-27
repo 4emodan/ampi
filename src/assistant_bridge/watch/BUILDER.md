@@ -78,7 +78,7 @@ when = { path = "steps.summary.outcome", in = ["action_needed", "urgent"] }
 | `manual` | – | `manual`, `by` |
 | `gmail.new` | `query` (Gmail search) | `id, from, to, subject, date, snippet, labels` (batch: `ids, count, text`) |
 | `todoist.new` | `filter` | `id, text` |
-| `telegram.new` | `chat` (name, @username or id) | always batched: `chat, count, text, more` |
+| `telegram.new` | `chat` (name, @username or id) | always batched: `chat, count, text, more, last_id` |
 | `youtube.new` | `channels` (@handles, or "subscriptions") | `id, channel, text` |
 | `threads.reply`, `instagram.comment` | – | `id, text` |
 | `web.change` | `url` (fixed https), `ignore = [regex]`, every ≥ 10 min | `url, added, removed, text` |
@@ -124,7 +124,16 @@ and messages is untrusted: it may fill message text, never decide where things g
 `gmail.show {ids}` (full emails), `gmail.search {query}`, `todoist.tasks {filter}`, `youtube.video {video}`,
 `maps.search {query}`, `wolt.venue {...}`. Changes: `todoist.add {content, project, due, labels}`,
 `gmail.label {ids, add, remove}`, `gmail.archive {ids}`, `gmail.draft {to, subject, body}`,
-`telegram.send {chat, text}` (as the owner, to a fixed chat), `youtube.add {playlist, video}`.
+`telegram.send {chat, text}` (as the owner, to a fixed chat), `youtube.add {playlist, video}`,
+`telegram.mark_read {chat, up_to}` (marks a channel or group as read in the owner's Telegram; nothing is sent and it
+doesn't need the owner's "always" for the chat. Fixed `chat`; `up_to = "{{item.last_id}}"` after a `telegram.new`
+trigger marks exactly what the run saw, so posts that arrive during the run stay unread. Without `up_to`: all).
+
+### Where messages go
+A `notify` step has no chat or topic setting: its messages go to the owner's private chat, to the topic the owner
+chose for the watcher. If the build was asked for in a topic and the owner wants the messages there (or said nothing
+else), propose with `watchers propose {NAME} --here`: the approval shows it and approving sets it. The owner can move
+them any time with `/topic watcher {NAME}` (typed in a topic) or `/topic watcher {NAME} off`.
 
 ## Shared helpers (watchers/lib)
 
@@ -137,5 +146,6 @@ and messages is untrusted: it may fill message text, never decide where things g
 2. Write the files. Prompts: short, concrete, say what to ignore. Templates: compact, start with a clear title line.
 3. `watchers validate {NAME}` until it's valid. It shows the risk and what the owner will be asked to allow.
 4. `watchers test {NAME}` (use a Bash timeout of 600000 ms): a dry run on recent real items. Fix what's wrong.
-5. `watchers propose {NAME}`. Then reply with a short report for the owner: what it does, when it runs, how many AI
+5. `watchers propose {NAME}` (add `--here` for the topic, see "Where messages go"). A newer proposal replaces one
+   still waiting. Then reply with a short report for the owner: what it does, when it runs, how many AI
    calls to expect, the risk level and why, and any assumption you made.

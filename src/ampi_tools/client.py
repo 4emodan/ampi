@@ -1089,7 +1089,7 @@ TELEGRAM_TIMEOUT = 110
 def telegram_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="telegram",
-        description="Write in the owner's Telegram AS THE OWNER (their own account): send, edit, delete. Without "
+        description="Write in the owner's Telegram AS THE OWNER (their own account): send, edit, delete, mark as read. Without "
                     "permission for a chat it files a one-time request the owner approves in Telegram. Reading is "
                     "`tg-read`.")
     p.add_argument("-m", "--reason", help="why (shown to the owner with requests)")
@@ -1107,6 +1107,9 @@ def telegram_parser() -> argparse.ArgumentParser:
     d = sub.add_parser("delete", help="delete the owner's messages for everyone (always asks the owner)")
     d.add_argument("chat")
     d.add_argument("messages", type=int, nargs="+", help="message ids")
+    rd = sub.add_parser("read", help="mark a channel or group as read (sends nothing, doesn't ask)")
+    rd.add_argument("chat")
+    rd.add_argument("--up-to", type=int, help="only up to this message id (#123 in tg-read history)")
     sub.add_parser("permissions", help="what may be written where without asking")
     sub.add_parser("log", help="recent writes").add_argument("-n", "--limit", type=int, default=20)
     r = sub.add_parser("revoke", help="remove a permission the owner gave with “always” (only in the owner's chat)")
@@ -1135,6 +1138,8 @@ def telegram_ops(a: argparse.Namespace) -> list[dict]:
         return _op("telegram.edit", chat=a.chat, message=a.message, text=draft_text(a))
     if c == "delete":
         return _op("telegram.delete", chat=a.chat, messages=a.messages)
+    if c == "read":
+        return _op("telegram.mark_read", chat=a.chat, up_to=a.up_to)
     if c == "permissions":
         return _op("telegram.permissions")
     if c == "log":

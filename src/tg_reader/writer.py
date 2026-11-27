@@ -1,4 +1,4 @@
-"""Write requests (send, edit, delete) against the owner's Telegram account, for ampi-tools only.
+"""Write requests (send, edit, delete, mark as read) against the owner's Telegram account, for ampi-tools only.
 
 The policy (which chats, whether the owner approved, where the request came from) lives in ampi-tools.
 This layer keeps the hard limits that hold whatever ampi-tools asks:
@@ -10,7 +10,9 @@ This layer keeps the hard limits that hold whatever ampi-tools asks:
 - plain text only; only the account's own text messages can be edited or deleted, and only while they
   are exactly as they were when the owner saw them;
 - a write budget (per minute, per day, distinct chats per day) kept on disk, and a 24-hour stop when
-  Telegram signals spam limits, so the account stays clear of flood restrictions.
+  Telegram signals spam limits, so the account stays clear of flood restrictions;
+- marking as read only in channels and groups (in a chat with a person it would tell them), never in the chats
+  that are always off limits, with a budget of its own. Watched chats may be marked: nothing is sent there.
 
 Everything goes through the Reader's lock and client, so reads and writes never interleave. Message text,
 chat names and ids are never logged.
@@ -41,6 +43,8 @@ BOTFATHER = 93372553
 TELEGRAM_SERVICE = frozenset({777000, 333000, 42777})  # login codes, notifications, Telegram's own account
 MAX_SENT_KEPT = 5000
 SPAM_ERRORS = {"PeerFloodError", "FloodWaitError", "FloodPremiumWaitError"}
+READ_MARKS_PER_MINUTE = 10
+READ_MARKS_PER_DAY = 200
 LOCK_WAIT = 20  # seconds to wait behind a read before answering "busy, nothing was sent"
 
 
@@ -104,6 +108,7 @@ class Writer:
         self.state_path = Path(state_path) if state_path else None
         self.state = self._load()
         self._members: dict[int, tuple[float, int | None]] = {}
+        self._marks: list[float] = []  # marking as read (not kept on disk: it sends nothing)
         reader.ampi_sent = {(int(p), int(i)) for p, i in self.state["sent"]}
 
     # --- persisted limits ---------------------------------------------------------------------
@@ -232,8 +237,16 @@ class Writer:
             if not isinstance(chat, str) or not chat.strip() or len(chat) > 300:
                 raise UserError("chat must be a name, @username or id")
             found = await self.resolve(chat)
-            self._allowed(found["peer_id"], protected_ids)
+            if request.get("purpose") == "read":  # only to mark it as read: watched chats are fine
+                self._markable(found["peer_id"])
+            else:
+                self._allowed(found["peer_id"], protected_ids)
             return {"ok": True, **found}
+        if cmd == "read":
+            peer = self._markable(_peer(request))
+            up_to = request.get("up_to")
+            return {"ok": True, **await self.mark_read(peer, await self._dialog(peer),
+                                                         None if up_to is None else _msg_id(up_to))}
         peer = self._allowed(_peer(request), protected_ids)
         d = await self._dialog(peer)
         if cmd == "messages":
@@ -257,6 +270,32 @@ class Writer:
             raise UserError("the assistant reads that chat itself (one of its groups or watched chats); a message "
                             "from your account there would count as your own command, so it can't write there")
         return peer
+
+    def _markable(self, peer: int) -> int:
+        if peer in self.reader.deny or peer == BOTFATHER or peer in TELEGRAM_SERVICE:
+            raise UserError("that chat is off limits")
+        return peer
+
+    def _charge_mark(self) -> None:
+        now = self.clock()
+        if self.reader.clock() < self.reader._cooldown_until:
+            raise UserError("Telegram asked to slow down; try again in a minute")
+        self._marks = [t for t in self._marks if now - t < 86400]
+        if sum(now - t < 60 for t in self._marks) >= READ_MARKS_PER_MINUTE:
+            raise UserError(f"at most {READ_MARKS_PER_MINUTE} chats a minute are marked as read; try again shortly")
+        if len(self._marks) >= READ_MARKS_PER_DAY:
+            raise UserError(f"at most {READ_MARKS_PER_DAY} chats a day are marked as read")
+        self._marks.append(now)
+
+    async def mark_read(self, peer: int, d: Any, up_to: int | None) -> dict:
+        """Marks a channel's or group's messages as read, up to message `up_to` (all of them without it)."""
+        kind = "saved" if d is None else _kind(d)
+        if kind not in ("channel", "group"):
+            raise UserError("only channels and groups are marked as read (in a chat with a person it would tell "
+                            "them you read their messages)")
+        self._charge_mark()
+        await self.client.send_read_acknowledge(d.entity, max_id=up_to or 0)
+        return {"peer_id": peer, "up_to": up_to}
 
     async def _dialog(self, peer: int) -> Any:
         """The chat as it appears in the owner's chat list; writing elsewhere is refused."""
