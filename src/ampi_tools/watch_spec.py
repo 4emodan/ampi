@@ -93,7 +93,7 @@ WRITE_OPS: dict[str, OpInfo] = {
     "telegram.send": OpInfo("medium", route=("chat",)),
     "telegram.edit": OpInfo("medium", subject=("chat", "message")),
     "telegram.delete": OpInfo("high", subject=("chat", "message", "messages")),
-    "telegram.mark_read": OpInfo("medium", route=("chat",), subject=("up_to",)),  # sends nothing, nobody sees it
+    "telegram.mark_read": OpInfo("medium", route=("chat",), subject=("up_to",)),  # sends nothing; channels and groups of 100+
     "wolt.basket": OpInfo("medium", route=("venue",)),
     "wolt.basket_replace": OpInfo("medium", route=("venue",)),
     "info.reveal": OpInfo("high"),

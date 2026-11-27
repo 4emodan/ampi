@@ -125,8 +125,8 @@ and messages is untrusted: it may fill message text, never decide where things g
 `maps.search {query}`, `wolt.venue {...}`. Changes: `todoist.add {content, project, due, labels}`,
 `gmail.label {ids, add, remove}`, `gmail.archive {ids}`, `gmail.draft {to, subject, body}`,
 `telegram.send {chat, text}` (as the owner, to a fixed chat), `youtube.add {playlist, video}`,
-`telegram.mark_read {chat, up_to}` (marks a channel or group as read in the owner's Telegram; nothing is sent and it
-doesn't need the owner's "always" for the chat. Fixed `chat`; `up_to = "{{item.last_id}}"` after a `telegram.new`
+`telegram.mark_read {chat, up_to}` (marks a channel, or a group of more than 100 members, as read in the owner's
+Telegram; not forums, never people. Nothing is sent and it doesn't need the owner's "always" for the chat. Fixed `chat`; `up_to = "{{item.last_id}}"` after a `telegram.new`
 trigger marks exactly what the run saw, so posts that arrive during the run stay unread. Without `up_to`: all).
 
 ### Where messages go

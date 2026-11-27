@@ -607,3 +607,28 @@ def test_without_a_topic_its_messages_stay_in_the_main_chat(keeper_daemon):
     daemon, _ = keeper_daemon
     activate(daemon, TASKER)
     assert call(daemon, {"cmd": "watch.settings", "profile": "personal", "name": "tasker"})["thread"] == 0
+
+
+
+def test_a_failed_new_proposal_leaves_the_waiting_one(keeper_daemon):
+    daemon, _ = keeper_daemon
+    first = propose(daemon, TASKER)
+    huge = propose(daemon, TASKER, desc="Other", extra={"scripts/x.py": b"x"})  # invalid: an unused file
+    assert not huge["ok"]
+    (item,) = pending(daemon)
+    assert item["id"] == first["approval"]
+    big = call(daemon, {"cmd": "watch.propose", "profile": "personal", "name": "tasker",
+                        "files": files(TASKER, desc="Other"), "request": "x", "test_text": "t" * 10,
+                        "requester": "r" * 200})
+    assert big["ok"]  # (fits) and it replaced the first
+    (item,) = pending(daemon)
+    assert item["id"] == big["approval"]
+
+
+def test_a_watcher_is_proposed_at_most_six_times_a_day(keeper_daemon):
+    daemon, _ = keeper_daemon
+    for i in range(6):
+        assert propose(daemon, TASKER, desc=f"Version {i}")["ok"]
+    again = propose(daemon, TASKER, desc="Version 7")
+    assert not again["ok"] and "6 times today" in again["error"]
+    assert len(pending(daemon)) == 1

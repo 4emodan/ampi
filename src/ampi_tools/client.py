@@ -1107,7 +1107,7 @@ def telegram_parser() -> argparse.ArgumentParser:
     d = sub.add_parser("delete", help="delete the owner's messages for everyone (always asks the owner)")
     d.add_argument("chat")
     d.add_argument("messages", type=int, nargs="+", help="message ids")
-    rd = sub.add_parser("read", help="mark a channel or group as read (sends nothing, doesn't ask)")
+    rd = sub.add_parser("read", help="mark a channel or a group of more than 100 members as read (sends nothing)")
     rd.add_argument("chat")
     rd.add_argument("--up-to", type=int, help="only up to this message id (#123 in tg-read history)")
     sub.add_parser("permissions", help="what may be written where without asking")

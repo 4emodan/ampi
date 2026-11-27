@@ -69,7 +69,7 @@ telegram send CHAT -f FILE [--reply-to ID]    send a message (CHAT: exact name, 
 telegram send CHAT "short text"               the same, for one short line
 telegram edit CHAT ID -f FILE                 change one of the owner's text messages (#ID from tg-read)
 telegram delete CHAT ID [ID ...]              delete the owner's messages for everyone (always asks)
-telegram read CHAT [--up-to ID]               mark a channel or group as read (sends nothing, doesn't ask)
+telegram read CHAT [--up-to ID]               mark a channel or a 100+ group as read (only when the owner asks)
 telegram permissions                          what you may write where without asking
 telegram log                                  recent writes
 telegram revoke CHAT [--action send]          remove an "always" permission when the owner asks

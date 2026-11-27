@@ -1,5 +1,6 @@
 """Telegram writes as the owner (send, edit, delete), with per-chat permissions and one-time requests; and
-marking a channel or group as read (it sends nothing and nobody sees it, so it doesn't ask).
+marking a channel or a big group as read (it sends nothing and nobody sees it, so it doesn't ask in the owner's
+own chat).
 
 The owner's Telegram login lives with tg-reader; ampi-tools reaches its write socket (/run/tg-writer), which
 answers only this user. Everything Ampi writes goes out from the owner's own account, so:
@@ -455,7 +456,21 @@ async def pre_resolve_telegram(s: Services, a: dict, op: str) -> dict:
 for _name in WRITE_OPS:
     PRE_RESOLVE[_name] = (lambda name: (lambda s, a: pre_resolve_telegram(s, a, name)))(_name)
 
-MARKABLE = ("channel", "group")
+MARK_GROUP_MIN = 101  # Telegram shows who read a message in groups of up to 100 members
+
+
+def markable(chat: dict) -> str | None:
+    """Why a chat isn't marked as read, or None. Where people would see it, never."""
+    if chat.get("kind") not in ("channel", "group"):
+        return ("only channels and big groups are marked as read (in a chat with a person it would tell them you "
+                "read their messages)")
+    if chat.get("forum"):
+        return "forum groups keep each topic's read state apart; open it in Telegram instead"
+    members = chat.get("members")
+    if chat["kind"] == "group" and not (isinstance(members, int) and members >= MARK_GROUP_MIN):
+        return (f"only groups of more than {MARK_GROUP_MIN - 1} members are marked as read (in smaller ones the "
+                "members see who read their messages)")
+    return None
 
 
 async def pre_resolve_mark(s: Services, a: dict) -> dict:
@@ -464,9 +479,10 @@ async def pre_resolve_mark(s: Services, a: dict) -> dict:
         raise ToolError("which chat? Give its exact name, @username or id (from `tg-read chats`)")
     chat = await _ask(s, {"cmd": "resolve", "chat": a["chat"], "purpose": "read"})
     chat = {k: chat.get(k) for k in ("peer_id", "title", "kind", "username", "members", "admin", "forum")}
-    if chat["kind"] not in MARKABLE:
-        raise ToolError("only channels and groups are marked as read (in a chat with a person it would tell them "
-                        "you read their messages)")
+    why = markable(chat)
+    if why:
+        raise ToolError(why)
+    _check_never(_tg(s), chat)
     return {"resolved": {"chat": chat, "up_to": a.get("up_to")}}
 
 
@@ -705,6 +721,7 @@ async def describe_mark(s: Services, a: dict) -> str:
 async def tg_mark_read(s: Services, a: dict) -> str:
     side, r = _tg(s), a["resolved"]
     chat = r["chat"]
+    _check_never(side, chat)
     payload = {"cmd": "read", "peer_id": chat["peer_id"]}
     if r.get("up_to"):
         payload["up_to"] = r["up_to"]
@@ -730,8 +747,8 @@ async def tg_permissions(s: Services, a: dict) -> str:
     lines.append(f"Without asking only from the owner's private chat, only plain text (no links, @mentions, long "
                  f"numbers or /commands), to contacts, Saved Messages or groups of up to {AUTO_GROUP_MAX_MEMBERS} "
                  f"members; at most {AUTO_PER_CHAT_DAY} per chat and {AUTO_PER_DAY} in total a day. Deleting always "
-                 "asks. Anything else becomes a one-time request to the owner. Marking a channel or group as read "
-                 "(`telegram read`) sends nothing and doesn't ask.")
+                 "asks. Anything else becomes a one-time request to the owner. Marking a channel or a group of more "
+                 "than 100 members as read (`telegram read`) sends nothing and doesn't ask from the owner's chat.")
     return "\n".join(lines)
 
 

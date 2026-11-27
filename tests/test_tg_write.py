@@ -731,14 +731,22 @@ def test_a_busy_automatic_write_sends_nothing(tgd):
 def test_the_writer_marks_only_channels_and_groups_as_read(tmp_path):
     writer, client = make_writer(tmp_path)
     assert w(writer, cmd="read", peer_id=NEWS_ID)["ok"]
-    assert w(writer, cmd="read", peer_id=FRIENDS_ID, up_to=7)["up_to"] == 7
-    assert client.marked == [(NEWS.id, 0), (FRIENDS.id, 7)]
+    assert w(writer, cmd="read", peer_id=BIG_ID, up_to=7)["up_to"] == 7
+    assert client.marked == [(NEWS.id, 0), (BIG.id, 7)]
+    assert "see who read" in w(writer, cmd="read", peer_id=FRIENDS_ID)["error"]  # 12 members
     assert "tell them" in w(writer, cmd="read", peer_id=ANNA.id)["error"]
     assert "bots" in w(writer, cmd="read", peer_id=AMPI_BOT.id)["error"]
     assert "off limits" in w(writer, cmd="read", peer_id=777000)["error"]
     assert "tell them" in w(writer, cmd="read", peer_id=ME)["error"]  # Saved Messages: nothing to mark
     assert "positive" in w(writer, cmd="read", peer_id=NEWS_ID, up_to=-1)["error"]
     assert len(client.marked) == 2 and client.sent == []
+    BIG.forum = True
+    try:
+        assert "forum" in w(writer, cmd="read", peer_id=BIG_ID)["error"]
+    finally:
+        del BIG.forum
+    writer.state["blocked_until"] = writer.clock() + 60
+    assert "spam" in w(writer, cmd="read", peer_id=NEWS_ID)["error"] and len(client.marked) == 2
 
 
 def test_watched_chats_can_be_marked_but_not_written_to(tmp_path):
@@ -768,4 +776,22 @@ def test_marking_a_channel_as_read_doesnt_ask(tgd):
     assert tell(daemon, "telegram.mark_read", chat="Big group")["ok"] and client.marked[-1] == (BIG.id, 0)
     refused = tell(daemon, "telegram.mark_read", chat="Anna K")
     assert not refused["ok"] and "tell them" in refused["error"] and len(client.marked) == 2
+    small = tell(daemon, "telegram.mark_read", chat="Friends")
+    assert not small["ok"] and "see who read" in small["error"] and len(client.marked) == 2
     assert store.recent_writes() == []  # not a message: not in the write log or its caps
+
+
+def test_marking_as_read_asks_when_not_from_the_owners_chat(tgd):
+    daemon, client, _ = tgd()
+    reply = tell(daemon, "telegram.mark_read", pid=601, chat="News")  # a run in a group chat
+    assert reply["approval"] and client.marked == []
+    (item,) = pending(daemon)["items"]
+    assert "Mark all its messages as read" in item["summary"] and "Asked for by group:friends" in item["summary"]
+    assert decide(daemon, item)["status"] == "done" and client.marked == [(NEWS.id, 0)]
+    assert tell(daemon, "telegram.mark_read", pid=700, chat="News")["approval"]  # an unknown process
+
+
+def test_never_chats_arent_marked(tgd):
+    daemon, client, _ = tgd(rules={"chats": [{"chat": NEWS_ID, "never": True}]})
+    refused = tell(daemon, "telegram.mark_read", chat="News")
+    assert not refused["ok"] and "doesn't allow" in refused["error"] and client.marked == []

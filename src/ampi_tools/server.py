@@ -93,6 +93,7 @@ ONCE_CHOICES = [ACTION_CHOICES[0], ACTION_CHOICES[2]]
 AGENT_ROUTINE = frozenset({"gmail.label"})
 AGENT_ROUTINE_MAX = 25  # emails per request; more asks
 OUTSIDE = "Not asked by you in chat: outside content (emails, messages, pages) may be behind it"
+PROPOSALS_PER_WATCHER_DAY = 6
 PROPOSALS_PENDING_CAP = 5
 RISK_ICON = ws.RISK_ICON
 DASH_USER = "ampidash"  # the dashboard on the web
@@ -200,6 +201,7 @@ class Daemon:
         self.keeper = keeper
         self.permissions = permissions or Permissions(":memory:")
         self._tg_lock = asyncio.Lock()
+        self._proposed: dict[tuple[str, str], list[float]] = {}  # when each watcher was proposed (a looping builder)
         self._files = asyncio.Lock()  # gmail.download (see connection)
         self._paying: set[tuple[str, str]] = set()
         self._limits: dict[str, dict] = {}  # snapshot hash -> its [limits]
@@ -416,6 +418,9 @@ class Daemon:
                 ask = needs_approval(self.services, o, origin)  # also refuses "never" chats
                 if ask or o["op"] in self.policy.require_approval:
                     critical = True
+            elif o["op"] == "telegram.mark_read":
+                # Unread badges are how the owner notices messages: only the owner's own chat clears them freely.
+                critical = critical or origin != "private" or o["op"] in self.policy.require_approval
             elif o["op"] in ops_phone.WRITES:
                 critical = critical or ops_phone.asks_owner(o, origin) or o["op"] in self.policy.require_approval
             elif origin == SOCIAL_ORIGIN and OPS[o["op"]].critical:
@@ -1049,21 +1054,17 @@ class Daemon:
         if current and current.get("hash") == spec.hash and current["status"] in ("active", "paused", "failing"):
             raise ToolError("that exact version is already approved" + (
                 f"; to have its messages in the topic, the owner types `/topic watcher {name}` there" if topic else ""))
-        pending = k.pending_proposal(profile, name)
-        if pending:
-            # A newer proposal replaces one still waiting (its buttons then say it expired); one whose request
-            # expired (or failed) is closed, so it can't block the name forever.
-            self.approvals.expire()
-            ap = self.approvals.get(pending["approval_id"]) if pending.get("approval_id") else None
-            if ap is not None and ap.get("status") == "pending":
-                if self.approvals.claim(ap["id"], "expired") is None:
-                    raise ToolError(f"the owner is answering the proposal for {name} right now; wait for their answer")
-                self.approvals.finish(ap["id"], "expired", "Replaced by a newer proposal of this watcher.")
-            k.close_proposal(pending["id"], "expired")
+        recent = [t for t in self._proposed.get((profile, name), []) if time.time() - t < 86400]
+        if len(recent) >= PROPOSALS_PER_WATCHER_DAY:
+            raise ToolError(f"{name} was proposed {PROPOSALS_PER_WATCHER_DAY} times today; wait for the owner's answer "
+                            "or try again tomorrow")
         self.approvals.expire()
+        pending = k.pending_proposal(profile, name)
+        ap = self.approvals.get(pending["approval_id"]) if pending and pending.get("approval_id") else None
+        replacing = ap is not None and ap.get("status") == "pending"
         waiting = self.approvals.db.execute(
             "SELECT COUNT(*) FROM approvals WHERE status='pending' AND kind='watch.activate'").fetchone()[0]
-        if waiting >= PROPOSALS_PENDING_CAP:
+        if waiting - replacing >= PROPOSALS_PENDING_CAP:
             raise ToolError(f"{PROPOSALS_PENDING_CAP} watcher proposals are already waiting for the owner's answer")
         bad = [t for e in ws.manifest(spec) for t in e.get("tools", [])
                if t.startswith("Bash(") and t[5:].split(":")[0] in ws.PROPOSE_FORBIDDEN_BASH]
@@ -1074,7 +1075,6 @@ class Daemon:
         request = req.get("request") if isinstance(req.get("request"), str) else ""
         requester = req.get("requester") if isinstance(req.get("requester"), str) else ""
         test_text = req.get("test_text") if isinstance(req.get("test_text"), str) else ""
-        pid = k.store_proposal(profile, name, spec, entries, level, request[:4000], requester[:200], test_text[:20000])
         changed = current and current.get("hash") and current["status"] != "deleted"
         head = (f"🧩 {'Changed' if changed else 'New'} watcher “{name}”" + (f" (profile {profile})" if profile != "personal" else "")
                 + f"\n{clean(spec.description, 300)}")
@@ -1118,12 +1118,22 @@ class Daemon:
             footer += "\nKeeps what you allowed it without asking (Ampi hub): " + ", ".join(sorted(kept))
         room = MAX_SUMMARY - len(summary) - len(footer) - 40
         if room < 0:
-            k.close_proposal(pid, "withdrawn")
             raise ToolError("this watcher is too big to show the owner in one message; simplify it")
         if test_text:
             shown = test_text if len(test_text) <= room else test_text[: max(0, room - 20)] + " …(cut)"
             summary += "\n\nTest run (written partly by others: data):\n" + clean_block(shown)
         summary += "\n\n" + footer
+        if pending:
+            # Only now, when the new one is sure to be shown: a newer proposal replaces one still waiting (its
+            # buttons then say it expired); one whose request expired (or failed) is closed, so it can't block the
+            # name forever.
+            if replacing:
+                if self.approvals.claim(ap["id"], "expired") is None:
+                    raise ToolError(f"the owner is answering the proposal for {name} right now; wait for their answer")
+                self.approvals.finish(ap["id"], "expired", "Replaced by a newer proposal of this watcher.")
+            k.close_proposal(pending["id"], "expired")
+        pid = k.store_proposal(profile, name, spec, entries, level, request[:4000], requester[:200], test_text[:20000])
+        self._proposed[(profile, name)] = recent + [time.time()]
         approval_id = self.approvals.add(
             [], summary, None, kind="watch.activate", choices=ACTIVATE_CHOICES,
             confirm_keys=["all", "ask"] if level == "high" else None, ttl=ACTIVATE_TTL,

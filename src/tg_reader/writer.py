@@ -11,8 +11,9 @@ This layer keeps the hard limits that hold whatever ampi-tools asks:
   are exactly as they were when the owner saw them;
 - a write budget (per minute, per day, distinct chats per day) kept on disk, and a 24-hour stop when
   Telegram signals spam limits, so the account stays clear of flood restrictions;
-- marking as read only in channels and groups (in a chat with a person it would tell them), never in the chats
-  that are always off limits, with a budget of its own. Watched chats may be marked: nothing is sent there.
+- marking as read only in channels and in groups of more than 100 members, not forums (in chats with people and
+  smaller groups they would see it), never in the chats that are always off limits, with a budget of its own.
+  Watched chats may be marked: nothing is sent there.
 
 Everything goes through the Reader's lock and client, so reads and writes never interleave. Message text,
 chat names and ids are never logged.
@@ -278,6 +279,8 @@ class Writer:
 
     def _charge_mark(self) -> None:
         now = self.clock()
+        if now < self.state["blocked_until"]:
+            raise UserError("Telegram signalled spam/flood limits on your account; nothing is changed there for now")
         if self.reader.clock() < self.reader._cooldown_until:
             raise UserError("Telegram asked to slow down; try again in a minute")
         self._marks = [t for t in self._marks if now - t < 86400]
@@ -288,11 +291,20 @@ class Writer:
         self._marks.append(now)
 
     async def mark_read(self, peer: int, d: Any, up_to: int | None) -> dict:
-        """Marks a channel's or group's messages as read, up to message `up_to` (all of them without it)."""
+        """Marks a channel's or big group's messages as read, up to message `up_to` (all of them without it)."""
         kind = "saved" if d is None else _kind(d)
         if kind not in ("channel", "group"):
-            raise UserError("only channels and groups are marked as read (in a chat with a person it would tell "
+            raise UserError("only channels and big groups are marked as read (in a chat with a person it would tell "
                             "them you read their messages)")
+        if getattr(d.entity, "forum", False):
+            raise UserError("forum groups keep each topic's read state apart; not marked")
+        if kind == "group":
+            members = getattr(d.entity, "participants_count", None)
+            if members is None:
+                members = await self._member_count(peer, d.entity)
+            if not (isinstance(members, int) and members > 100):
+                raise UserError("only groups of more than 100 members are marked as read (in smaller ones the members "
+                                "see who read their messages)")
         self._charge_mark()
         await self.client.send_read_acknowledge(d.entity, max_id=up_to or 0)
         return {"peer_id": peer, "up_to": up_to}
