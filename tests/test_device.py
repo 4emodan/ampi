@@ -167,7 +167,7 @@ def test_apps_that_are_off_are_neither_shown_nor_photographed(phone):
     screen["nodes"].append(node(4, 2, "Balance 1 234 €", [0, 1300, 1080, 1400], f=""))
     d, p = phone(screen=screen)
     text = ask(d, "device.screen")["text"]
-    assert "Balance" not in text and "1 window(s) of apps that are off" in text
+    assert "Balance" not in text and "window(s) of apps that are off" in text and "11:12" not in text
     out = ask(d, "device.screenshot")
     assert not out["ok"] and "off for Ampi" in out["error"]
     screen["app"] = "com.bank.app"
@@ -531,11 +531,11 @@ def test_a_watcher_opens_only_the_link_it_declared(phone):
 # --- the bridge: the owner's input right after an action on the phone -------------------------------------------
 
 class Quiet:
-    def __init__(self, since):
-        self.value = since
+    def __init__(self, since, last=None, reachable=True, configured=True):
+        self.value, self.last, self.reachable, self.configured = since, last, reachable, configured
 
-    async def since(self):
-        return self.value
+    async def check(self):
+        return {"since": self.value, "last": self.last} if self.reachable else None
 
 
 def bridge_bot(since):
@@ -548,8 +548,8 @@ def bridge_bot(since):
     async def answer(cq_id, text=None):
         answered.append(text)
 
-    b = NS(device_quiet=Quiet(since), profile=NS(owner_ids={42}, name="personal"), _send_text=send_text,
-           api=NS(answer_callback_query=answer))
+    b = NS(device_quiet=Quiet(since) if not isinstance(since, Quiet) else since, profile=NS(owner_ids={42}, name="personal"),
+           _send_text=send_text, api=NS(answer_callback_query=answer))
     return b, sent, answered
 
 
@@ -569,3 +569,152 @@ def test_the_owners_input_right_after_an_action_on_the_phone_is_ignored():
     assert not run(check(b, {"message": {"from": {"id": 7}, "chat": {"id": 7}, "text": "hi"}}))  # not the owner
     b.device_quiet = None
     assert not run(check(b, msg))
+
+
+# --- after the second review -------------------------------------------------------------------------------------
+
+def test_rejecting_always_gets_through_and_scheduled_or_backdated_messages_dont():
+    import time as _t
+    from assistant_bridge.bot import ProfileBot
+    check = ProfileBot._typed_on_ampis_phone
+    b, *_ = bridge_bot(2.0)
+    for data in ("ap:7:abc123:n", "ap:7:abc123:xreject"):
+        assert not run(check(b, {"callback_query": {"id": "q", "from": {"id": 42}, "data": data}}))
+    assert run(check(b, {"callback_query": {"id": "q", "from": {"id": 42}, "data": "ap:7:abc123:y"}}))
+    now = int(_t.time())
+    b, sent, _ = bridge_bot(Quiet(500.0, last=now - 500))
+    late = {"message": {"from": {"id": 42}, "chat": {"id": 42}, "text": "hi", "date": now - 495}}  # written then, arriving now
+    assert run(check(b, late)) and sent
+    b, sent, _ = bridge_bot(Quiet(500.0, last=now - 500))
+    assert run(check(b, {"message": {"from": {"id": 42}, "chat": {"id": 42}, "text": "hi", "date": now,
+                                     "is_from_offline": True}}))
+    b, sent, _ = bridge_bot(Quiet(500.0, last=now - 500))
+    assert not run(check(b, {"message": {"from": {"id": 42}, "chat": {"id": 42}, "text": "hi", "date": now}}))
+
+
+def test_when_the_tools_cant_say_buttons_wait_and_messages_pass():
+    from assistant_bridge.bot import ProfileBot
+    check = ProfileBot._typed_on_ampis_phone
+    b, *_ = bridge_bot(Quiet(None, reachable=False))
+    assert run(check(b, {"callback_query": {"id": "q", "from": {"id": 42}, "data": "ap:7:abc123:y"}}))
+    assert not run(check(b, {"message": {"from": {"id": 42}, "chat": {"id": 42}, "text": "what's wrong?"}}))
+
+
+def test_the_last_action_survives_a_restart_and_no_answer_keeps_it_quiet(tmp_path):
+    state = tmp_path / "device-last-act"
+    client = dev.DeviceClient("tcp:127.0.0.1:1")
+    side_ = dev.DeviceSide(client, dev.DeviceRules(), state=state)
+    side_.acting()
+    again = dev.DeviceSide(client, dev.DeviceRules(), state=state)
+    assert again.quiet_for() is not None and again.quiet_for() < 5
+    missing = dev.DeviceSide(client, dev.DeviceRules(), state=tmp_path / "gone" / "x")
+    assert missing.quiet_for() < 5  # unknown after a restart: as if it had just acted
+    client.unsure = True
+    assert again.quiet_for() == 0.0
+
+
+def test_requests_carry_a_deadline_and_go_one_at_a_time():
+    async def go():
+        seen, active, most = [], [0], [0]
+
+        async def serve(rd, wr):
+            active[0] += 1
+            most[0] = max(most[0], active[0])
+            req = json.loads(await rd.readline())
+            seen.append(req)
+            await asyncio.sleep(0.05)
+            wr.write(json.dumps({"ok": True, "data": {"n": len(seen)}}).encode() + b"\n")
+            await wr.drain()
+            wr.close()
+            active[0] -= 1
+
+        server = await asyncio.start_server(serve, "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        c = dev.DeviceClient(f"tcp:127.0.0.1:{port}")
+        await asyncio.gather(*(c.call({"cmd": "state"}) for _ in range(4)))
+        server.close()
+        return seen, most[0]
+
+    import time as _t
+    seen, most = run(go())
+    assert most == 1 and len(seen) == 4
+    assert all(abs(r["until"] / 1000 - _t.time() - dev.REQUEST_LIFE) < 5 for r in seen)
+
+
+def test_no_answer_to_an_action_leaves_it_unsure_until_the_phone_answers():
+    async def go():
+        answers = [None, {"ok": True, "data": {}}]
+
+        async def serve(rd, wr):
+            await rd.readline()
+            a = answers.pop(0)
+            if a is not None:
+                wr.write(json.dumps(a).encode() + b"\n")
+                await wr.drain()
+            wr.close()
+
+        server = await asyncio.start_server(serve, "127.0.0.1", 0)
+        c = dev.DeviceClient(f"tcp:127.0.0.1:{server.sockets[0].getsockname()[1]}")
+        with pytest.raises(ToolError):
+            await c.call({"cmd": "tap"}, acts=True)
+        first = c.unsure
+        await c.call({"cmd": "state"})
+        server.close()
+        return first, c.unsure
+
+    assert run(go()) == (True, False)
+
+
+def test_automation_apps_are_never_used_and_settings_always_asks(phone):
+    d, p = phone(rules={"apps": {"com.arlosoft.macrodroid": "full", SETTINGS: "full", dev.STORE: "full"}})
+    out = ask(d, "device.open", app="com.arlosoft.macrodroid")
+    assert not out["ok"] and "never uses it" in out["error"]
+    assert not ask(d, "device.install", app="net.dinglisch.android.taskerm")["ok"]
+    assert ask(d, "device.open", app=SETTINGS)["approval"]
+
+
+def test_back_and_home_are_limited(phone):
+    d, p = phone()
+    for _ in range(dev.KEYS_PER_MINUTE):
+        assert ask(d, "device.key", key="back")["ok"]
+    out = ask(d, "device.key", key="home")
+    assert not out["ok"] and "a minute" in out["error"]
+
+
+def test_telegram_addresses_are_refused_however_written(phone):
+    d, _ = phone(rules={"apps": {"com.android.chrome": "full"}})
+    for link in ("https:t.me/x", "https://t.me./x", "https://a@b@t.me/", "https://t%2Eme/x", "https://t\u3002me/x",
+                 "https://web.telegram.org/a/", "https://T.ME:443/x", "https:\\\\t.me\\x"):
+        assert not ask(d, "device.open", app="com.android.chrome", link=link)["ok"], link
+    assert ask(d, "device.open", app="com.android.chrome", link="https://wolt.com/fi")["ok"]
+    out = ask(d, "device.type", app=WOLT, label="Search", input="go to web.telegram.org")
+    assert not out["ok"] and "Telegram addresses" in out["error"]
+
+
+def test_telegram_on_the_web_counts_for_the_guard():
+    rules = dev.DeviceRules.parse(RULES)
+    browser = wolt_screen()
+    browser["windows"][1]["app"] = "com.android.chrome"
+    browser["nodes"].append(node(9, 1, "web.telegram.org/k/#@my_ampi_bot", [100, 150, 900, 230], f="e"))
+    assert dev.guarded(rules, browser)
+    browser["nodes"][-1]["b"] = [100, 1500, 900, 1600]  # a page mentioning it lower down
+    assert not dev.guarded(rules, browser)
+
+
+def test_the_side_navigation_bar_isnt_a_panel(phone):
+    screen = wolt_screen()
+    screen["windows"].append({"i": 4, "type": "system", "app": dev.SYSTEM_UI, "title": "", "active": False,
+                              "b": [2300, 0, 2400, 1080]})
+    screen["windows"][1]["b"] = [0, 0, 2300, 1080]
+    screen["windows"][0]["b"] = [0, 0, 2300, 136]  # the status bar, landscape: 136 of 1080 pixels
+    assert not dev.covered(screen)
+    screen["windows"].append({"i": 5, "type": "system", "app": dev.SYSTEM_UI, "title": "", "active": False,
+                              "b": [600, 0, 1800, 400]})  # a heads-up notification
+    assert dev.covered(screen)
+
+
+def test_a_label_found_by_its_description_works(phone):
+    screen = wolt_screen()
+    screen["nodes"][2]["desc"] = "Add Noodle Story ramen to order"  # text and description differ
+    d, p = phone(screen=screen)
+    assert ask(d, "device.press", app=WOLT, label="Add Noodle Story ramen to order")["ok"]

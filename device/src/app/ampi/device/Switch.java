@@ -41,15 +41,17 @@ public final class Switch extends BroadcastReceiver {
     public void onReceive(Context c, Intent i) {
         // Each button says what it does: a tap on "Stop" right after a stop from Telegram never starts Ampi again.
         if ("stop".equals(i.getAction())) set(c, true);
-        else if ("start".equals(i.getAction())) set(c, false);
     }
 
     static void show(Context c) {
         NotificationManager nm = c.getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Ampi's control", NotificationManager.IMPORTANCE_LOW));
         boolean off = stopped(c);
-        PendingIntent flip = PendingIntent.getBroadcast(c, off ? 2 : 1, new Intent(off ? "start" : "stop").setClass(c, Switch.class),
-                PendingIntent.FLAG_IMMUTABLE);
+        // Stopping: straight away. Starting again: a screen where the owner taps (an app that can fire notification buttons
+        // can't press that one: no other accessibility service is allowed, and Ampi never acts in its own app).
+        PendingIntent flip = off
+                ? PendingIntent.getActivity(c, 2, new Intent(c, StartActivity.class), PendingIntent.FLAG_IMMUTABLE)
+                : PendingIntent.getBroadcast(c, 1, new Intent("stop").setClass(c, Switch.class), PendingIntent.FLAG_IMMUTABLE);
         Notification n = new Notification.Builder(c, CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_menu_manage)
                 .setContentTitle(off ? "Ampi is stopped" : "Ampi can control this phone")

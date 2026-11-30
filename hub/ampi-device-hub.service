@@ -1,7 +1,7 @@
 # The hub on a Linux home computer (docs/DEVICE.md). Install as root:
-#   cp hub/ampi-hub.sh /usr/local/bin/ampi-hub && chmod 755 /usr/local/bin/ampi-hub
-#   cp hub/ampi-hub.service /etc/systemd/system/ && systemctl edit ampi-hub   (set AMPI_SERVER, User)
-#   systemctl enable --now ampi-hub
+#   cp hub/ampi-hub.sh /usr/local/bin/ampi-device-hub && chmod 755 /usr/local/bin/ampi-device-hub
+#   cp hub/ampi-device-hub.service /etc/systemd/system/ && systemctl edit ampi-device-hub   (AMPI_SERVER, User)
+#   systemctl enable --now ampi-device-hub
 [Unit]
 Description=Ampi's phone: adb forward and the SSH link to the server
 After=network-online.target
@@ -10,7 +10,7 @@ Wants=network-online.target
 [Service]
 User=ampihub
 Environment=AMPI_SERVER=ampidevice@your.server
-ExecStart=/usr/local/bin/ampi-hub
+ExecStart=/usr/local/bin/ampi-device-hub
 Restart=always
 RestartSec=20
 NoNewPrivileges=true

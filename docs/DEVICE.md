@@ -31,7 +31,7 @@ phone:  Ampi Device app (abstract socket "ampi-device", answers only adbd)
    other users), and `/run/ampi-device`, where only that user can make the socket and only ampi-tools can use it.
 3. On the home computer, once: `ssh-keyscan -t ed25519 your.server >> ~/.ssh/known_hosts`, and compare the key with
    `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the server. The hub never accepts a new host key itself.
-4. Linux: `hub/ampi-hub.service` (as its comment says). Windows: `hub\ampi-hub.ps1 -Server ampidevice@your.server`.
+4. Linux: `hub/ampi-device-hub.service` (as its comment says; not deploy/ampi-hub.service, which is the dashboard's). Windows: `hub\ampi-hub.ps1 -Server ampidevice@your.server`.
 5. `[device] address = "unix:/run/ampi-device/device.sock"` in the tools' config.toml.
 
 Tested: `scripts/test-device-link.sh` runs the installer's drop-in against a throwaway sshd (OpenSSH 8.2): the socket
@@ -85,3 +85,36 @@ guard = ["Ampi", "@your_ampi_bot"]              # how Ampi's bot chat is titled 
 
 As device owner it turns off the lock screen, keeps the screen on while charging, and allows its own notification.
 The debug build is `testOnly`, so a test device owner can be removed again (`dpm remove-active-admin`).
+
+## Telegram on Ampi's phone (the owner's own account)
+
+Ampi could act as the owner there. What holds, in order of strength:
+
+1. **A Telegram cloud password (two-step verification) on the account: required before signing in on the phone.**
+   Without it, a login code read on the phone would let anyone sign in to the account elsewhere.
+2. **`confirm_on_phone = true`** (required: Telegram apps are refused without it): every approval also needs the
+   owner's fingerprint on their own phone. A tap on Approve in Telegram alone runs nothing.
+3. **The bridge ignores the owner's messages and button presses** sent or arriving within 20 s of an action on the
+   phone, scheduled or offline-queued ones, and, when it can't ask ampi-tools, button presses. Reject buttons and
+   `/cancel` always work. The time of the last action is kept on disk; an action without an answer keeps it quiet
+   until the phone answers again; requests reach the phone within 15 s or are refused there (the clocks of the server
+   and the phone must agree).
+4. **The guard**: Ampi's bot chat (title or @username at the top of a Telegram window), Telegram on the web (its
+   address at the top of a browser), never read or touched. Telegram links and addresses are never opened or typed;
+   long presses in Telegram (scheduled messages), the system's panels, recents and edge swipes are never used; Back and
+   Home at most 6 a minute.
+5. **Apps that act later are never used**: automation apps, assistants, shell access (ops_device.NEVER), and no other
+   accessibility service is allowed on the phone (device owner). Settings always asks.
+
+What is left: a message Ampi writes as the owner still reaches the bot when it arrives more than 20 s after its last
+action on the phone (for example a page in a browser that sends it later). Such a message has the owner's rights in
+chat, but every approval still needs the fingerprint. A separate Telegram account on the phone avoids all of this.
+
+## Known limits
+
+- The hub computer: adb's forward (127.0.0.1:7310) and adb itself (5037) give full control of the phone to anything
+  running there. It should be a single-user machine that runs nothing else.
+- On the server, the hub's SSH key can make sockets in world-writable places (/tmp, /dev/shm, /var/tmp) besides
+  /run/ampi-device; sticky directories keep it from replacing other users' files.
+- A heads-up notification smaller than the status-bar limit can still show in a screenshot; screen reads leave the
+  system's windows out entirely.

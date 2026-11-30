@@ -246,11 +246,27 @@ class ProfileBot:
         text = str((message or {}).get("text") or "").strip()
         if re.fullmatch(r"/cancel(@\w+)?", text):
             return False
-        since = await quiet.since()
-        if since is None or since >= DEVICE_QUIET:
+        if cq is not None and re.fullmatch(r"ap:\d+:\w+:(n|xreject)", str(cq.get("data") or "")):
+            return False  # rejecting a request only ever stops something
+        got = await quiet.check()
+        if got is None:
+            # The tools can't say: a button press can't do anything without them anyway, so it waits; a message passes.
+            hold = cq is not None and quiet.configured
+            since = 0.0
+        else:
+            since, last = got["since"], got["last"]
+            sent = (message or {}).get("date")
+            hold = (since is not None and since < DEVICE_QUIET) or (
+                # by when it was written, not when it arrived: a backlog or a restart doesn't let it through
+                message is not None and last is not None and isinstance(sent, int) and last - 5 <= sent <= last + DEVICE_QUIET)
+            if message is not None and message.get("is_from_offline") and quiet.configured:
+                hold = True  # scheduled or queued while offline: written at some other time
+        if not hold:
             return False
-        note = (f"⏸ Ignored: I acted on my own phone {int(since)} s ago, where your Telegram is signed in, so this may "
-                f"not be from you. If it was, send it again in {int(DEVICE_QUIET - since) + 1} s.")
+        since = since or 0.0
+        wait = int(max(0.0, DEVICE_QUIET - since)) + 1
+        note = ("⏸ Ignored: it was sent or arrived right after I acted on my own phone, where your Telegram is signed in, "
+                f"so it may not be from you. If it was you, send it again in {wait} s.")
         log.warning("[%s] owner %s ignored: Ampi acted on its phone %.0f s before", self.profile.name,
                     "message" if message else "button", since)
         with contextlib.suppress(Exception):

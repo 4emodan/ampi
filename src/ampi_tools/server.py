@@ -145,7 +145,7 @@ def load_telegram_rules(path: Path) -> TelegramRules:
 def load_device(path: Path) -> "ops_device.DeviceSide | None":
     raw = tomllib.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     try:
-        return ops_device.load(raw)
+        return ops_device.load(raw, path.parent)
     except ValueError as e:
         sys.exit(f"{path}: {e}")
 
@@ -334,7 +334,8 @@ class Daemon:
                 # The bridge, before it handles anything from the owner: how long since Ampi last acted on its phone
                 # (where the owner's Telegram may be signed in).
                 side = self.services.device_side
-                return {"ok": True, "since": side.quiet_for() if side is not None else None}
+                return {"ok": True, "since": side.quiet_for() if side is not None else None,
+                        "last": side.last_act or None if side is not None else None, "configured": side is not None}
             if cmd == "telegram.protect":
                 ids = request.get("ids")
                 if not isinstance(ids, list) or not all(isinstance(i, int) and not isinstance(i, bool) for i in ids):

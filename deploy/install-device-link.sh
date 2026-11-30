@@ -14,7 +14,8 @@ LINK_USER=ampidevice
 USE_GROUP=ampidevice-use
 TOOLS_USER=ampitools
 CONF_DIR=/etc/ampi-device
-DROPIN=/etc/ssh/sshd_config.d/ampi-device.conf
+# 00-: sshd takes the first value it finds, so this must come before other drop-ins (cloud images ship 50-...).
+DROPIN=/etc/ssh/sshd_config.d/00-ampi-device.conf
 TMPFILES=/etc/tmpfiles.d/ampi-device.conf
 
 if [[ $EUID -ne 0 ]]; then
@@ -26,6 +27,7 @@ reload_sshd() {
   systemctl reload ssh 2>/dev/null || systemctl reload sshd
 }
 
+rm -f /etc/ssh/sshd_config.d/ampi-device.conf  # its old name
 if [[ ${1:-} == --uninstall ]]; then
   rm -f "$DROPIN"
   sshd -t && reload_sshd
@@ -108,6 +110,17 @@ if [[ $(sshd -T -C "$EVERYONE") != "$BEFORE" ]]; then
   echo "The drop-in would change sshd for other users too; it was removed again (nothing was reloaded)." >&2
   exit 1
 fi
+# And for the hub's user, exactly what it says (another drop-in's Match could win for some setting).
+GOT=$(sshd -T -C "user=$LINK_USER,host=hub,addr=192.0.2.2")
+for want in "allowtcpforwarding remote" "permitlisten none" "allowstreamlocalforwarding remote" "permittty no" \
+            "forcecommand /usr/sbin/nologin" "x11forwarding no" "allowagentforwarding no" "permittunnel no" \
+            "passwordauthentication no" "authorizedkeysfile $CONF_DIR/authorized_keys"; do
+  if ! grep -qix "$want" <<< "$GOT"; then
+    rm -f "$DROPIN"
+    echo "For $LINK_USER, sshd wouldn't use \"$want\" (another setting wins); the drop-in was removed again." >&2
+    exit 1
+  fi
+done
 reload_sshd
 
 echo "==> Check"

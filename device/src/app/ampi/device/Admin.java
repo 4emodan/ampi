@@ -32,6 +32,8 @@ public final class Admin extends DeviceAdminReceiver {
         dpm.setGlobalSetting(me, Settings.Global.STAY_ON_WHILE_PLUGGED_IN, "7");
         dpm.setPermissionGrantState(me, c.getPackageName(), Manifest.permission.POST_NOTIFICATIONS,
                 DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED);
+        // No other app may read or press anything on this phone (it could press "Let Ampi control again", or act later).
+        dpm.setPermittedAccessibilityServices(me, java.util.List.of(c.getPackageName()));
         Switch.show(c);
     }
 }

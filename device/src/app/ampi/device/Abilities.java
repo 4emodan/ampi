@@ -83,6 +83,9 @@ final class Abilities {
             }
             // Stopped by the owner, or its notification (the off switch) hidden or blocked: nothing at all.
             if (Switch.stopped(s) || !Switch.visible(s)) throw new No("stopped");
+            // Asked long ago (queued behind other requests, a stalled link): too late to act on.
+            long until = r.optLong("until", 0);
+            if (until > 0 && System.currentTimeMillis() > until) throw new No("late");
             Switch.ensureShown(s);  // swiped away (Android 14+ allows it): back before anything happens
             switch (cmd) {
                 case "layout": return ok(layout());

@@ -26,17 +26,23 @@ public final class Hands extends AccessibilityService {
     @Override
     protected void onServiceConnected() {
         abilities = new Abilities(this);
-        try {
-            Admin.setUp(this);
-        } catch (SecurityException e) {
-            // Right after an update Android may not have the administrator back yet; Admin.onEnabled does it then.
-            Log.w("AmpiDevice", "administrator not ready: " + e.getMessage());
-        }
+        setUp(0);
         Switch.show(this);
         running = true;
         Thread t = new Thread(this::serve, "ampi-device");
         t.setDaemon(true);
         t.start();
+    }
+
+    /** Right after an update Android may not have the administrator back yet: try again for a minute. */
+    private void setUp(int attempt) {
+        try {
+            Admin.setUp(this);
+            if (attempt > 0) Log.i("AmpiDevice", "set up after " + attempt + " retries");
+        } catch (SecurityException e) {
+            Log.w("AmpiDevice", "administrator not ready (" + attempt + ")");
+            if (attempt < 12) new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> setUp(attempt + 1), 5000);
+        }
     }
 
     private void serve() {

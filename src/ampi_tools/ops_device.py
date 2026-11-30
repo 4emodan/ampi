@@ -21,7 +21,9 @@ import json
 import re
 import secrets
 import time
-from collections import OrderedDict
+from collections import OrderedDict, deque
+from pathlib import Path
+from urllib.parse import urlsplit
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -47,9 +49,20 @@ GESTURES = ("click", "long", "scroll_forward", "scroll_backward", "focus")
 KEYS = ("back", "home")  # recents and the notification shade would show what other apps hold
 SNAPSHOTS_KEPT = 5
 GUARD_TOP = 0.2  # a chat's title bar: the top fifth of its window
-BAR = 0.08  # the status bar is at most this part of the screen; a bigger system panel covers it
+BAR = 0.15  # a system bar along an edge is at most this part of the screen; anything bigger is a panel over it
 EDGE = 0.03  # swipes don't start this close to the screen's edges (system gestures: recents, the shade)
 UNLABELLED = ("device.tap", "device.press", "device.type", "device.swipe")
+SETTINGS_APP = "com.android.settings"  # never "full": each change there asks (special access, accounts, Ampi itself)
+# Apps that act on their own later (automation, assistants, shell access): never used, never installed, never touched.
+NEVER = frozenset({"com.arlosoft.macrodroid", "net.dinglisch.android.taskerm", "net.dinglisch.android.tasker",
+                   "com.llamalab.automate", "com.joaomgcd.autoinput", "com.joaomgcd.autonotification", "com.ifttt.ifttt",
+                   "moe.shizuku.privileged.api", "com.google.android.apps.bard", "com.google.android.googlequicksearchbox",
+                   "com.google.android.apps.googleassistant", "com.termux", "com.samsung.android.bixby.agent"})
+TELEGRAM_HOSTS = ("t.me", "telegram.me", "telegram.org", "telegram.dog", "telesco.pe", "tdesktop.com")
+# Telegram addresses in text: typed into a browser, or in its address bar.
+TELEGRAM_TEXT = re.compile(r"(?<![\w-])(t\.me|telegram\.(me|org|dog)|telesco\.pe|tdesktop\.com)(?![\w-])", re.IGNORECASE)
+KEYS_PER_MINUTE = 6  # Back and Home always work: not as a way to keep the owner's messages ignored (device.quiet)
+REQUEST_LIFE = 15  # seconds: a request that reaches the phone later is refused there
 # The phone answers with codes; only these words reach Ampi.
 REFUSALS = {
     "stopped": "the owner stopped Ampi on the phone (only they can let it control again, from its notification)",
@@ -61,6 +74,7 @@ REFUSALS = {
     "cancelled": "the phone cancelled the gesture", "timeout": "the phone didn't finish in time; check the screen",
     "failed": "the phone couldn't do it", "bad_request": "the phone didn't understand the request",
     "system_ui": "the system's own panels (notifications, quick settings) aren't touched; nothing was done",
+    "late": "the request reached the phone too late (or the phone's clock is off); nothing was done",
 }
 APP_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,60}(\.[A-Za-z0-9_]{1,60}){1,8}")
 BANNED_SCHEMES = ("intent", "file", "content", "javascript", "data", "android-app")
@@ -80,8 +94,15 @@ def _link(v: Any) -> str:
     m = re.match(r"([a-z][a-z0-9+.-]{0,30}):", v)
     if not m or m[1] in BANNED_SCHEMES:
         raise ToolError("a web, store or app link (not intent:, file: or content:)")
-    if TELEGRAM_LINK.match(v):
+    if TELEGRAM_LINK.match(v) or TELEGRAM_TEXT.search(v) or "\\" in v or "telegram" in v.lower():
         raise ToolError("links into Telegram aren't opened on Ampi's phone")
+    if m[1] in ("http", "https"):
+        parts = urlsplit(v)
+        if not re.fullmatch(r"[A-Za-z0-9.-]{1,253}(:\d{1,5})?", parts.netloc or ""):
+            raise ToolError("an unusual web address (user names, encoded or foreign characters in the host); give the plain one")
+        host = (parts.hostname or "").rstrip(".").lower()
+        if any(host == h or host.endswith("." + h) for h in TELEGRAM_HOSTS):
+            raise ToolError("links into Telegram aren't opened on Ampi's phone")
     return v
 
 
@@ -118,6 +139,8 @@ def _label(v: Any) -> str:
 def _input(v: Any) -> str:
     if not isinstance(v, str) or len(v) > 2000 or re.search(r"[\x00-\x08\x0b-\x1f\x7f]", v):
         raise ToolError("text of at most 2000 characters (line breaks allowed)")
+    if TELEGRAM_TEXT.search(v):
+        raise ToolError("Telegram addresses aren't typed on Ampi's phone")
     return v
 
 
@@ -176,6 +199,8 @@ class DeviceClient:
 
     def __init__(self, address: str, timeout: float = 20):
         self.address, self.timeout = address, timeout
+        self.lock = asyncio.Lock()  # the phone does one thing at a time; a queue there would act late
+        self.unsure = False  # an action got no answer: it may still happen (device.quiet stays at 0 until the phone answers)
 
     async def _open(self):
         kind, _, where = self.address.partition(":")
@@ -185,6 +210,16 @@ class DeviceClient:
         return await asyncio.open_connection(host, int(port), limit=16 * 1024 * 1024)
 
     async def call(self, req: dict, acts: bool = False) -> dict:
+        try:
+            await asyncio.wait_for(self.lock.acquire(), 30)
+        except asyncio.TimeoutError:
+            raise ToolError("the phone is busy with another request; nothing was done, try again") from None
+        try:
+            return await self._call({**req, "until": int((time.time() + REQUEST_LIFE) * 1000)}, acts)
+        finally:
+            self.lock.release()
+
+    async def _call(self, req: dict, acts: bool) -> dict:
         try:
             rd, wr = await asyncio.wait_for(self._open(), 5)
         except (OSError, asyncio.TimeoutError, ValueError):
@@ -201,8 +236,11 @@ class DeviceClient:
             wr.close()
         if not isinstance(resp, dict):
             # No answer: Android may have closed the socket (the app restarted) or it is still busy.
+            if acts:
+                self.unsure = True
             raise ToolError("no answer from the phone" + ("; it may or may not have happened, read the screen again"
                                                           if acts else ""))
+        self.unsure = False  # it answered: whatever was before is done (it serves one request at a time)
         if not resp.get("ok"):
             raise ToolError(REFUSALS.get(str(resp.get("error")), "the phone refused"))
         data = resp.get("data")
@@ -214,13 +252,40 @@ class DeviceSide:
     client: Any
     rules: DeviceRules
     screens: OrderedDict = field(default_factory=OrderedDict)  # snapshot id -> layout (the last few)
-    last_act: float = 0.0  # time.monotonic() of the last action on the phone (device.quiet)
+    last_act: float = 0.0  # time.time() of the last action on the phone (device.quiet), kept in `state`
+    state: Path | None = None
+    keys: deque = field(default_factory=deque)
+
+    def __post_init__(self) -> None:
+        if self.state is not None:
+            try:
+                self.last_act = float(self.state.read_text().strip())
+            except (OSError, ValueError):
+                self.last_act = time.time()  # unknown after a restart: as if it had just acted
 
     def acting(self) -> None:
-        self.last_act = time.monotonic()
+        self.last_act = time.time()
+        if self.state is not None:
+            try:
+                tmp = self.state.with_suffix(".tmp")
+                tmp.write_text(repr(self.last_act))
+                tmp.replace(self.state)
+            except OSError:
+                pass
 
     def quiet_for(self) -> float | None:
-        return None if not self.last_act else time.monotonic() - self.last_act
+        if getattr(self.client, "unsure", False):
+            return 0.0  # an action without an answer may still be happening
+        return None if not self.last_act else max(0.0, time.time() - self.last_act)
+
+    def key_allowed(self) -> bool:
+        now = time.monotonic()
+        while self.keys and now - self.keys[0] > 60:
+            self.keys.popleft()
+        if len(self.keys) >= KEYS_PER_MINUTE:
+            return False
+        self.keys.append(now)
+        return True
 
     def keep(self, layout: dict) -> str:
         sid = secrets.token_hex(4)
@@ -247,6 +312,14 @@ def guarded(rules: DeviceRules, layout: dict) -> bool:
     """Ampi's own bot chat is on screen in a Telegram app: its name or @username in the title bar (the top of that
     app's own window, so split screen and small windows count too)."""
     windows = {w.get("i"): w for w in layout.get("windows") or []}
+    for n in layout.get("nodes") or []:  # Telegram on the web: its address at the top of a browser
+        w = windows.get(n.get("w"))
+        if w is None or is_telegram(str(w.get("app") or "")):
+            continue
+        top, bottom = (w.get("b") or [0, 0, 0, 0])[1], (w.get("b") or [0, 0, 0, 0])[3]
+        if (n.get("b") or [0, 0, 0, 0])[1] <= top + (bottom - top) * GUARD_TOP and \
+                TELEGRAM_TEXT.search(f"{n.get('text') or ''} {n.get('desc') or ''}"):
+            return True
     tg = {i: w for i, w in windows.items() if is_telegram(str(w.get("app") or ""))}
     if not tg:
         return False
@@ -279,9 +352,14 @@ def covered(layout: dict) -> bool:
     """A system panel bigger than the status bar is open (the notification shade, quick settings, a heads-up
     notification, a dialog of the system's): it shows what other apps hold."""
     h = _height(layout)
+    width = max([(w.get("b") or [0, 0, 0, 0])[2] for w in layout.get("windows") or []] + [1])
     for w in layout.get("windows") or []:
         b = w.get("b") or [0, 0, 0, 0]
-        if w.get("app") == SYSTEM_UI and b[3] - b[1] > h * BAR and b[1] < h * (1 - BAR):
+        if w.get("app") != SYSTEM_UI:
+            continue
+        # The status and navigation bars: along an edge, small. Anything else of the system's is a panel over the screen.
+        bar = ((b[1] <= 0 or b[3] >= h) and b[3] - b[1] <= h * BAR) or ((b[0] <= 0 or b[2] >= width) and b[2] - b[0] <= width * BAR)
+        if not bar:
             return True
     return False
 
@@ -354,7 +432,8 @@ def _off(rules: DeviceRules, app: str) -> bool:
 def _visible_layout(s: Services, layout: dict) -> dict:
     """Windows of apps the owner switched off for Ampi are left out, with their elements."""
     rules = side(s).rules
-    off = {w.get("i") for w in layout.get("windows") or [] if _off(rules, str(w.get("app") or ""))}
+    # Off apps, and the system's bars (a heads-up notification there would show another app's message).
+    off = {w.get("i") for w in layout.get("windows") or [] if _off(rules, str(w.get("app") or "")) or w.get("app") == SYSTEM_UI}
     return {**layout, "windows": [w for w in layout.get("windows") or [] if w.get("i") not in off],
             "nodes": [n for n in layout.get("nodes") or [] if n.get("w") not in off], "hidden": len(off)}
 
@@ -442,7 +521,7 @@ async def _target(s: Services, a: dict) -> dict:
         if len(hits) > 1:
             raise ToolError(f"{len(hits)} elements are labelled “{clean(a['label'], 80)}”; use `device screen` and a number")
         x, y = _center(hits[0])
-        want = a["label"]
+        want = str(hits[0].get("text") or "").strip() or str(hits[0].get("desc") or "").strip()  # as the phone says it
     elif a.get("snapshot") is not None:
         n = _node_of(s, a)
         x, y = _center(n)
@@ -535,6 +614,10 @@ def check(s: Services, o: dict, origin: str, watcher: bool = False) -> bool:
     mode = side(s).rules.mode(app)
     if op == "device.key" and o["args"]["resolved"].get("key") in ("back", "home"):
         mode = "full" if mode != "off" else "ask"  # leaving is always possible; never a way into an app
+    if app in NEVER and op != "device.key":
+        raise ToolError(f"{app} acts on its own later (automation, assistant or shell access): Ampi never uses it")
+    if app == SETTINGS_APP and mode == "full":
+        mode = "ask"
     if mode == "off":
         raise ToolError(f"{app or 'that app'} is off for Ampi (the owner's [device] settings)")
     if mode == "read":
@@ -619,6 +702,8 @@ async def dev_swipe(s: Services, a: dict) -> str:
 
 async def dev_key(s: Services, a: dict) -> str:
     r = a["resolved"]
+    if not side(s).key_allowed():
+        raise ToolError(f"at most {KEYS_PER_MINUTE} Back/Home presses a minute")
     await _act(s, r, {"cmd": "key", "key": r["key"]})
     return f"Pressed {r['key']}."
 
@@ -667,9 +752,9 @@ DEVICE_OPS = [
 OPS.update({op.name: op for op in DEVICE_OPS})
 
 
-def load(home_config: dict) -> DeviceSide | None:
+def load(home_config: dict, home: Path | None = None) -> DeviceSide | None:
     rules = DeviceRules.parse(home_config.get("device"))
     if rules is None:
         return None
-    return DeviceSide(DeviceClient(rules.address), rules)
+    return DeviceSide(DeviceClient(rules.address), rules, state=home / "device-last-act" if home else None)
 
