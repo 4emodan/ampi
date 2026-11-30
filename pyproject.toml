@@ -28,6 +28,7 @@ checkout = "ampi_tools.client:checkout_main"
 payment = "ampi_tools.client:payment_main"
 phone = "ampi_tools.client:phone_main"
 signin = "ampi_tools.client:signin_main"
+device = "ampi_tools.client:device_main"
 ampi-tools = "ampi_tools.server:main"
 watchers = "assistant_bridge.watch.cli:main"
 

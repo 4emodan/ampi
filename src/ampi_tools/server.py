@@ -55,7 +55,7 @@ from .maps import LATLNG_RE, Maps, latlng, zone
 from .ops_wolt import BASKET_OPS as WOLT_BASKET_OPS
 from .ops_checkout import PRIVATE_ONLY as CHECKOUT_PRIVATE, CheckoutClient, CheckoutSide, PaymentRules
 from . import ops_phone
-from . import ops_attach, ops_connect, ops_flow, ops_signin
+from . import ops_attach, ops_connect, ops_device, ops_flow, ops_signin
 from .vault import Vault, mask_cards, mask_coords, mask_text
 from .wolt import Wolt, WoltAuth
 from .meta import INSTAGRAM, THREADS, MetaAuth, MetaClient, MetaService, RedactingFormatter, redact, register_secret
@@ -135,6 +135,14 @@ def load_telegram_rules(path: Path) -> TelegramRules:
     raw = tomllib.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     try:
         return TelegramRules.parse(raw.get("telegram"))
+    except ValueError as e:
+        sys.exit(f"{path}: {e}")
+
+
+def load_device(path: Path) -> "ops_device.DeviceSide | None":
+    raw = tomllib.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    try:
+        return ops_device.load(raw)
     except ValueError as e:
         sys.exit(f"{path}: {e}")
 
@@ -348,6 +356,7 @@ class Daemon:
             if origin == "unknown":
                 self.permissions.refuse_lost(ops)
         ops_phone.check_phone(ops, origin)
+        ops_device.check_who(ops, origin)
         ops_signin.check(ops, origin)
         ops_attach.check(ops, origin)
         if any(o["op"].startswith(("checkout.", "signin.")) and o["op"] not in ops_connect.BROWSERLESS for o in ops):
@@ -418,6 +427,8 @@ class Daemon:
                 ask = needs_approval(self.services, o, origin)  # also refuses "never" chats
                 if ask or o["op"] in self.policy.require_approval:
                     critical = True
+            elif o["op"] in ops_device.WRITES:
+                critical = critical or ops_device.check(self.services, o, origin) or o["op"] in self.policy.require_approval
             elif o["op"] == "telegram.mark_read":
                 # Unread badges are how the owner notices messages: only the owner's own chat clears them freely.
                 critical = critical or origin != "private" or o["op"] in self.policy.require_approval
@@ -528,6 +539,9 @@ class Daemon:
             level = "places"  # places in the owner's city stay readable: street, full address, email, phone, names
         else:
             level = "light"
+        jpeg = resp.pop("jpeg", None) if any(o["op"] == "device.screenshot" for o in ops) else None
+        if jpeg is not None:  # a picture can't be masked (cards show at most their last digits on screens)
+            return {**self._mask_obj(resp, level), "jpeg": jpeg}
         file = resp.pop("file", None) if any(o["op"] == "gmail.download" for o in ops) else None
         masked = self._mask_obj(resp, level)
         if file is None:
@@ -1268,6 +1282,9 @@ class Daemon:
         if declared and not fits and not agent:
             raise ToolError(f"{op} from step {step} would go somewhere the watcher didn't declare; refused")
         force_ask = False
+        if op in ops_device.WRITES:
+            # The owner's mode for that app: "ask" asks even an approved watcher; "off" and "read" refuse.
+            force_ask = ops_device.check(self.services, o, "watcher", watcher=True)
         if op in ("checkout.fill", "checkout.pay"):
             # Personal info only as its spec declares (`uses`), shown in its approval.
             uses_entry = next((e for e in k.manifest(w) if e.get("kind") == "uses"), None)
@@ -1682,6 +1699,7 @@ async def _serve(home: Path) -> None:
         services.checkout_side = CheckoutSide(CheckoutClient(), Vault(home), load_payment_rules(home / "config.toml"))
         services.phone_client = ops_phone.PhoneClient()
         services.signin_client = ops_signin.SigninClient()
+        services.device_side = load_device(home / "config.toml")
         services.connector = ops_connect.Connector(store.notice)
         services.flows = ops_flow.Flows(home / "flows", ops_flow.Journal(home / "flows.sqlite3"))
         approvals = Approvals(home / "approvals.sqlite3")

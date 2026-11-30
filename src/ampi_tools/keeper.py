@@ -144,6 +144,8 @@ def actual_route(op: str, args: dict, raw: dict | None = None) -> dict:
             out[k] = chat.get("peer_id", raw.get("chat"))
         elif op == "gmail.send" and k in ("to", "cc"):
             out[k] = r.get(k, raw.get(k)) or ""
+        elif op.startswith("device.") and k == "app":
+            out[k] = r.get("app", raw.get("app")) or ""
         elif op.startswith("checkout.") and k == "site":
             out[k] = r.get("origin")
         else:

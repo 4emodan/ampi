@@ -58,6 +58,7 @@ class Services:
     thweb_client: Any = None  # meta_session.WebClient (the owner's Threads web session)
     phone_client: Any = None  # ops_phone.PhoneClient
     signin_client: Any = None  # ops_signin.SigninClient
+    device_side: Any = None  # ops_device.DeviceSide (Ampi's own phone)
     flows: Any = None  # ops_flow.Flows
     connector: Any = None  # ops_connect.Connector
     attach_dir: Path | None = None  # files waiting for the owner's answer (ops_attach)

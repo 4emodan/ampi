@@ -36,7 +36,7 @@ TRASH_PER_DAY = 50      # emails per watcher
 ITEMS_PER_DAY = 500     # the same, all its Gmail changes together
 TRASH_MAX_AGE = 3 * 24 * 3600
 ADAPTERS = ("todoist", "gmail", "youtube", "threads", "instagram", "igweb", "thweb", "telegram", "maps", "wolt", "info",
-            "checkout", "payment", "phone", "signin")
+            "checkout", "payment", "phone", "signin", "device")
 # Not ampi-tools' own: the engine leaves these tools out of a watcher's AI step.
 OUTSIDE_TOOLS = {"tg-read": ("Bash(tg-read:*)",), "web": ("WebSearch", "WebFetch"), "browse": ("Bash(browse:*)",)}
 # "changes.*": what changes something of the owner's or acts in their name. Not: looking around in the checkout browser and
@@ -44,9 +44,9 @@ OUTSIDE_TOOLS = {"tg-read": ("Bash(tg-read:*)",), "web": ("WebSearch", "WebFetch
 CHANGES = frozenset(ws.WRITE_OPS) - {"checkout.snapshot", "checkout.open", "checkout.click", "checkout.type", "checkout.choose",
                                      "checkout.back", "checkout.close", "info.reveal", "info.collect"} | {
     "phone.notify", "phone.alarm", "phone.timer", "phone.cancel", "info.save_place", "info.revoke", "telegram.revoke",
-    "gmail.download", "signin.fill", "signin.code", "signin.session", "signin.connect", "signin.disconnect"}
+    "gmail.download", "signin.fill", "signin.code", "signin.session", "signin.connect", "signin.disconnect", "device.stop"}
 # Already confirmed in their own way (a fingerprint on the phone), or their result is for Ampi: no "ask each time" for these.
-NO_ASK = frozenset({"signin.fill", "signin.code", "signin.session", "signin.disconnect", "gmail.download", "telegram.revoke", "info.revoke"})
+NO_ASK = frozenset({"device.stop", "signin.fill", "signin.code", "signin.session", "signin.disconnect", "gmail.download", "telegram.revoke", "info.revoke"})
 MAX_ROLE = 1000
 
 _SCHEMA = """

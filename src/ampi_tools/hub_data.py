@@ -14,7 +14,7 @@ from .ops_social_session import is_social_request
 from .todoist import ToolError
 
 ADAPTER_NAMES = {"todoist": "Todoist", "gmail": "Gmail", "youtube": "YouTube", "threads": "Threads", "instagram": "Instagram",
-                 "igweb": "Instagram (your session)", "thweb": "Threads (your session)", "telegram": "Telegram as you",
+                 "igweb": "Instagram (your session)", "thweb": "Threads (your session)", "telegram": "Telegram as you", "device": "Ampi's phone",
                  "maps": "Google Maps", "wolt": "Wolt", "info": "Personal info", "checkout": "Checkout browser",
                  "payment": "Payments", "phone": "Your phone", "signin": "Logins and accounts", "tg-read": "Reading your Telegram",
                  "web": "Web search", "browse": "Web browser"}

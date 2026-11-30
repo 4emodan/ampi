@@ -1,0 +1,574 @@
+"""Ampi's own phone (docs/DEVICE.md): the Ampi Device app's abilities, as ampi-tools operations (registered into ops.OPS).
+
+The phone decides nothing. Here:
+- every app has a mode, set by the owner in config.toml [device] (root-owned): off (Ampi neither sees nor touches it),
+  read, ask (each change asks the owner) or full (changes without asking from the owner's own chat; watchers as
+  declared and approved). Anything else that asks for a change (a group, a forwarded message) asks the owner; reading
+  the screen is only for the owner's chat and watchers.
+- the app every change is meant for, and the label at the point it touches, are fixed before anyone approves; the phone
+  refuses if another app or another label is there when it acts.
+- Ampi's own Telegram chat with the owner is never touched or read on the phone (the guard): Approve buttons pressed
+  there would count as the owner's.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+import secrets
+from collections import OrderedDict
+from dataclasses import dataclass, field
+from typing import Any
+
+from .ops import FIELDS, OPS, PRE_RESOLVE, Op, Services, _choice, clean
+from .todoist import ToolError
+
+DEFAULT_ADDRESS = "unix:/run/ampi-device/device.sock"
+MODES = ("off", "read", "ask", "full")
+READS = frozenset({"device.state", "device.apps", "device.screen", "device.screenshot"})
+WRITES = frozenset({"device.open", "device.install", "device.tap", "device.press", "device.type", "device.swipe",
+                    "device.key", "device.remove"})
+OWNER_ONLY = frozenset({"device.stop"})
+# Telegram apps: Ampi's own bot chat is off limits in them (an Approve press there would count as the owner's).
+TELEGRAM_APPS = frozenset({"org.telegram.messenger", "org.telegram.messenger.web", "org.thunderdog.challegram"})
+STORE = "com.android.vending"
+GESTURES = ("click", "long", "scroll_forward", "scroll_backward", "focus")
+KEYS = ("back", "home", "recents", "notifications", "quick_settings")
+SNAPSHOTS_KEPT = 5
+GUARD_TOP = 0.2  # a chat's title bar: the top fifth of the screen
+# The phone answers with codes; only these words reach Ampi.
+REFUSALS = {
+    "stopped": "the owner stopped Ampi on the phone (only they can let it control again, from its notification)",
+    "own_app": "Ampi Device itself is never touched", "app_changed": "another app is on screen there now; nothing was done",
+    "changed": "the screen changed since it was read; nothing was done (read it again)", "no_app": "that app isn't on the phone",
+    "no_link": "no app on the phone opens that link", "not_owner": "Ampi Device isn't the phone's administrator (docs/DEVICE.md)",
+    "system_app": "system apps aren't removed", "secure": "the app on screen doesn't allow screenshots",
+    "too_soon": "screenshots at most about three a second; try again", "not_editable": "that element doesn't take text",
+    "cancelled": "the phone cancelled the gesture", "timeout": "the phone didn't finish in time; check the screen",
+    "failed": "the phone couldn't do it", "bad_request": "the phone didn't understand the request",
+}
+APP_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,60}(\.[A-Za-z0-9_]{1,60}){1,8}")
+BANNED_SCHEMES = ("intent", "file", "content", "javascript", "data", "android-app")
+
+
+# --- arguments ---------------------------------------------------------------------------------------------
+
+def _app(v: Any) -> str:
+    if not isinstance(v, str) or not APP_RE.fullmatch(v):
+        raise ToolError("an app is its package name, like com.wolt.android (see `device apps`)")
+    return v
+
+
+def _link(v: Any) -> str:
+    if not isinstance(v, str) or not 0 < len(v) <= 500 or re.search(r"[\s\x00-\x1f]", v):
+        raise ToolError("a link of at most 500 characters, without spaces")
+    m = re.match(r"([a-z][a-z0-9+.-]{0,30}):", v)
+    if not m or m[1] in BANNED_SCHEMES:
+        raise ToolError("a web, store or app link (not intent:, file: or content:)")
+    return v
+
+
+def _coord(v: Any) -> int:
+    if isinstance(v, bool) or not isinstance(v, int) or not 0 <= v <= 10000:
+        raise ToolError("a screen coordinate in pixels")
+    return v
+
+
+def _ms(v: Any) -> int:
+    if isinstance(v, bool) or not isinstance(v, int) or not 100 <= v <= 3000:
+        raise ToolError("100-3000 ms")
+    return v
+
+
+def _snapshot(v: Any) -> str:
+    if not isinstance(v, str) or not re.fullmatch(r"[0-9a-f]{8}", v):
+        raise ToolError("the screen id from `device screen`")
+    return v
+
+
+def _node(v: Any) -> int:
+    if isinstance(v, bool) or not isinstance(v, int) or not 0 <= v < 5000:
+        raise ToolError("an element number from `device screen`")
+    return v
+
+
+def _label(v: Any) -> str:
+    if not isinstance(v, str) or not v.strip() or len(v) > 200:
+        raise ToolError("a label of at most 200 characters")
+    return v.strip()
+
+
+def _input(v: Any) -> str:
+    if not isinstance(v, str) or len(v) > 2000 or re.search(r"[\x00-\x08\x0b-\x1f\x7f]", v):
+        raise ToolError("text of at most 2000 characters (line breaks allowed)")
+    return v
+
+
+def _hold(v: Any) -> bool:
+    if not isinstance(v, bool):
+        raise ToolError("true or false")
+    return v
+
+
+FIELDS.update({"app": _app, "link": _link, "x": _coord, "y": _coord, "x2": _coord, "y2": _coord, "ms": _ms,
+               "snapshot": _snapshot, "node": _node, "label": _label, "input": _input, "hold": _hold,
+               "gesture": _choice(*GESTURES), "key": _choice(*KEYS)})
+
+
+# --- rules and the phone ---------------------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class DeviceRules:
+    """[device] in config.toml (root-owned: Ampi can't change it)."""
+
+    address: str = DEFAULT_ADDRESS
+    default: str = "ask"
+    apps: dict = field(default_factory=dict)
+    guard: tuple = ()
+
+    @staticmethod
+    def parse(raw: Any) -> "DeviceRules | None":
+        if raw is None:
+            return None
+        if not isinstance(raw, dict) or set(raw) - {"address", "default", "apps", "guard"}:
+            raise ValueError("[device] takes address, default, apps and guard")
+        address = raw.get("address", DEFAULT_ADDRESS)
+        if not isinstance(address, str) or not re.fullmatch(r"unix:/[\w./-]+|tcp:127\.0\.0\.1:\d{2,5}", address):
+            raise ValueError('[device] address: "unix:/path" or "tcp:127.0.0.1:PORT"')
+        default = raw.get("default", "ask")
+        if default not in MODES:
+            raise ValueError(f"[device] default: one of {', '.join(MODES)}")
+        apps = raw.get("apps", {})
+        if not isinstance(apps, dict) or any(not APP_RE.fullmatch(str(k)) or v not in MODES for k, v in apps.items()):
+            raise ValueError(f"[device] apps: package = one of {', '.join(MODES)}")
+        guard = raw.get("guard", [])
+        if not isinstance(guard, list) or not all(isinstance(g, str) and 2 <= len(g.strip()) <= 80 for g in guard):
+            raise ValueError('[device] guard: the names and @username of Ampi\'s bot, as Telegram shows them')
+        return DeviceRules(address, default, dict(apps), tuple(g.strip() for g in guard))
+
+    def mode(self, app: str) -> str:
+        return self.apps.get(app, self.default)
+
+
+class DeviceClient:
+    """One JSON line to the phone (through the hub's forward of adb), one JSON line back."""
+
+    def __init__(self, address: str, timeout: float = 20):
+        self.address, self.timeout = address, timeout
+
+    async def _open(self):
+        kind, _, where = self.address.partition(":")
+        if kind == "unix":
+            return await asyncio.open_unix_connection(where, limit=16 * 1024 * 1024)
+        host, _, port = where.rpartition(":")
+        return await asyncio.open_connection(host, int(port), limit=16 * 1024 * 1024)
+
+    async def call(self, req: dict, acts: bool = False) -> dict:
+        try:
+            rd, wr = await asyncio.wait_for(self._open(), 5)
+        except (OSError, asyncio.TimeoutError, ValueError):
+            raise ToolError("the phone isn't connected (the hub computer and its USB cable)" +
+                            ("; nothing was done" if acts else "")) from None
+        try:
+            wr.write(json.dumps(req).encode() + b"\n")
+            await wr.drain()
+            line = await asyncio.wait_for(rd.readline(), self.timeout)
+            resp = json.loads(line) if line else None
+        except (asyncio.TimeoutError, OSError, ValueError):
+            resp = None
+        finally:
+            wr.close()
+        if not isinstance(resp, dict):
+            # No answer: Android may have closed the socket (the app restarted) or it is still busy.
+            raise ToolError("no answer from the phone" + ("; it may or may not have happened, read the screen again"
+                                                          if acts else ""))
+        if not resp.get("ok"):
+            raise ToolError(REFUSALS.get(str(resp.get("error")), "the phone refused"))
+        data = resp.get("data")
+        return data if isinstance(data, dict) else {}
+
+
+@dataclass
+class DeviceSide:
+    client: Any
+    rules: DeviceRules
+    screens: OrderedDict = field(default_factory=OrderedDict)  # snapshot id -> layout (the last few)
+
+    def keep(self, layout: dict) -> str:
+        sid = secrets.token_hex(4)
+        self.screens[sid] = layout
+        while len(self.screens) > SNAPSHOTS_KEPT:
+            self.screens.popitem(last=False)
+        return sid
+
+
+def side(s: Services) -> DeviceSide:
+    d = getattr(s, "device_side", None)
+    if d is None:
+        raise ToolError("Ampi's phone isn't set up ([device] in the tools' config.toml, docs/DEVICE.md)")
+    return d
+
+
+# --- the guard -------------------------------------------------------------------------------------------------
+
+def guarded(rules: DeviceRules, layout: dict) -> bool:
+    """Ampi's own bot chat is on screen in a Telegram app: its name or @username in the title bar."""
+    windows = {w.get("i"): w for w in layout.get("windows") or []}
+    tg = {i for i, w in windows.items() if w.get("app") in TELEGRAM_APPS}
+    if not tg:
+        return False
+    if not rules.guard:
+        return True  # no markers configured: every Telegram screen counts as Ampi's chat
+    height = max((w.get("b") or [0, 0, 0, 1])[3] for w in windows.values()) or 1
+    marks = [g.casefold() for g in rules.guard]
+    for n in layout.get("nodes") or []:
+        if n.get("w") not in tg or (n.get("b") or [0, 0, 0, 0])[1] > height * GUARD_TOP:
+            continue
+        for t in (str(n.get("text") or ""), str(n.get("desc") or "")):
+            t = t.strip().casefold()
+            if t and any(t == m or (m.startswith("@") and m in t) for m in marks):
+                return True
+    return False
+
+
+async def _layout(s: Services) -> dict:
+    return await side(s).client.call({"cmd": "layout"})
+
+
+async def _guard(s: Services, layout: dict | None = None, acts: bool = True) -> dict:
+    """Reads the screen; if Ampi's own chat is there, leaves it (Back) and refuses."""
+    d = side(s)
+    layout = layout if layout is not None else await _layout(s)
+    if guarded(d.rules, layout):
+        if acts:
+            try:
+                await d.client.call({"cmd": "key", "key": "back"}, acts=True)
+            except ToolError:
+                pass
+        if not d.rules.guard:
+            raise ToolError("Telegram on the phone is off until the owner names Ampi's bot in [device] guard")
+        raise ToolError("Ampi's own Telegram chat is on the phone's screen: it's never touched or read there (Back was "
+                        "pressed)")
+    return layout
+
+
+def mode_of(s: Services, app: str) -> str:
+    return side(s).rules.mode(app)
+
+
+# --- reading ---------------------------------------------------------------------------------------------------
+
+async def dev_state(s: Services, a: dict) -> str:
+    st = await side(s).client.call({"cmd": "state"})
+    bits = [f"on screen: {st.get('app') or '(nothing readable)'}", f"{st.get('width')}×{st.get('height')}"]
+    if st.get("stopped"):
+        bits.append("STOPPED by the owner on the phone")
+    if not st.get("owner"):
+        bits.append("not the phone's administrator")
+    if not st.get("screen_on"):
+        bits.append("screen off")
+    if st.get("locked"):
+        bits.append("locked")
+    return "Phone: " + ", ".join(bits)
+
+
+async def dev_apps(s: Services, a: dict) -> str:
+    d = side(s)
+    got = await d.client.call({"cmd": "apps"})
+    rows = sorted(got.get("apps") or [], key=lambda x: str(x.get("label")).casefold())
+    lines = [f"- {clean(x.get('label'), 60)} · {x.get('app')} · {d.rules.mode(str(x.get('app')))}"
+             + (" · system" if x.get("system") else "") for x in rows]
+    return f"Apps on the phone (label · package · Ampi's mode there), {len(rows)}:\n" + "\n".join(lines)
+
+
+def _center(n: dict) -> tuple[int, int]:
+    b = n.get("b") or [0, 0, 0, 0]
+    return (b[0] + b[2]) // 2, (b[1] + b[3]) // 2
+
+
+def _visible_layout(s: Services, layout: dict) -> dict:
+    """Windows of apps the owner switched off for Ampi are left out, with their elements."""
+    rules = side(s).rules
+    off = {w.get("i") for w in layout.get("windows") or [] if rules.mode(str(w.get("app"))) == "off"}
+    return {**layout, "windows": [w for w in layout.get("windows") or [] if w.get("i") not in off],
+            "nodes": [n for n in layout.get("nodes") or [] if n.get("w") not in off], "hidden": len(off)}
+
+
+def render(sid: str, layout: dict) -> str:
+    lines = [f"Screen {sid} · on top: {layout.get('app') or '?'} · elements are #N (center x,y) flags: c click, l long press, "
+             "e text field, s scrolls, x/X checkbox off/on, f focused, d disabled. Press one: `device press "
+             f"{sid} N`."]
+    if layout.get("hidden"):
+        lines.append(f"({layout['hidden']} window(s) of apps that are off for Ampi aren't shown)")
+    by_window: dict[Any, list[dict]] = {}
+    for n in layout.get("nodes") or []:
+        by_window.setdefault(n.get("w"), []).append(n)
+    for w in layout.get("windows") or []:
+        top = min((int(n.get("d") or 0) for n in by_window.get(w.get("i"), [])), default=0)
+        lines.append(f"[window {w.get('i')} · {w.get('type')} · {w.get('app')}" +
+                     (f" · {clean(w.get('title'), 60)}" if w.get("title") else "") + "]")
+        for n in by_window.get(w.get("i"), []):
+            text, desc, rid, flags = n.get("text") or "", n.get("desc") or "", n.get("rid") or "", n.get("f") or ""
+            if not (text or desc or set(flags) & set("cels")):
+                continue
+            x, y = _center(n)
+            label = text or desc
+            extra = f" ({clean(desc, 80)})" if text and desc and desc != text else ""
+            rid = f" id={rid.rsplit('/', 1)[-1]}" if rid else ""
+            lines.append(f"{' ' * min(int(n.get('d') or 0) - top, 12)}#{n.get('i')} {n.get('cls')} “{clean(label, 200)}”"
+                         f"{extra}{rid} ({x},{y}) {flags}".rstrip())
+    if layout.get("cut"):
+        lines.append("(cut at 1500 elements)")
+    return "\n".join(lines)
+
+
+async def dev_screen(s: Services, a: dict) -> str:
+    d = side(s)
+    layout = await _guard(s, acts=True)
+    if d.rules.mode(str(layout.get("app"))) == "off":
+        raise ToolError(f"{layout.get('app')} is off for Ampi: its screen isn't read")
+    layout = _visible_layout(s, layout)
+    return render(d.keep(layout), layout)
+
+
+async def dev_screenshot(s: Services, a: dict) -> dict:
+    d = side(s)
+    layout = await _guard(s, acts=True)
+    if any(d.rules.mode(str(w.get("app"))) == "off" for w in layout.get("windows") or []):
+        raise ToolError("an app that is off for Ampi is on screen: no screenshot")
+    shot = await d.client.call({"cmd": "screenshot"})
+    scale = float(shot.get("scale") or 1)
+    return {"text": f"Screenshot of {layout.get('app')}, {shot.get('width')}×{shot.get('height')}" +
+                    (f"; multiply its pixels by {scale:g} for screen coordinates" if abs(scale - 1) > 0.01 else ""),
+            "jpeg": shot.get("jpeg", "")}
+
+
+# --- acting: fixed before anyone approves ------------------------------------------------------------------------
+
+async def _at(s: Services, x: int, y: int) -> dict:
+    return await side(s).client.call({"cmd": "at", "x": x, "y": y})
+
+
+def _node_of(s: Services, a: dict) -> dict:
+    """An element from a screen read earlier (`device screen`): by snapshot + number, or the one element with a label."""
+    d = side(s)
+    if a.get("snapshot") is not None:
+        layout = d.screens.get(a["snapshot"])
+        if layout is None:
+            raise ToolError("that screen id is too old; read the screen again (`device screen`)")
+        n = next((n for n in layout.get("nodes") or [] if n.get("i") == a.get("node")), None)
+        if n is None:
+            raise ToolError(f"there is no element #{a.get('node')} on screen {a['snapshot']}")
+        return n
+    raise ToolError("give the screen id and element number from `device screen`, or an app and a label")
+
+
+async def _target(s: Services, a: dict) -> dict:
+    """The point an action touches, its app and its label, checked on the phone right now."""
+    if a.get("label") is not None:
+        if not a.get("app"):
+            raise ToolError("a label needs the app it is in")
+        layout = await _guard(s, acts=False)
+        wins = {w.get("i") for w in layout.get("windows") or [] if w.get("app") == a["app"]}
+        hits = [n for n in layout.get("nodes") or [] if n.get("w") in wins and
+                (str(n.get("text") or "").strip() == a["label"] or str(n.get("desc") or "").strip() == a["label"])]
+        if not hits:
+            raise ToolError(f"no element labelled “{clean(a['label'], 80)}” in {a['app']} on screen now")
+        if len(hits) > 1:
+            raise ToolError(f"{len(hits)} elements are labelled “{clean(a['label'], 80)}”; use `device screen` and a number")
+        x, y = _center(hits[0])
+    elif a.get("snapshot") is not None:
+        x, y = _center(_node_of(s, a))
+    else:
+        x, y = a.get("x"), a.get("y")
+        if x is None or y is None:
+            raise ToolError("where? x and y, a screen id and element number, or an app and a label")
+    at = await _at(s, x, y)
+    app = str(at.get("app") or "")
+    if a.get("app") and app != a["app"]:
+        raise ToolError(f"at ({x},{y}) is {app or 'nothing readable'}, not {a['app']}")
+    if not app:
+        raise ToolError(f"nothing readable at ({x},{y})")
+    return {"app": app, "x": x, "y": y, "label": str(at.get("label") or "")}
+
+
+async def pre_resolve(s: Services, a: dict, op: str) -> dict:
+    d = side(s)
+    r: dict[str, Any]
+    if op in ("device.open", "device.install", "device.remove"):
+        if not a.get("app"):
+            raise ToolError("which app? Its package name (see `device apps`)")
+        r = {"app": a["app"]}
+        if op == "device.open" and a.get("link"):
+            r["link"] = a["link"]
+    elif op == "device.key":
+        st = await d.client.call({"cmd": "state"})
+        r = {"app": str(st.get("app") or ""), "key": a.get("key") or "back"}
+    elif op == "device.swipe":
+        for k in ("x", "y", "x2", "y2"):
+            if a.get(k) is None:
+                raise ToolError("a swipe needs x, y, x2 and y2")
+        t = await _target(s, {"x": a["x"], "y": a["y"], "app": a.get("app")})
+        r = {**t, "x2": a["x2"], "y2": a["y2"], "ms": a.get("ms") or 400}
+    else:  # tap, press, type
+        r = await _target(s, a)
+        if op == "device.tap":
+            r["hold"] = bool(a.get("hold"))
+        elif op == "device.press":
+            r["gesture"] = a.get("gesture") or "click"
+        else:
+            if a.get("input") is None:
+                raise ToolError("what text? (input)")
+            r["input"] = a["input"]
+    if r["app"] in TELEGRAM_APPS and op != "device.key":
+        await _guard(s, acts=False)  # nothing is even asked while Ampi's own chat is open (Back and Home always work)
+    if r["app"] == "app.ampi.device":
+        raise ToolError("Ampi Device itself is never touched")
+    return {"resolved": r}
+
+
+for _op in WRITES:
+    PRE_RESOLVE[_op] = (lambda name: (lambda s, a: pre_resolve(s, a, name)))(_op)
+
+
+def check_who(ops: list[dict], origin: str) -> None:
+    """Before anything is asked of the phone: reading it and stopping Ampi there are for the owner's chat (and reading for
+    approved watchers); one change at a time."""
+    for o in ops:
+        if o["op"] in OWNER_ONLY and origin != "private":
+            raise ToolError("stopping the phone is for the owner's own chat (or its notification on the phone)")
+        if o["op"] in READS and origin != "private" and not origin.startswith("watcher:"):
+            raise ToolError("the phone's screen is only read in the owner's own chat and by approved watchers")
+    if sum(o["op"] in WRITES for o in ops) > 1:
+        raise ToolError("one action on the phone per request (each one changes the screen for the next)")
+
+
+def check(s: Services, o: dict, origin: str, watcher: bool = False) -> bool:
+    """Whether a change asks the owner (True), or raises when it isn't allowed at all. `watcher`: an approved watcher's
+    declared action, whose own approval covers "full" apps."""
+    op = o["op"]
+    app = str(o["args"]["resolved"].get("app") or "")
+    mode = side(s).rules.mode(app)
+    if op == "device.key" and o["args"]["resolved"].get("key") in ("back", "home"):
+        mode = "full" if mode != "off" else "ask"  # leaving is always possible; never a way into an app
+    if mode == "off":
+        raise ToolError(f"{app or 'that app'} is off for Ampi (the owner's [device] settings)")
+    if mode == "read":
+        raise ToolError(f"Ampi may only read {app} (the owner's [device] settings)")
+    return mode == "ask" or op == "device.remove" or (origin != "private" and not watcher)
+
+
+async def _act(s: Services, r: dict, req: dict) -> None:
+    d = side(s)
+    if r["app"] in TELEGRAM_APPS and req.get("cmd") != "key":
+        await _guard(s)  # again, right before acting
+    await d.client.call({**req, "app": r["app"]} if req.get("cmd") != "key" else req, acts=True)
+
+
+def _where(r: dict) -> str:
+    label = f" on “{clean(r['label'], 120)}”" if r.get("label") else ""
+    return f"in {r['app']} at ({r['x']},{r['y']}){label}"
+
+
+async def dev_open(s: Services, a: dict) -> str:
+    r = a["resolved"]
+    await _act(s, r, {"cmd": "open", "link": r.get("link", "")})
+    return f"Opened {r['app']}" + (f" at {r['link']}" if r.get("link") else "") + ". Read the screen to see it."
+
+
+async def dev_install(s: Services, a: dict) -> str:
+    r = a["resolved"]
+    await side(s).client.call({"cmd": "open", "app": STORE, "link": f"market://details?id={r['app']}"}, acts=True)
+    return (f"The Play Store page of {r['app']} is open. Check it (`device screen`), then press Install there "
+            f"(a press in {STORE}).")
+
+
+async def dev_remove(s: Services, a: dict) -> str:
+    r = a["resolved"]
+    await _act(s, r, {"cmd": "remove"})
+    return f"Removing {r['app']} started; `device apps` shows when it's gone."
+
+
+async def dev_tap(s: Services, a: dict) -> str:
+    r = a["resolved"]
+    await _act(s, r, {"cmd": "tap", "x": r["x"], "y": r["y"], "expect": r["label"], "long": r.get("hold", False)})
+    return f"{'Long-pressed' if r.get('hold') else 'Tapped'} {_where(r)}. Read the screen to see the result."
+
+
+async def dev_press(s: Services, a: dict) -> str:
+    r = a["resolved"]
+    await _act(s, r, {"cmd": "act", "x": r["x"], "y": r["y"], "expect": r["label"], "gesture": r["gesture"]})
+    return f"{r['gesture']} {_where(r)}. Read the screen to see the result."
+
+
+async def dev_type(s: Services, a: dict) -> str:
+    r = a["resolved"]
+    await _act(s, r, {"cmd": "act", "x": r["x"], "y": r["y"], "expect": r["label"], "gesture": "set_text",
+                      "text": r["input"]})
+    return f"Typed {len(r['input'])} characters {_where(r)}."
+
+
+async def dev_swipe(s: Services, a: dict) -> str:
+    r = a["resolved"]
+    await _act(s, r, {"cmd": "swipe", "x": r["x"], "y": r["y"], "x2": r["x2"], "y2": r["y2"], "ms": r["ms"],
+                      "expect": r["label"]})
+    return f"Swiped in {r['app']} from ({r['x']},{r['y']}) to ({r['x2']},{r['y2']})."
+
+
+async def dev_key(s: Services, a: dict) -> str:
+    r = a["resolved"]
+    await _act(s, r, {"cmd": "key", "key": r["key"]})
+    return f"Pressed {r['key']}."
+
+
+async def dev_stop(s: Services, a: dict) -> str:
+    await side(s).client.call({"cmd": "stop"}, acts=True)
+    return "Ampi is stopped on the phone. Only the owner can let it control again, from its notification there."
+
+
+async def describe(s: Services, a: dict, op: str = "") -> str:
+    r = a["resolved"]
+    if "x" in r and op != "device.swipe":
+        what = {"device.tap": "Long-press" if r.get("hold") else "Tap", "device.press": f"Press ({r.get('gesture')})",
+                "device.type": "Type into"}.get(op, "Touch")
+        text = f"{what} on Ampi's phone {_where(r)}"
+        if op == "device.type":
+            text += f":\n{clean(r['input'], 2000)}"
+        return text
+    if op == "device.swipe":
+        return f"Swipe on Ampi's phone in {r['app']} from ({r['x']},{r['y']}) to ({r['x2']},{r['y2']})"
+    return {"device.open": f"Open {r['app']} on Ampi's phone" + (f" at {r.get('link')}" if r.get("link") else ""),
+            "device.install": f"Open the Play Store page of {r['app']} on Ampi's phone",
+            "device.remove": f"REMOVE the app {r['app']} from Ampi's phone, with its data",
+            "device.key": f"Press {r.get('key')} on Ampi's phone (now in {r.get('app')})"}.get(op, op)
+
+
+def _describer(op: str):
+    return lambda s, a: describe(s, a, op)
+
+
+DEVICE_OPS = [
+    Op("device.state", False, dev_state),
+    Op("device.apps", False, dev_apps),
+    Op("device.screen", False, dev_screen),
+    Op("device.screenshot", False, dev_screenshot),
+    Op("device.open", False, dev_open, _describer("device.open"), "Open app on Ampi's phone"),
+    Op("device.install", False, dev_install, _describer("device.install"), "Play Store page on Ampi's phone"),
+    Op("device.remove", True, dev_remove, _describer("device.remove"), "REMOVE app from Ampi's phone"),
+    Op("device.tap", False, dev_tap, _describer("device.tap"), "Tap on Ampi's phone"),
+    Op("device.press", False, dev_press, _describer("device.press"), "Press on Ampi's phone"),
+    Op("device.type", False, dev_type, _describer("device.type"), "Type on Ampi's phone"),
+    Op("device.swipe", False, dev_swipe, _describer("device.swipe"), "Swipe on Ampi's phone"),
+    Op("device.key", False, dev_key, _describer("device.key"), "Key on Ampi's phone"),
+    Op("device.stop", False, dev_stop),
+]
+OPS.update({op.name: op for op in DEVICE_OPS})
+
+
+def load(home_config: dict) -> DeviceSide | None:
+    rules = DeviceRules.parse(home_config.get("device"))
+    if rules is None:
+        return None
+    return DeviceSide(DeviceClient(rules.address), rules)
+

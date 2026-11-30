@@ -1169,6 +1169,99 @@ def telegram_main(argv: list[str] | None = None) -> int:
     return 0
 
 
+# --- device: Ampi's own phone (through ampi-tools) ---------------------------------------------------------
+
+def device_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="device", description="Ampi's own phone: read its screen and act on it. Every action names the app it is "
+                                   "for; the owner's settings decide what asks first.")
+    p.add_argument("-m", "--reason", help="why (shown to the owner with requests)")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("state", help="what is on screen, and whether Ampi may act")
+    sub.add_parser("apps", help="the apps on the phone and Ampi's mode in each")
+    sc = sub.add_parser("screen", help="read the screen: every element with its number, label and position")
+    sc.add_argument("-o", "--out", help="save to this file name under device/")
+    sub.add_parser("shot", help="a screenshot, saved under device/ (read it with the Read tool)")
+    o = sub.add_parser("open", help="open an app, or a link in it")
+    o.add_argument("app")
+    o.add_argument("--link")
+    sub.add_parser("install", help="open an app's Play Store page (then press Install there)").add_argument("app")
+    sub.add_parser("remove", help="remove an app and its data (always asks the owner)").add_argument("app")
+    t = sub.add_parser("tap", help="touch a point (prefer `press` with an element)")
+    t.add_argument("app")
+    t.add_argument("x", type=int)
+    t.add_argument("y", type=int)
+    t.add_argument("--hold", action="store_true", help="a long press")
+    for name, what in (("press", "press an element"), ("type", "put text into a field (replaces what is there)")):
+        e = sub.add_parser(name, help=f"{what}: SCREEN N from `device screen`, or APP --label TEXT")
+        e.add_argument("target", nargs="*", help="SCREEN N, or APP with --label")
+        e.add_argument("--label", help="the element's exact text (it must be the only one)")
+        if name == "press":
+            e.add_argument("--gesture", choices=["click", "long", "scroll_forward", "scroll_backward", "focus"],
+                           default="click")
+        else:
+            e.add_argument("--text", required=True, help="the text to put in")
+    sw = sub.add_parser("swipe", help="swipe from x,y to x2,y2")
+    sw.add_argument("app")
+    for k in ("x", "y", "x2", "y2"):
+        sw.add_argument(k, type=int)
+    sw.add_argument("--ms", type=int, default=400)
+    sub.add_parser("key", help="back, home, recents, notifications or quick_settings").add_argument(
+        "key", choices=["back", "home", "recents", "notifications", "quick_settings"])
+    sub.add_parser("stop", help="stop Ampi on the phone (only the owner can start it again, there)")
+    return p
+
+
+def device_ops(a: argparse.Namespace) -> list[dict]:
+    c = a.cmd
+    if c in ("state", "apps", "stop"):
+        return _op(f"device.{c}")
+    if c == "screen":
+        return _op("device.screen")
+    if c == "shot":
+        return _op("device.screenshot")
+    if c in ("open", "install", "remove"):
+        return _op(f"device.{c}", app=a.app, link=getattr(a, "link", None))
+    if c == "tap":
+        return _op("device.tap", app=a.app, x=a.x, y=a.y, hold=a.hold)
+    if c in ("press", "type"):
+        extra = {"gesture": a.gesture} if c == "press" else {"input": a.text}
+        if a.label is not None:
+            if len(a.target) != 1:
+                raise SystemExit(f"device {c} APP --label TEXT")
+            return _op(f"device.{c}", app=a.target[0], label=a.label, **extra)
+        if len(a.target) != 2 or not a.target[1].isdigit():
+            raise SystemExit(f"device {c} SCREEN N (from `device screen`), or device {c} APP --label TEXT")
+        return _op(f"device.{c}", snapshot=a.target[0], node=int(a.target[1]), **extra)
+    if c == "swipe":
+        return _op("device.swipe", app=a.app, x=a.x, y=a.y, x2=a.x2, y2=a.y2, ms=a.ms)
+    if c == "key":
+        return _op("device.key", key=a.key)
+    raise SystemExit(f"unknown command {c}")
+
+
+def device_main(argv: list[str] | None = None) -> int:
+    args = device_parser().parse_args(argv)
+    response = request({"cmd": "run", "ops": device_ops(args), "reason": args.reason,
+                        "origin": os.environ.get("AMPI_ORIGIN") or None}, timeout=110)
+    if not response.get("ok"):
+        print(f"device: {response.get('error', 'failed')}", file=sys.stderr)
+        return 1
+    text = response.get("text", "") or "Done."
+    if args.cmd == "shot" and response.get("jpeg"):
+        folder = Path("device")
+        folder.mkdir(exist_ok=True)
+        if folder.is_symlink() or not folder.is_dir():
+            raise SystemExit("device/ must be a real folder")
+        name = folder / f"shot-{time.strftime('%Y%m%d-%H%M%S')}.jpg"
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+        with os.fdopen(os.open(name, flags, 0o644), "wb") as f:
+            f.write(base64.b64decode(response["jpeg"]))
+        text += f"\nSaved to {name}: look at it with the Read tool."
+    print(deliver(text, getattr(args, "out", None), f"device-{args.cmd}", save_dir=Path("device")))
+    return 0
+
+
 # --- browse: the sandboxed web browser (ampi-browser) -------------------------------------------------
 
 BROWSER_SOCKET = "/run/ampi-browser.sock"

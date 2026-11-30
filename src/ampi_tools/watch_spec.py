@@ -95,6 +95,15 @@ WRITE_OPS: dict[str, OpInfo] = {
     "telegram.delete": OpInfo("high", subject=("chat", "message", "messages")),
     "telegram.mark_read": OpInfo("medium", route=("chat",), subject=("up_to",)),  # sends nothing; channels and groups of 100+
     "wolt.basket": OpInfo("medium", route=("venue",)),
+    # Ampi's own phone: the app an action is in is its route (the owner's [device] mode for that app applies too).
+    "device.open": OpInfo("medium", route=("app",)),
+    "device.install": OpInfo("medium", route=("app",)),
+    "device.tap": OpInfo("medium", route=("app",), subject=("x", "y", "snapshot", "node", "label")),
+    "device.press": OpInfo("medium", route=("app",), subject=("snapshot", "node", "label")),
+    "device.type": OpInfo("medium", route=("app",), subject=("snapshot", "node", "label")),
+    "device.swipe": OpInfo("medium", route=("app",)),
+    "device.key": OpInfo("medium"),
+    "device.remove": OpInfo("high", route=("app",)),
     "wolt.basket_replace": OpInfo("medium", route=("venue",)),
     "info.reveal": OpInfo("high"),
     "info.collect": OpInfo("high"),
@@ -142,13 +151,16 @@ NOT_FOR_WATCHERS = frozenset({"telegram.revoke", "telegram.permissions", "info.r
                               "phone.cancel",
                               # logins saved there: the same (ops_signin.check)
                               "signin.test", "signin.fill", "signin.code", "signin.session",
-                              "signin.connect", "signin.connections", "signin.disconnect"}) \
+                              "signin.connect", "signin.connections", "signin.disconnect",
+                              # the off switch for the phone: the owner's chat only
+                              "device.stop"}) \
     | SOCIAL_SESSION_READS | SOCIAL_SESSION_WRITES
 # Reads a watcher test run never makes for real: it gets stub data (ampi_tools.social_dm) instead.
 TEST_STUB_OPS = frozenset({"igweb.inbox", "igweb.dm"})
 # A route that is variable on one of these makes the watcher high risk even when the op itself is medium.
 SENDS_OUT = frozenset({"telegram.send", "youtube.add", "todoist.add", "todoist.move", "todoist.add_section",
-                       "wolt.basket", "wolt.basket_replace"})
+                       "wolt.basket", "wolt.basket_replace", "device.open", "device.tap", "device.press", "device.type",
+                       "device.swipe"})
 
 
 def is_write(op: str) -> bool:

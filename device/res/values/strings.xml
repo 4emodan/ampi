@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="hands_about">Lets the main Ampi read this phone\'s screens and act on them, through the USB cable only. Stop it any time from its notification.</string>
+</resources>
