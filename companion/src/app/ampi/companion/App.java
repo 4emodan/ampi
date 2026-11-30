@@ -11,7 +11,7 @@ import android.provider.Settings;
 /** Runs before the first unlock too (alarms), so it must not touch the normal (credential-encrypted) storage. */
 public final class App extends Application {
     static final String AMPI = "ampi", CHANGES = "changes", ALARMS = "alarms", BACKUP = "alarms_backup", LINK = "link",
-            SIGNIN = "signin", CONNECT = "connect";
+            SIGNIN = "signin", CONNECT = "connect", CONFIRM = "confirm";
 
     @Override
     public void onCreate() {
@@ -44,6 +44,8 @@ public final class App extends Application {
         nm.createNotificationChannel(backup);
         make(nm, SIGNIN, "Sign-in requests", NotificationManager.IMPORTANCE_HIGH, "Ampi wants to use one of your saved logins");
         make(nm, CONNECT, "Connecting accounts", NotificationManager.IMPORTANCE_HIGH, "A site's sign-in page, after you approved it");
+        make(nm, CONFIRM, "Confirming approvals", NotificationManager.IMPORTANCE_HIGH,
+                "Requests you approved in Telegram, to confirm with your fingerprint");
         make(nm, LINK, "Connection", NotificationManager.IMPORTANCE_LOW, "Shows that the app keeps its connection open");
     }
 

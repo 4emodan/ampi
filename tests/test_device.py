@@ -99,7 +99,7 @@ class FakePhone:
 
 
 RULES = {"apps": {WOLT: "full", SETTINGS: "ask", "com.bank.app": "off", "com.news": "read", TG: "full"},
-         "guard": ["Ampi", "@my_ampi_bot"]}
+         "guard": ["Ampi", "@my_ampi_bot"], "confirm_on_phone": True}
 
 
 @pytest.fixture
@@ -339,7 +339,7 @@ args = { app = "com.wolt.android", label = "Add to order" }
 
 
 def test_a_watcher_acts_only_in_the_app_it_declared(phone):
-    d, p = phone()
+    d, p = phone(rules={"apps": {WOLT: "full", SETTINGS: "ask"}})
     resp = call(d, {"cmd": "watch.propose", "profile": "personal", "name": "reorder", "files": files(ORDER),
                     "request": "reorder", "requester": "you"})
     assert resp["ok"] and resp["risk"] == "medium", resp

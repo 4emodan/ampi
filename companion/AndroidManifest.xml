@@ -68,6 +68,9 @@
         <activity android:name=".ConnectActivity" android:exported="false" android:process=":web" android:launchMode="singleTask"
             android:taskAffinity="" android:excludeFromRecents="true" android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode|density|fontScale" />
+        <!-- An approval to confirm with the owner's fingerprint (Confirm.java). -->
+        <activity android:name=".ConfirmActivity" android:exported="false" android:launchMode="singleTop" android:taskAffinity=""
+            android:excludeFromRecents="true" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode|density|fontScale" />
         <service android:name=".LinkService" android:exported="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Keeps the connection to the owner's own assistant server, which sends notifications and alarms." />

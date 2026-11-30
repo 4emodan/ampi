@@ -38,6 +38,7 @@ REFUSALS = {
     "off for Ampi on the phone", "not_shown": "Android didn't show it", "unknown_kind": "the app on the phone is too old",
     "bad_request": "it didn't understand the request",
     "no_app": "that app isn't on the phone",
+    "no_lock": "the phone has no screen lock, so nothing can be confirmed there",
     "no_such_account": "the app doesn't know that account", "busy": "another account is being connected there",
     "signin_open": "the owner is looking at a sign-in request right now; try again in two minutes",
 }

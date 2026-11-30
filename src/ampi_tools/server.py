@@ -27,6 +27,7 @@ import socket
 import sqlite3
 import struct
 import sys
+import secrets
 import time
 import tomllib
 from collections.abc import Awaitable, Callable
@@ -94,6 +95,8 @@ AGENT_ROUTINE = frozenset({"gmail.label"})
 AGENT_ROUTINE_MAX = 25  # emails per request; more asks
 OUTSIDE = "Not asked by you in chat: outside content (emails, messages, pages) may be behind it"
 PROPOSALS_PER_WATCHER_DAY = 6
+CONFIRM_WAIT = 180  # seconds the owner has for the fingerprint on their own phone ([device] confirm_on_phone)
+CONFIRM_POLL = 3
 PROPOSALS_PENDING_CAP = 5
 RISK_ICON = ws.RISK_ICON
 DASH_USER = "ampidash"  # the dashboard on the web
@@ -210,6 +213,7 @@ class Daemon:
         self.permissions = permissions or Permissions(":memory:")
         self._tg_lock = asyncio.Lock()
         self._proposed: dict[tuple[str, str], list[float]] = {}  # when each watcher was proposed (a looping builder)
+        self._confirming: dict[int, asyncio.Task] = {}  # approvals waiting for the owner's fingerprint on their phone
         self._files = asyncio.Lock()  # gmail.download (see connection)
         self._paying: set[tuple[str, str]] = set()
         self._limits: dict[str, dict] = {}  # snapshot hash -> its [limits]
@@ -646,7 +650,8 @@ class Daemon:
                     o["args"]["lat_lng"] = latlng(places["home"]) if places.get("home") else None
 
     async def decide(self, approval_id: int, approve: bool, nonce: str, message_id: int | None,
-                     always: bool = False, choice: str | None = None, confirmed: bool = False) -> dict:
+                     always: bool = False, choice: str | None = None, confirmed: bool = False,
+                     phone_ok: bool = False) -> dict:
         current = self.approvals.get(approval_id)
         # The nonce is only ever given to the bridge (approvals.pending) and the button it sent; the
         # message id is the one the bridge recorded for that button. A forged button fails both.
@@ -662,6 +667,11 @@ class Daemon:
             if choice in json.loads(current.get("confirm_keys") or "[]") and not confirmed:
                 return {"ok": False, "need_confirm": True,
                         "error": "High risk: tap the same button again to confirm."}
+        yes = (choice != "reject") if (choices or choice is not None) else approve
+        if yes and not phone_ok and self._phone_confirms() and current.get("status") == "pending":
+            # The owner's Telegram is signed in on Ampi's own phone: this tap may be Ampi's. Their fingerprint decides.
+            return await self._ask_phone(current, (approve, nonce, message_id, always, choice, confirmed))
+        if choices or choice is not None:
             if current.get("kind") == "watch.activate":
                 return self._decide_activate(current, choice)
             if current.get("kind") != "watch.action":
@@ -716,6 +726,78 @@ class Daemon:
             text += f"\nFrom now on (30 days) sending there doesn't need your approval: {grants[0]['title']}."
             log.info("approval #%s approved with a standing permission", approval_id)
         return {"ok": True, "status": status, "text": text}
+
+    def _phone_confirms(self) -> bool:
+        side = self.services.device_side
+        return bool(side is not None and side.rules.confirm_on_phone)
+
+    async def _ask_phone(self, current: dict, args: tuple) -> dict:
+        aid = int(current["id"])
+        task = self._confirming.get(aid)
+        if task is not None and not task.done():
+            return {"ok": True, "status": "confirming", "text": "Still waiting for your fingerprint on your phone."}
+        token = f"{aid}.{secrets.token_hex(8)}"
+        text = str(current.get("summary") or "")
+        text = text if len(text) <= 3500 else text[:3480] + " …(cut)"
+        try:
+            await ops_phone.ask(self.services, "confirm.ask", {"token": token, "title": f"Approve request #{aid}?",
+                                                                "text": text, "wait": CONFIRM_WAIT})
+        except ToolError as e:
+            # Nothing happened: the buttons stay, so the owner can tap again once the phone is back.
+            return {"ok": False, "keep": True, "error": f"this needs your fingerprint on your phone, and it couldn't be "
+                                                        f"asked ({e}). Nothing was done; tap again when it's connected."}
+        self._confirming[aid] = asyncio.create_task(self._await_phone(aid, token, args))
+        log.info("approval #%s: asked the owner's phone", aid)
+        return {"ok": True, "status": "confirming", "text": f"👆 Confirm it on your phone with your fingerprint (within "
+                                                            f"{CONFIRM_WAIT // 60} minutes). Nothing happens before "
+                                                            "that; the result comes here."}
+
+    async def _await_phone(self, aid: int, token: str, args: tuple) -> None:
+        approve, nonce, message_id, always, choice, confirmed = args
+        state, deadline = "expired", time.monotonic() + CONFIRM_WAIT + 20
+        while time.monotonic() < deadline:
+            await asyncio.sleep(CONFIRM_POLL)
+            if (self.approvals.get(aid) or {}).get("status") != "pending":
+                return  # answered or expired meanwhile
+            try:
+                data, _ = await ops_phone.ask(self.services, "confirm.result", {"token": token})
+            except ToolError:
+                continue  # the phone is away for a moment
+            state = str(data.get("state") or "unknown")
+            if state != "pending":
+                break
+        else:
+            state = "expired"
+        current = self.approvals.get(aid) or {}
+        if current.get("status") != "pending":
+            return
+        meta = json.loads(current.get("meta") or "{}")
+        where = tuple(meta["where"]) if isinstance(meta.get("where"), list) and len(meta["where"]) == 2 else None
+        try:
+            if state == "approved":
+                resp = await self.decide(aid, approve, nonce, message_id, always, choice, True, phone_ok=True)
+                mark = {"done": "✅ Done", "rejected": "❌ Rejected", "failed": "⚠️ Failed"}.get(resp.get("status"), "ℹ️")
+                text = f"{mark} (request #{aid}, confirmed on your phone)\n{resp.get('text', '')}"
+            else:
+                await self._close_unconfirmed(aid, nonce, message_id, choice, state)
+                text = (f"❌ Request #{aid} wasn't confirmed on your phone ({ {'rejected': 'you rejected it'}.get(state, state) }); "
+                        "nothing was done.")
+        except Exception as e:  # noqa: BLE001 (the owner hears of it either way)
+            log.exception("approval #%s after the phone", aid)
+            text = f"⚠️ Request #{aid}: {redact(str(e))[:300]}"
+        if self.tg_store:
+            self.tg_store.notice(text[:3500], where)
+
+    async def _close_unconfirmed(self, aid: int, nonce: str, message_id: int | None, choice: str | None, state: str) -> None:
+        current = self.approvals.get(aid) or {}
+        keys = [c["key"] for c in json.loads(current.get("choices") or "null") or []]
+        if choice is not None and "reject" in keys:
+            await self.decide(aid, False, nonce, message_id, False, "reject", True, phone_ok=True)
+        elif choice is None:
+            await self.decide(aid, False, nonce, message_id, phone_ok=True)
+        else:
+            if self.approvals.claim(aid, "rejected") is not None:
+                self.approvals.finish(aid, "rejected", f"Not confirmed on the owner's phone ({state}).")
 
     # --- watchers v2 (the keeper) ----------------------------------------------------------------------
 

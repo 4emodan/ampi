@@ -25,7 +25,8 @@ final class Requests {
             if (!(exp > now)) throw new AlarmStore.Refused("too_late");
             String kind = msg.optString("kind");
             // Nothing Ampi writes may appear while the owner looks at a sign-in request.
-            if (!kind.equals("status") && !kind.equals("alarm.list") && !kind.equals("connect.end") && Unlock.current() != null) {
+            if (!kind.equals("status") && !kind.equals("alarm.list") && !kind.equals("connect.end")
+                    && !kind.equals("confirm.result") && Unlock.current() != null) {
                 throw new AlarmStore.Refused("signin_open");
             }
             JSONObject body = msg.optJSONObject("body");
@@ -80,6 +81,12 @@ final class Requests {
             case "connect.end":
                 Connect.end(c, body.optString("account"), body.optLong("id"));
                 return new JSONObject();
+            case "confirm.ask":
+                Confirm.ask(c, body.optString("token"), Texts.line(body.optString("title"), 80),
+                        Texts.lines(body.optString("text"), 3500), body.optLong("wait"));
+                return new JSONObject();
+            case "confirm.result":
+                return new JSONObject().put("state", Confirm.state(body.optString("token")));
             default:
                 throw new AlarmStore.Refused("unknown_kind");
         }

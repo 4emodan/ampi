@@ -142,13 +142,14 @@ class DeviceRules:
     default: str = "ask"
     apps: dict = field(default_factory=dict)
     guard: tuple = ()
+    confirm_on_phone: bool = False  # approvals also need the owner's fingerprint on their own phone (companion app)
 
     @staticmethod
     def parse(raw: Any) -> "DeviceRules | None":
         if raw is None:
             return None
-        if not isinstance(raw, dict) or set(raw) - {"address", "default", "apps", "guard"}:
-            raise ValueError("[device] takes address, default, apps and guard")
+        if not isinstance(raw, dict) or set(raw) - {"address", "default", "apps", "guard", "confirm_on_phone"}:
+            raise ValueError("[device] takes address, default, apps, guard and confirm_on_phone")
         address = raw.get("address", DEFAULT_ADDRESS)
         if not isinstance(address, str) or not re.fullmatch(r"unix:/[\w./-]+|tcp:127\.0\.0\.1:\d{2,5}", address):
             raise ValueError('[device] address: "unix:/path" or "tcp:127.0.0.1:PORT"')
@@ -161,7 +162,10 @@ class DeviceRules:
         guard = raw.get("guard", [])
         if not isinstance(guard, list) or not all(isinstance(g, str) and 2 <= len(g.strip()) <= 80 for g in guard):
             raise ValueError('[device] guard: the names and @username of Ampi\'s bot, as Telegram shows them')
-        return DeviceRules(address, default, dict(apps), tuple(g.strip() for g in guard))
+        confirm = raw.get("confirm_on_phone", False)
+        if not isinstance(confirm, bool):
+            raise ValueError("[device] confirm_on_phone: true or false")
+        return DeviceRules(address, default, dict(apps), tuple(g.strip() for g in guard), confirm)
 
     def mode(self, app: str) -> str:
         return self.apps.get(app, self.default)
@@ -535,6 +539,10 @@ def check(s: Services, o: dict, origin: str, watcher: bool = False) -> bool:
         raise ToolError(f"{app or 'that app'} is off for Ampi (the owner's [device] settings)")
     if mode == "read":
         raise ToolError(f"Ampi may only read {app} (the owner's [device] settings)")
+    if is_telegram(app) and op != "device.key" and not side(s).rules.confirm_on_phone:  # (Back and Home: leaving)
+        # The owner's Telegram there could answer Ampi's own approval requests: not before those need a fingerprint too.
+        raise ToolError("Telegram on Ampi's phone needs [device] confirm_on_phone = true first (approvals then also need "
+                        "the owner's fingerprint on their own phone)")
     store_asks = False
     if op == "device.install":  # it is a page in the Play Store: the Store's mode counts too
         store = side(s).rules.mode(STORE)

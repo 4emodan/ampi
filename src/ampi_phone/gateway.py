@@ -35,12 +35,14 @@ log = logging.getLogger("ampi-phone")
 PROTO = 1
 MAX_FRAME = 64 * 1024
 MAX_BODY = 8 * 1024
-KINDS = frozenset({"notify", "alarm.set", "timer.set", "alarm.list", "alarm.cancel", "status", "connect", "connect.end", "app.open"})
+KINDS = frozenset({"notify", "alarm.set", "timer.set", "alarm.list", "alarm.cancel", "status", "connect", "connect.end", "app.open",
+                   "confirm.ask", "confirm.result"})
 PING_EVERY = 170.0
 SILENT = 390.0  # nothing from the phone for this long (two pings unanswered): the connection is dead
 HELLO_WAIT = 15.0
 WAIT = 10.0  # how long a request waits for the phone's answer
 PER_MINUTE, PER_HOUR = 20, 120  # requests to the phone
+POLLS_PER_MINUTE = 30  # confirm.result: is an approval confirmed yet? (its own budget)
 FRAMES_PER_MINUTE = 120  # from the phone
 HANDSHAKE_S, HANDSHAKES, HANDSHAKES_PER_ADDR, ADDR_PER_MINUTE = 5.0, 64, 2, 30
 # For addresses a paired phone connected from in the last day: slots nobody else can take, and wider limits.
@@ -209,6 +211,7 @@ class Gateway:
         self.last: dict[str, dict] = {}  # device -> last contact, kept after it disconnects
         self.pending: dict[tuple[str, str], tuple[asyncio.Future, dict]] = {}
         self.minute, self.hour = Window(PER_MINUTE, 60), Window(PER_HOUR, 3600)
+        self.polls = Window(POLLS_PER_MINUTE, 60)
         self.gate = Gate()
         self._tasks: set[asyncio.Task] = set()
         self._controls = self._vault_calls = 0
@@ -419,10 +422,12 @@ class Gateway:
         if link is None:
             seen = max((v["last_seen"] for v in self.last.values()), default=None)
             return {"ok": False, "code": "offline", "last_seen": seen, "paired": bool(self.devices)}
-        if self.minute.full() or self.hour.full():
+        # Waiting for an approval's fingerprint asks again every few seconds: its own budget, not the phone's.
+        windows = (self.polls,) if kind == "confirm.result" else (self.minute, self.hour)
+        if any(w.full() for w in windows):
             return {"ok": False, "code": "limit", "error": "too many requests to the phone; try later"}
-        self.minute.add()
-        self.hour.add()
+        for w in windows:
+            w.add()
         rid = secrets.token_hex(8)
         now = time.time()
         msg = {"t": "req", "id": rid, "kind": kind, "body": body, "exp": now + WAIT, "now": now}

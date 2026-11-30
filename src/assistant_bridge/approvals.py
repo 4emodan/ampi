@@ -322,6 +322,10 @@ class ApprovalRelay:
         except ServiceError as e:
             resp = {"ok": False, "error": f"no answer from the tools service ({e}); the outcome is unknown. "
                                           "Ask me to check `approvals` before trying again."}
+        if resp.get("keep"):
+            # Nothing happened (the owner's phone couldn't be asked): the buttons stay for another tap.
+            await self.bot.notify(f"⚠️ Request #{approval_id}: {resp.get('error', 'not done')}")
+            return
         if resp.get("need_confirm") and choice is not None:
             # The relay didn't know this needs a second tap (e.g. it restarted): nothing happened yet.
             self._armed[(approval_id, choice)] = self._clock()
@@ -337,7 +341,7 @@ class ApprovalRelay:
         if not resp.get("ok"):
             outcome = f"⚠️ Request #{approval_id}: {resp.get('error', 'failed')}"
         else:
-            mark = {"done": "✅ Done", "rejected": "❌ Rejected", "failed": "⚠️ Failed"}.get(
+            mark = {"done": "✅ Done", "rejected": "❌ Rejected", "failed": "⚠️ Failed", "confirming": "👆 Waiting"}.get(
                 resp.get("status", ""), "ℹ️"
             )
             outcome = f"{mark} (request #{approval_id})\n{resp.get('text', '')}".strip()
