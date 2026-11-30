@@ -23,7 +23,7 @@ import secrets
 import time
 from collections import OrderedDict, deque
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -63,6 +63,8 @@ TELEGRAM_HOSTS = ("t.me", "telegram.me", "telegram.org", "telegram.dog", "telesc
 TELEGRAM_TEXT = re.compile(r"(?<![\w-])(t\.me|telegram\.(me|org|dog)|telesco\.pe|tdesktop\.com)(?![\w-])", re.IGNORECASE)
 KEYS_PER_MINUTE = 6  # Back and Home always work: not as a way to keep the owner's messages ignored (device.quiet)
 REQUEST_LIFE = 15  # seconds: a request that reaches the phone later is refused there
+UNSURE_MAX = 120  # an action without an answer keeps the owner's input on hold this long at most
+BAR_PX = 170  # a status or navigation bar is a full-width strip this thin (a heads-up notification is more)
 # The phone answers with codes; only these words reach Ampi.
 REFUSALS = {
     "stopped": "the owner stopped Ampi on the phone (only they can let it control again, from its notification)",
@@ -94,7 +96,10 @@ def _link(v: Any) -> str:
     m = re.match(r"([a-z][a-z0-9+.-]{0,30}):", v)
     if not m or m[1] in BANNED_SCHEMES:
         raise ToolError("a web, store or app link (not intent:, file: or content:)")
-    if TELEGRAM_LINK.match(v) or TELEGRAM_TEXT.search(v) or "\\" in v or "telegram" in v.lower():
+    decoded = v
+    for _ in range(3):  # %2E, %252E: what a redirect would decode
+        decoded = unquote(decoded)
+    if TELEGRAM_LINK.match(v) or any(TELEGRAM_TEXT.search(x) or "telegram" in x.lower() for x in (v, decoded)) or "\\" in v:
         raise ToolError("links into Telegram aren't opened on Ampi's phone")
     if m[1] in ("http", "https"):
         parts = urlsplit(v)
@@ -201,6 +206,7 @@ class DeviceClient:
         self.address, self.timeout = address, timeout
         self.lock = asyncio.Lock()  # the phone does one thing at a time; a queue there would act late
         self.unsure = False  # an action got no answer: it may still happen (device.quiet stays at 0 until the phone answers)
+        self.unsure_since = 0.0
 
     async def _open(self):
         kind, _, where = self.address.partition(":")
@@ -211,8 +217,9 @@ class DeviceClient:
 
     async def call(self, req: dict, acts: bool = False) -> dict:
         try:
-            await asyncio.wait_for(self.lock.acquire(), 30)
-        except asyncio.TimeoutError:
+            async with asyncio.timeout(30):  # (not wait_for: on 3.11 it could leave the lock taken)
+                await self.lock.acquire()
+        except TimeoutError:
             raise ToolError("the phone is busy with another request; nothing was done, try again") from None
         try:
             return await self._call({**req, "until": int((time.time() + REQUEST_LIFE) * 1000)}, acts)
@@ -237,7 +244,7 @@ class DeviceClient:
         if not isinstance(resp, dict):
             # No answer: Android may have closed the socket (the app restarted) or it is still busy.
             if acts:
-                self.unsure = True
+                self.unsure, self.unsure_since = True, time.time()
             raise ToolError("no answer from the phone" + ("; it may or may not have happened, read the screen again"
                                                           if acts else ""))
         self.unsure = False  # it answered: whatever was before is done (it serves one request at a time)
@@ -275,7 +282,11 @@ class DeviceSide:
 
     def quiet_for(self) -> float | None:
         if getattr(self.client, "unsure", False):
-            return 0.0  # an action without an answer may still be happening
+            # An action without an answer may still be happening: quiet until the phone answers, for 2 minutes at most.
+            since = time.time() - getattr(self.client, "unsure_since", 0.0)
+            if since < UNSURE_MAX:
+                return 0.0
+            return max(0.0, since - UNSURE_MAX + 20.0)
         return None if not self.last_act else max(0.0, time.time() - self.last_act)
 
     def key_allowed(self) -> bool:
@@ -357,8 +368,11 @@ def covered(layout: dict) -> bool:
         b = w.get("b") or [0, 0, 0, 0]
         if w.get("app") != SYSTEM_UI:
             continue
-        # The status and navigation bars: along an edge, small. Anything else of the system's is a panel over the screen.
-        bar = ((b[1] <= 0 or b[3] >= h) and b[3] - b[1] <= h * BAR) or ((b[0] <= 0 or b[2] >= width) and b[2] - b[0] <= width * BAR)
+        # The status and navigation bars: full-width strips along an edge, thin. Anything else of the system's (a heads-up
+        # notification, the shade) is a panel over the screen.
+        thin_h = b[3] - b[1] <= min(h * BAR, BAR_PX) and b[2] - b[0] >= width * 0.95 and (b[1] <= 0 or b[3] >= h)
+        thin_w = b[2] - b[0] <= min(width * BAR, BAR_PX) and b[3] - b[1] >= h * 0.95 and (b[0] <= 0 or b[2] >= width)
+        bar = thin_h or thin_w
         if not bar:
             return True
     return False
@@ -481,6 +495,9 @@ async def dev_screenshot(s: Services, a: dict) -> dict:
     if any(_off(d.rules, str(w.get("app") or "")) for w in layout.get("windows") or []):
         raise ToolError("an app that is off for Ampi is on screen: no screenshot")
     shot = await d.client.call({"cmd": "screenshot"})
+    after = await _layout(s)  # the picture is from between these two reads: both must be fine
+    if covered(after) or guarded(d.rules, after) or any(_off(d.rules, str(w.get("app") or "")) for w in after.get("windows") or []):
+        raise ToolError("the screen changed while the screenshot was taken (a notification, another app); try again")
     scale = float(shot.get("scale") or 1)
     return {"text": f"Screenshot of {layout.get('app')}, {shot.get('width')}×{shot.get('height')}" +
                     (f"; multiply its pixels by {scale:g} for screen coordinates" if abs(scale - 1) > 0.01 else ""),
@@ -509,8 +526,10 @@ async def dev_events(s: Services, a: dict) -> dict:
     got = await d.client.call({"cmd": "events", "after": a.get("after") or 0, "boot": a.get("boot") or ""})
     keep = []
     for e in got.get("events") or []:
+        if not isinstance(e, dict):
+            continue
         app = str(e.get("app") or "")
-        if not isinstance(e, dict) or is_telegram(app) or app in ("app.ampi.device", SYSTEM_UI) or _off(d.rules, app):
+        if is_telegram(app) or app in ("app.ampi.device", SYSTEM_UI) or _off(d.rules, app):
             continue
         if a.get("app") and app != a["app"]:
             continue

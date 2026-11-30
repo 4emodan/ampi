@@ -250,8 +250,9 @@ class ProfileBot:
             return False  # rejecting a request only ever stops something
         got = await quiet.check()
         if got is None:
-            # The tools can't say: a button press can't do anything without them anyway, so it waits; a message passes.
-            hold = cq is not None and quiet.configured
+            # The tools can't say whether Ampi just acted on its phone: with a phone set up, everything waits (/cancel
+            # and rejecting still work).
+            hold = quiet.configured
             since = 0.0
         else:
             since, last = got["since"], got["last"]

@@ -42,7 +42,7 @@ SILENT = 390.0  # nothing from the phone for this long (two pings unanswered): t
 HELLO_WAIT = 15.0
 WAIT = 10.0  # how long a request waits for the phone's answer
 PER_MINUTE, PER_HOUR = 20, 120  # requests to the phone
-POLLS_PER_MINUTE = 30  # confirm.result: is an approval confirmed yet? (its own budget)
+POLLS_PER_MINUTE = 60  # confirm.result: is an approval confirmed yet? (its own budget)
 FRAMES_PER_MINUTE = 120  # from the phone
 HANDSHAKE_S, HANDSHAKES, HANDSHAKES_PER_ADDR, ADDR_PER_MINUTE = 5.0, 64, 2, 30
 # For addresses a paired phone connected from in the last day: slots nobody else can take, and wider limits.

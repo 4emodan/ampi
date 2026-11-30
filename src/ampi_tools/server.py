@@ -96,7 +96,7 @@ AGENT_ROUTINE_MAX = 25  # emails per request; more asks
 OUTSIDE = "Not asked by you in chat: outside content (emails, messages, pages) may be behind it"
 PROPOSALS_PER_WATCHER_DAY = 6
 CONFIRM_WAIT = 180  # seconds the owner has for the fingerprint on their own phone ([device] confirm_on_phone)
-CONFIRM_POLL = 3
+CONFIRM_POLL = 5
 PROPOSALS_PENDING_CAP = 5
 RISK_ICON = ws.RISK_ICON
 DASH_USER = "ampidash"  # the dashboard on the web
@@ -214,6 +214,7 @@ class Daemon:
         self._tg_lock = asyncio.Lock()
         self._proposed: dict[tuple[str, str], list[float]] = {}  # when each watcher was proposed (a looping builder)
         self._confirming: dict[int, asyncio.Task] = {}  # approvals waiting for the owner's fingerprint on their phone
+        self._asking: set[int] = set()  # being shown on the phone right now (a second tap waits for that)
         self._files = asyncio.Lock()  # gmail.download (see connection)
         self._paying: set[tuple[str, str]] = set()
         self._limits: dict[str, dict] = {}  # snapshot hash -> its [limits]
@@ -366,7 +367,7 @@ class Daemon:
             if origin == "unknown":
                 self.permissions.refuse_lost(ops)
         ops_phone.check_phone(ops, origin)
-        ops_device.check_who(ops, origin, own)
+        ops_device.check_who(ops, origin, own and all(o["op"] == "device.events" for o in ops))
         ops_signin.check(ops, origin)
         ops_attach.check(ops, origin)
         if any(o["op"].startswith(("checkout.", "signin.")) and o["op"] not in ops_connect.BROWSERLESS for o in ops):
@@ -735,11 +736,27 @@ class Daemon:
     async def _ask_phone(self, current: dict, args: tuple) -> dict:
         aid = int(current["id"])
         task = self._confirming.get(aid)
-        if task is not None and not task.done():
+        if aid in self._asking or (task is not None and not task.done()):
             return {"ok": True, "status": "confirming", "text": "Still waiting for your fingerprint on your phone."}
         token = f"{aid}.{secrets.token_hex(8)}"
-        text = str(current.get("summary") or "")
+        # What the fingerprint approves: the button that was pressed (a lasting grant says so) and the request itself.
+        approve, _, _, always, choice, _ = args
+        labels = {c["key"]: c["label"] for c in json.loads(current.get("choices") or "null") or []}
+        grants = json.loads(current.get("grants") or "null")
+        if choice is not None:
+            pressed = labels.get(choice, choice)
+            if choice == "all":
+                pressed += " (everything this watcher lists runs without asking, until you change it)"
+            elif choice == "watcher":
+                pressed += " (this action, here, without asking from now on)"
+        elif always and grants:
+            pressed = "✅ Approve, and ALWAYS from now on (30 days): " + ", ".join(
+                str(g.get("title") or g.get("origin") or "") for g in grants)
+        else:
+            pressed = "✅ Approve, once"
+        text = f"You pressed: {pressed}\n\n" + str(current.get("summary") or "")
         text = text if len(text) <= 3500 else text[:3480] + " …(cut)"
+        self._asking.add(aid)
         try:
             await ops_phone.ask(self.services, "confirm.ask", {"token": token, "title": f"Approve request #{aid}?",
                                                                 "text": text, "wait": CONFIRM_WAIT})
@@ -747,6 +764,9 @@ class Daemon:
             # Nothing happened: the buttons stay, so the owner can tap again once the phone is back.
             return {"ok": False, "keep": True, "error": f"this needs your fingerprint on your phone, and it couldn't be "
                                                         f"asked ({e}). Nothing was done; tap again when it's connected."}
+        finally:
+            self._asking.discard(aid)
+        self._remember_confirming(aid, True)
         self._confirming[aid] = asyncio.create_task(self._await_phone(aid, token, args))
         log.info("approval #%s: asked the owner's phone", aid)
         return {"ok": True, "status": "confirming", "text": f"👆 Confirm it on your phone with your fingerprint (within "
@@ -769,6 +789,7 @@ class Daemon:
                 break
         else:
             state = "expired"
+        self._remember_confirming(aid, False)
         current = self.approvals.get(aid) or {}
         if current.get("status") != "pending":
             return
@@ -788,6 +809,29 @@ class Daemon:
             text = f"⚠️ Request #{aid}: {redact(str(e))[:300]}"
         if self.tg_store:
             self.tg_store.notice(text[:3500], where)
+
+    def _remember_confirming(self, aid: int, on: bool) -> None:
+        """Kept in the request, so a restart in between can tell the owner (its card has no buttons any more)."""
+        row = self.approvals.get(aid)
+        if row is None:
+            return
+        meta = json.loads(row.get("meta") or "{}")
+        if on:
+            meta["confirming"] = True
+        else:
+            meta.pop("confirming", None)
+        self.approvals.db.execute("UPDATE approvals SET meta=? WHERE id=?", (json.dumps(meta), aid))
+        self.approvals.db.commit()
+
+    def lost_confirmations(self) -> list[int]:
+        """At start: requests that were waiting for the owner's fingerprint when the service stopped. They expire, and
+        the owner is told (their card has no buttons any more)."""
+        lost = []
+        for row_id, meta in self.approvals.db.execute("SELECT id, meta FROM approvals WHERE status='pending'").fetchall():
+            if json.loads(meta or "{}").get("confirming") and self.approvals.claim(row_id, "expired") is not None:
+                self.approvals.finish(row_id, "expired", "The tools restarted while it waited for the fingerprint.")
+                lost.append(row_id)
+        return lost
 
     async def _close_unconfirmed(self, aid: int, nonce: str, message_id: int | None, choice: str | None, state: str) -> None:
         current = self.approvals.get(aid) or {}
@@ -1797,6 +1841,9 @@ async def _serve(home: Path) -> None:
         daemon = Daemon(services, approvals, policy, systemd_main_pid_check(unit), keeper=Keeper(home / "watch.sqlite3"),
                         permissions=Permissions(home / "permissions.sqlite3"),
                         web=web_sessions.WebSessions(web_sessions.home_url(home / "config.toml")))
+        for aid in daemon.lost_confirmations():
+            store.notice(f"⚠️ Request #{aid} was waiting for your fingerprint when the tools restarted; nothing was done. "
+                         "Ask again if you still want it.")
         services.connector.allowed = daemon.still_allowed
         services.connector.asked = lambda n: float((approvals.get(n) or {}).get("created") or time.time())
         services.wolt_client.auth.notify = lambda text: daemon.reconnect("wolt", text)

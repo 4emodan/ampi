@@ -503,7 +503,8 @@ def _trigger(t: Any, i: int) -> dict:
         if src:
             out[src] = _str(t.get(src), f"{where}.{src}", 500)
         if kind == "device.notification" and (
-                not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,60}(\.[A-Za-z0-9_]{1,60}){1,8}", out["app"]) or "telegram" in out["app"].lower()):
+                not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,60}(\.[A-Za-z0-9_]{1,60}){1,8}", out["app"])
+                or re.search(r"telegram|challegram|nekogram|nekox|nagram|exteragram|ayugram|telegraph", out["app"].lower())):
             raise SpecError(f"{where}.app: an app's package name, like com.wolt.android (not Telegram's)")
         if kind == "web.change":
             if not re.fullmatch(r"https://[^\s{}]{4,490}", out["url"]):

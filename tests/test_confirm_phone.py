@@ -171,3 +171,60 @@ def test_a_refused_phone_answer_is_words(setup):
     assert "screen lock" in ops_phone.REFUSALS["no_lock"]
     with pytest.raises(ToolError):
         raise ToolError(ops_phone.REFUSALS["no_lock"])
+
+
+def test_the_phone_shows_which_button_was_pressed(setup):
+    d, device, owners, notes = setup()
+
+    async def go():
+        await d.handle({"cmd": "runs.register", "pid": 500, "origin": "private"}, BRIDGE)
+        out = await d.handle({"cmd": "run", "ops": [{"op": "device.open", "args": {"app": SETTINGS}}]}, 501)
+        (item,) = (await d.handle({"cmd": "approvals.pending"}, BRIDGE))["items"]
+        # (device actions offer no "always"; a plain approve says "once")
+        await d.handle({"cmd": "approvals.decide", "id": out["approval"], "approve": True, "nonce": item["nonce"]}, BRIDGE)
+        d._confirming[out["approval"]].cancel()
+
+    asyncio.run(go())
+    (kind, body), = [a for a in owners.asked if a[0] == "confirm.ask"]
+    assert body["text"].startswith("You pressed: ✅ Approve, once")
+
+
+def test_a_second_tap_while_the_phone_is_being_asked_waits(setup):
+    d, device, owners, notes = setup()
+    gate = asyncio.Event() if False else None
+    slow = owners.call
+
+    async def call(req):
+        if req["kind"] == "confirm.ask":
+            await asyncio.sleep(0.2)  # the phone takes a moment to show it
+        return await slow(req)
+
+    owners.call = call
+
+    async def go():
+        await d.handle({"cmd": "runs.register", "pid": 500, "origin": "private"}, BRIDGE)
+        out = await d.handle({"cmd": "run", "ops": [{"op": "device.open", "args": {"app": SETTINGS}}]}, 501)
+        (item,) = (await d.handle({"cmd": "approvals.pending"}, BRIDGE))["items"]
+        tap = {"cmd": "approvals.decide", "id": out["approval"], "approve": True, "nonce": item["nonce"]}
+        first, second = await asyncio.gather(d.handle(tap, BRIDGE), d.handle(tap, BRIDGE))
+        await d._confirming[out["approval"]]
+        return first, second
+
+    first, second = asyncio.run(go())
+    assert sum(k == "confirm.ask" for k, _ in owners.asked) == 1
+    assert "Still waiting" in (first.get("text", "") + second.get("text", ""))
+
+
+def test_a_restart_while_waiting_tells_the_owner(setup):
+    d, device, owners, notes = setup(states=("pending",))
+
+    async def go():
+        await d.handle({"cmd": "runs.register", "pid": 500, "origin": "private"}, BRIDGE)
+        out = await d.handle({"cmd": "run", "ops": [{"op": "device.open", "args": {"app": SETTINGS}}]}, 501)
+        (item,) = (await d.handle({"cmd": "approvals.pending"}, BRIDGE))["items"]
+        await d.handle({"cmd": "approvals.decide", "id": out["approval"], "approve": True, "nonce": item["nonce"]}, BRIDGE)
+        d._confirming[out["approval"]].cancel()  # the service stops
+        return out["approval"]
+
+    aid = asyncio.run(go())
+    assert d.lost_confirmations() == [aid] and d.approvals.get(aid)["status"] == "expired" and not opened(device)

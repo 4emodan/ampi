@@ -599,11 +599,15 @@ def test_rejecting_always_gets_through_and_scheduled_or_backdated_messages_dont(
     assert not run(check(b, {"message": {"from": {"id": 42}, "chat": {"id": 42}, "text": "hi", "date": now}}))
 
 
-def test_when_the_tools_cant_say_buttons_wait_and_messages_pass():
+def test_when_the_tools_cant_say_everything_waits_but_cancel_and_reject():
     from assistant_bridge.bot import ProfileBot
     check = ProfileBot._typed_on_ampis_phone
     b, *_ = bridge_bot(Quiet(None, reachable=False))
     assert run(check(b, {"callback_query": {"id": "q", "from": {"id": 42}, "data": "ap:7:abc123:y"}}))
+    assert run(check(b, {"message": {"from": {"id": 42}, "chat": {"id": 42}, "text": "what's wrong?"}}))
+    assert not run(check(b, {"message": {"from": {"id": 42}, "chat": {"id": 42}, "text": "/cancel"}}))
+    assert not run(check(b, {"callback_query": {"id": "q", "from": {"id": 42}, "data": "ap:7:abc123:n"}}))
+    b, *_ = bridge_bot(Quiet(None, reachable=False, configured=False))  # no phone set up: nothing to wait for
     assert not run(check(b, {"message": {"from": {"id": 42}, "chat": {"id": 42}, "text": "what's wrong?"}}))
 
 
@@ -616,8 +620,11 @@ def test_the_last_action_survives_a_restart_and_no_answer_keeps_it_quiet(tmp_pat
     assert again.quiet_for() is not None and again.quiet_for() < 5
     missing = dev.DeviceSide(client, dev.DeviceRules(), state=tmp_path / "gone" / "x")
     assert missing.quiet_for() < 5  # unknown after a restart: as if it had just acted
-    client.unsure = True
+    import time as _t
+    client.unsure, client.unsure_since = True, _t.time()
     assert again.quiet_for() == 0.0
+    client.unsure_since = _t.time() - dev.UNSURE_MAX - 30  # the phone never answered again: it lapses
+    assert 45 < again.quiet_for() < 55  # (released 120 s after the action that got no answer)
 
 
 def test_requests_carry_a_deadline_and_go_one_at_a_time():
@@ -782,3 +789,47 @@ def test_the_trigger_is_checked_in_specs():
     for bad in (b"org.telegram.messenger", b"not a package"):
         with pytest.raises(ws.SpecError):
             ws.parse({"watcher.toml": toml.replace(b"com.wolt.android", bad)})
+
+
+def test_a_heads_up_notification_is_a_panel_not_a_bar():
+    screen = wolt_screen()
+    screen["windows"].append({"i": 6, "type": "system", "app": dev.SYSTEM_UI, "title": "", "active": False,
+                              "b": [0, 0, 1080, 300]})  # the status bar window, grown to show a notification
+    assert dev.covered(screen)
+    screen["windows"][-1]["b"] = [40, 150, 1040, 330]  # an inset card
+    assert dev.covered(screen)
+
+
+def test_a_screenshot_is_thrown_away_if_the_screen_changed_meanwhile(phone):
+    d, p = phone()
+    real = p.call
+
+    async def call(req, acts=False):
+        out = await real(req, acts)
+        if req["cmd"] == "screenshot":  # a notification comes down right then
+            p.screen["windows"].append({"i": 6, "type": "system", "app": dev.SYSTEM_UI, "title": "", "active": False,
+                                        "b": [0, 0, 1080, 400]})
+        return out
+
+    p.call = call
+    out = ask(d, "device.screenshot")
+    assert not out["ok"] and "changed while the screenshot" in out["error"] and "jpeg" not in out
+
+
+def test_encoded_telegram_redirects_are_refused(phone):
+    d, _ = phone(rules={"apps": {"com.android.chrome": "full"}})
+    link = "https://google.com/url?q=https%3A%2F%2Ft%252Eme/my_ampi_bot"
+    assert not ask(d, "device.open", app="com.android.chrome", link=link)["ok"]
+
+
+def test_only_the_bridges_notification_check_skips_the_origin_rule(phone):
+    d, p = phone()
+    out = run(d.handle({"cmd": "run", "ops": [{"op": "device.screen", "args": {}}]}, BRIDGE))
+    assert not out["ok"] and "only for the owner's own chat" in out["error"]
+
+
+def test_telegram_forks_arent_trigger_apps():
+    toml = b'name = "n"\ndescription = "d"\n\n[[triggers]]\ntype = "device.notification"\napp = "org.thunderdog.challegram"\n\n' \
+           b'[[steps]]\nid = "send"\ntype = "notify"\ntext = "x"\n'
+    with pytest.raises(ws.SpecError):
+        ws.parse({"watcher.toml": toml})
