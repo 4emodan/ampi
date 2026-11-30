@@ -85,7 +85,14 @@ public final class Hands extends AccessibilityService {
     }
 
     @Override
-    public void onAccessibilityEvent(android.view.accessibility.AccessibilityEvent e) {}
+    public void onAccessibilityEvent(android.view.accessibility.AccessibilityEvent e) {
+        if (e.getEventType() != android.view.accessibility.AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED) return;
+        if (Switch.stopped(this) || e.getPackageName() == null) return;  // stopped: nothing is kept either
+        String app = e.getPackageName().toString();
+        if (app.equals(getPackageName())) return;
+        CharSequence text = e.getText().isEmpty() ? null : String.join(" ", e.getText());
+        Events.notification(app, e.getParcelableData() instanceof android.app.Notification n ? n : null, text);
+    }
 
     @Override
     public void onInterrupt() {}

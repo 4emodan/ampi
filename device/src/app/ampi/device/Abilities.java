@@ -89,6 +89,7 @@ final class Abilities {
             Switch.ensureShown(s);  // swiped away (Android 14+ allows it): back before anything happens
             switch (cmd) {
                 case "layout": return ok(layout());
+                case "events": return ok(Events.since(r.optLong("after", 0), r.optString("boot", "")));
                 case "at": return ok(at(r.getInt("x"), r.getInt("y")));
                 case "screenshot": return ok(screenshot());
                 case "tap": return ok(tap(r));

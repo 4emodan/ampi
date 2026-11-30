@@ -86,6 +86,13 @@ class FakePhone:
         if cmd == "stop":
             self.stopped = True
             return {"stopped": True}
+        if cmd == "events":
+            boot = getattr(self, "boot", "b0")
+            evs = getattr(self, "events", [])
+            after = req.get("after", 0) if req.get("boot") == boot else 0
+            out = [e for e in evs if e["seq"] > after]
+            newest = max([e["seq"] for e in evs] + [0])
+            return {"boot": boot, "events": out, "last": out[-1]["seq"] if out else after, "newest": newest, "more": False}
         if cmd in ("tap", "act", "swipe"):
             here = self._at(req["x"], req["y"])
             if here["app"] != req["app"]:
@@ -718,3 +725,60 @@ def test_a_label_found_by_its_description_works(phone):
     screen["nodes"][2]["desc"] = "Add Noodle Story ramen to order"  # text and description differ
     d, p = phone(screen=screen)
     assert ask(d, "device.press", app=WOLT, label="Add Noodle Story ramen to order")["ok"]
+
+
+# --- notifications on the phone (watcher trigger) ------------------------------------------------------------------
+
+def ev(seq, app, title="Order on its way", text="Arrives 19:40"):
+    return {"seq": seq, "time": 1000 + seq, "kind": "notification", "app": app, "title": title, "text": text}
+
+
+def test_notifications_never_include_telegram_off_apps_or_the_system(phone):
+    d, p = phone()
+    p.events = [ev(1, WOLT), ev(2, TG, "Ampi", "Approve?"), ev(3, "com.bank.app", "Balance"), ev(4, dev.SYSTEM_UI),
+                ev(5, "app.ampi.device"), ev(6, "org.telegram.plus")]
+    out = ask(d, "device.events")
+    assert out["ok"] and [e["app"] for e in out["events"]] == [WOLT]
+    assert "Approve" not in json.dumps(out) and "Balance" not in json.dumps(out)
+    assert ask(d, "device.events", app=SETTINGS)["events"] == []
+
+
+def test_the_bridge_may_check_notifications_for_its_triggers(phone):
+    d, p = phone()
+    p.events = [ev(1, WOLT)]
+    out = run(d.handle({"cmd": "run", "ops": [{"op": "device.events", "args": {"app": WOLT}}]}, BRIDGE))
+    assert out["ok"] and out["events"]
+    assert not run(d.handle({"cmd": "run", "ops": [{"op": "device.tap", "args": {"app": WOLT, "x": 540, "y": 2050}}]},
+                            BRIDGE))["ok"]  # its own reads only
+
+
+def test_the_notification_trigger_skips_what_was_there_and_follows_restarts(phone):
+    from assistant_bridge.watch import triggers as trig
+    d, p = phone()
+    p.events = [ev(1, WOLT), ev(2, WOLT)]
+
+    async def ask_tools(payload):
+        return await d.handle(payload, BRIDGE)
+
+    t = {"type": "device.notification", "app": WOLT, "batch": False}
+    items, mem = run(trig.poll(t, None, ask=ask_tools, ask_tg=None, browse=None, tz="UTC"))
+    assert items == [] and mem["seq"] == 2 and mem["boot"] == "b0"
+    p.events.append(ev(3, WOLT, "Delivered", "Enjoy"))
+    p.events.append(ev(4, SETTINGS))
+    items, mem = run(trig.poll(t, mem, ask=ask_tools, ask_tg=None, browse=None, tz="UTC"))
+    assert [i["title"] for i in items] == ["Delivered"] and mem["seq"] == 4
+    items, mem = run(trig.poll(t, mem, ask=ask_tools, ask_tg=None, browse=None, tz="UTC"))
+    assert items == []
+    p.boot, p.events = "b1", [ev(1, WOLT, "After restart")]  # the phone's service started again: numbers start over
+    items, mem = run(trig.poll(t, mem, ask=ask_tools, ask_tg=None, browse=None, tz="UTC"))
+    assert [i["title"] for i in items] == ["After restart"] and mem["boot"] == "b1"
+
+
+def test_the_trigger_is_checked_in_specs():
+    toml = b'name = "n"\ndescription = "d"\n\n[[triggers]]\ntype = "device.notification"\napp = "com.wolt.android"\n\n' \
+           b'[[steps]]\nid = "send"\ntype = "notify"\ntext = "{{item.title}}"\n'
+    spec = ws.parse({"watcher.toml": toml})
+    assert "notification on Ampi's phone (com.wolt.android), checked every 1 min" in ws.describe(spec, ws.manifest(spec))
+    for bad in (b"org.telegram.messenger", b"not a package"):
+        with pytest.raises(ws.SpecError):
+            ws.parse({"watcher.toml": toml.replace(b"com.wolt.android", bad)})

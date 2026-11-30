@@ -32,7 +32,7 @@ from .todoist import ToolError
 
 DEFAULT_ADDRESS = "unix:/run/ampi-device/device.sock"
 MODES = ("off", "read", "ask", "full")
-READS = frozenset({"device.state", "device.apps", "device.screen", "device.screenshot"})
+READS = frozenset({"device.state", "device.apps", "device.screen", "device.screenshot", "device.events"})
 WRITES = frozenset({"device.open", "device.install", "device.tap", "device.press", "device.type", "device.swipe",
                     "device.key", "device.remove"})
 OWNER_ONLY = frozenset({"device.stop"})
@@ -487,6 +487,41 @@ async def dev_screenshot(s: Services, a: dict) -> dict:
             "jpeg": shot.get("jpeg", "")}
 
 
+def _int(v: Any) -> int:
+    if isinstance(v, bool) or not isinstance(v, int) or not 0 <= v < 2**53:
+        raise ToolError("a number from an earlier answer")
+    return v
+
+
+def _boot(v: Any) -> str:
+    if not isinstance(v, str) or not re.fullmatch(r"[0-9a-f]{0,16}", v):
+        raise ToolError("the boot id from an earlier answer")
+    return v
+
+
+FIELDS.update({"after": _int, "boot": _boot})
+
+
+async def dev_events(s: Services, a: dict) -> dict:
+    """Notifications on the phone since `after` (of `boot`): never Telegram's, Ampi Device's or apps that are off; only
+    `app`'s when given. Their text was written by others."""
+    d = side(s)
+    got = await d.client.call({"cmd": "events", "after": a.get("after") or 0, "boot": a.get("boot") or ""})
+    keep = []
+    for e in got.get("events") or []:
+        app = str(e.get("app") or "")
+        if not isinstance(e, dict) or is_telegram(app) or app in ("app.ampi.device", SYSTEM_UI) or _off(d.rules, app):
+            continue
+        if a.get("app") and app != a["app"]:
+            continue
+        keep.append({"app": app, "title": clean(e.get("title"), 200), "text": clean(e.get("text"), 1000),
+                     "time": e.get("time"), "seq": e.get("seq")})
+    lines = [f"- {e['app']}: {e['title']}: {e['text']}" for e in keep]
+    return {"text": f"{len(keep)} notification(s) on Ampi's phone" + (":\n" + "\n".join(lines) if lines else "."),
+            "events": keep, "last": got.get("last"), "newest": got.get("newest"), "boot": got.get("boot"),
+            "more": bool(got.get("more"))}
+
+
 # --- acting: fixed before anyone approves ------------------------------------------------------------------------
 
 async def _at(s: Services, x: int, y: int) -> dict:
@@ -593,12 +628,14 @@ for _op in WRITES:
     PRE_RESOLVE[_op] = (lambda name: (lambda s, a: pre_resolve(s, a, name)))(_op)
 
 
-def check_who(ops: list[dict], origin: str) -> None:
+def check_who(ops: list[dict], origin: str, own: bool = False) -> None:
     """Before anything is asked of the phone: reading it and stopping Ampi there are for the owner's chat (and reading for
-    approved watchers); one change at a time."""
+    approved watchers and the bridge's own trigger checks); one change at a time."""
     for o in ops:
         if o["op"] in OWNER_ONLY and origin != "private":
             raise ToolError("stopping the phone is for the owner's own chat (or its notification on the phone)")
+        if own and o["op"] in READS:
+            continue
         if o["op"] in READS | WRITES and origin != "private" and not origin.startswith("watcher:"):
             # Not even asked: a group or a forwarded message could learn what is on screen from the answers.
             raise ToolError("Ampi's phone is only for the owner's own chat and approved watchers")
@@ -739,6 +776,7 @@ DEVICE_OPS = [
     Op("device.apps", False, dev_apps),
     Op("device.screen", False, dev_screen),
     Op("device.screenshot", False, dev_screenshot),
+    Op("device.events", False, dev_events),
     Op("device.open", False, dev_open, _describer("device.open"), "Open app on Ampi's phone"),
     Op("device.install", False, dev_install, _describer("device.install"), "Play Store page on Ampi's phone"),
     Op("device.remove", True, dev_remove, _describer("device.remove"), "REMOVE app from Ampi's phone"),

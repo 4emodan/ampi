@@ -177,6 +177,7 @@ TRIGGERS: dict[str, dict[str, Any]] = {
     "gmail.new": {"source": "query", "every": (5, 1)},
     "todoist.new": {"source": "filter", "every": (5, 1)},
     "telegram.new": {"source": "chat", "every": (2, 1)},
+    "device.notification": {"source": "app", "every": (1, 1)},  # a notification on Ampi's own phone, from that app
     "youtube.new": {"source": "channels", "every": (60, 15)},
     "threads.reply": {"source": None, "every": (30, 10)},
     "instagram.comment": {"source": None, "every": (30, 10)},
@@ -501,6 +502,9 @@ def _trigger(t: Any, i: int) -> dict:
         _only(t, allowed, where)
         if src:
             out[src] = _str(t.get(src), f"{where}.{src}", 500)
+        if kind == "device.notification" and (
+                not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,60}(\.[A-Za-z0-9_]{1,60}){1,8}", out["app"]) or "telegram" in out["app"].lower()):
+            raise SpecError(f"{where}.app: an app's package name, like com.wolt.android (not Telegram's)")
         if kind == "web.change":
             if not re.fullmatch(r"https://[^\s{}]{4,490}", out["url"]):
                 raise SpecError(f"{where}.url: a fixed https:// address")
@@ -923,7 +927,8 @@ def trigger_text(t: dict) -> str:
     src = TRIGGERS[k]["source"]
     what = {"gmail.new": "new email", "todoist.new": "new Todoist task", "telegram.new": "new Telegram message",
             "youtube.new": "new YouTube upload", "threads.reply": "new Threads reply",
-            "instagram.comment": "new Instagram comment", "web.change": "page change"}[k]
+            "instagram.comment": "new Instagram comment", "web.change": "page change",
+            "device.notification": "notification on Ampi's phone"}[k]
     ignore = f", ignoring lines matching {len(t['ignore'])} pattern(s)" if t.get("ignore") else ""
     return f"{what}{f' ({_c(t[src])})' if src else ''}, checked every {t['every_minutes']:g} min{ignore}"
 

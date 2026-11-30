@@ -96,6 +96,21 @@ async def poll(t: dict, state: dict | None, *, ask: Ask, ask_tg: AskTg, browse: 
             return [], mem
         return [{"chat": resp.get("chat", t["chat"]), "count": resp["count"], "text": resp.get("text", ""),
                  "more": bool(resp.get("more")), "last_id": resp.get("last_id")}], mem
+    if kind == "device.notification":
+        # Notifications on Ampi's own phone from one app. The phone keeps the last 200 in memory, numbered per start.
+        old = state or {}
+        resp = await _run(ask, "device.events", {"after": int(old.get("seq") or 0), "boot": str(old.get("boot") or ""),
+                                                 "app": t["app"]})
+        mem = {"seq": resp.get("last") if isinstance(resp.get("last"), int) else old.get("seq", 0),
+               "boot": resp.get("boot") if isinstance(resp.get("boot"), str) else old.get("boot", "")}
+        if state is None:  # the first check only notes where the phone is: nothing already there counts as new
+            return [], {**mem, "seq": resp.get("newest") if isinstance(resp.get("newest"), int) else mem["seq"]}
+        items = [{"app": e.get("app"), "title": e.get("title", ""), "text": e.get("text", ""), "time": e.get("time")}
+                 for e in resp.get("events") or [] if isinstance(e, dict)][:MAX_ITEMS]
+        if t["batch"] and items:
+            text = "\n".join(f"{i['title']}: {i['text']}" for i in items)
+            return [{"app": t["app"], "count": len(items), "text": text}], mem
+        return items, mem
     if kind == "youtube.new":
         resp = await _run(ask, "youtube.ids", {"source": t["channels"]})
         pairs = [(p[0], p[1]) for p in resp.get("pairs", [])

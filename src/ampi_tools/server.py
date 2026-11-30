@@ -366,7 +366,7 @@ class Daemon:
             if origin == "unknown":
                 self.permissions.refuse_lost(ops)
         ops_phone.check_phone(ops, origin)
-        ops_device.check_who(ops, origin)
+        ops_device.check_who(ops, origin, own)
         ops_signin.check(ops, origin)
         ops_attach.check(ops, origin)
         if any(o["op"].startswith(("checkout.", "signin.")) and o["op"] not in ops_connect.BROWSERLESS for o in ops):
