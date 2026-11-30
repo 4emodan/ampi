@@ -22,6 +22,7 @@ from .watch.db import WatchDB
 from .watch.engine import WatchEngine
 from .watch.migrate import migrate
 from .watch.tgui import WatchUI
+from .device_quiet import DeviceQuiet
 from .info_ui import InfoUI
 from .topics import Topics
 from .claude_runner import BILLING_ENV_VARS, ClaudeRunner, NotRegistered, clean_env
@@ -189,6 +190,7 @@ async def serve(config: Config) -> None:
             b.watch_ui = WatchUI(b, engine)
             b.info_ui = InfoUI(b, config.tools.socket) if config.tools.approvals else None
             b.topics = Topics(b, config.tools.socket) if config.tools.approvals else None
+            b.device_quiet = DeviceQuiet(config.tools.socket) if config.tools.approvals else None
         control = Control(engines, watchers_socket)
         await control.start()
         for b in bots:

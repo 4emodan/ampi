@@ -46,6 +46,8 @@ SOCIAL_PROMPT = (
     "anything private into a comment. Comments, likes and follows always go to the owner for approval.\n"
 )
 
+DEVICE_QUIET = 20.0  # seconds after an action on Ampi's phone in which the owner's input is ignored
+
 COMMANDS = [
     {"command": "new", "description": "Start a new conversation (new topic)"},
     {"command": "reset", "description": "Forget this conversation's context"},
@@ -224,12 +226,40 @@ class ProfileBot:
             for update in updates:
                 offset = update["update_id"] + 1
                 self.store.set_offset(self.profile.name, offset)
+                if await self._typed_on_ampis_phone(update):
+                    continue
                 message = update.get("message")
                 if message:
                     self._spawn(self.handle_message(message))
                 callback = update.get("callback_query")
                 if callback:
                     self._spawn(self.handle_callback(callback))
+
+    async def _typed_on_ampis_phone(self, update: dict) -> bool:
+        """The owner's Telegram may be signed in on Ampi's own phone, so Ampi could type there as the owner. Anything from
+        the owner that arrives right after Ampi acted on that phone is ignored (and they are told). /cancel always works."""
+        quiet = getattr(self, "device_quiet", None)
+        message, cq = update.get("message"), update.get("callback_query")
+        sender = ((message or cq or {}).get("from") or {}).get("id")
+        if quiet is None or sender not in self.profile.owner_ids:
+            return False
+        text = str((message or {}).get("text") or "").strip()
+        if re.fullmatch(r"/cancel(@\w+)?", text):
+            return False
+        since = await quiet.since()
+        if since is None or since >= DEVICE_QUIET:
+            return False
+        note = (f"⏸ Ignored: I acted on my own phone {int(since)} s ago, where your Telegram is signed in, so this may "
+                f"not be from you. If it was, send it again in {int(DEVICE_QUIET - since) + 1} s.")
+        log.warning("[%s] owner %s ignored: Ampi acted on its phone %.0f s before", self.profile.name,
+                    "message" if message else "button", since)
+        with contextlib.suppress(Exception):
+            if cq is not None:
+                await self.api.answer_callback_query(cq["id"], note[:190])
+            else:
+                chat = (message.get("chat") or {}).get("id")
+                await self._send_text(chat, message.get("message_thread_id") or 0, note, markdown=False)
+        return True
 
     def _spawn(self, coro: Any) -> asyncio.Task:
         task = asyncio.create_task(coro)

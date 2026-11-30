@@ -96,7 +96,7 @@ WRITE_OPS: dict[str, OpInfo] = {
     "telegram.mark_read": OpInfo("medium", route=("chat",), subject=("up_to",)),  # sends nothing; channels and groups of 100+
     "wolt.basket": OpInfo("medium", route=("venue",)),
     # Ampi's own phone: the app an action is in is its route (the owner's [device] mode for that app applies too).
-    "device.open": OpInfo("medium", route=("app",)),
+    "device.open": OpInfo("medium", route=("app", "link")),
     "device.install": OpInfo("medium", route=("app",)),
     "device.tap": OpInfo("medium", route=("app",), subject=("x", "y", "snapshot", "node", "label")),
     "device.press": OpInfo("medium", route=("app",), subject=("snapshot", "node", "label")),

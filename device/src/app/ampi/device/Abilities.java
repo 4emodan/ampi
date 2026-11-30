@@ -40,6 +40,7 @@ final class Abilities {
     private static final int MAX_NODES = 1500;
     private static final int MAX_TEXT = 500;
     private static final int SHOT_WIDTH = 720;
+    private static final String SYSTEM_UI = "com.android.systemui";
     private final Hands s;
 
     Abilities(Hands s) {
@@ -75,12 +76,14 @@ final class Abilities {
                 case "state": return ok(state());
                 case "apps": return ok(apps());
                 case "stop":
-                    Switch.set(s, true);
+                    Switch.set(s, true);  // stopping always works; starting again only from the phone
                     return ok(new JSONObject().put("stopped", true));
                 default:
                     break;
             }
-            if (Switch.stopped(s)) throw new No("stopped");
+            // Stopped by the owner, or its notification (the off switch) hidden or blocked: nothing at all.
+            if (Switch.stopped(s) || !Switch.visible(s)) throw new No("stopped");
+            Switch.ensureShown(s);  // swiped away (Android 14+ allows it): back before anything happens
             switch (cmd) {
                 case "layout": return ok(layout());
                 case "at": return ok(at(r.getInt("x"), r.getInt("y")));
@@ -259,6 +262,7 @@ final class Abilities {
         if (want.equals(s.getPackageName())) throw new No("own_app");
         Hit h = hit(x, y);
         if (h.app.equals(s.getPackageName())) throw new No("own_app");
+        if (h.app.isEmpty() || h.app.equals(SYSTEM_UI)) throw new No("system_ui");  // notifications, their replies
         if (!want.equals(h.app)) throw new No("app_changed");
         if (r.has("expect") && !r.getString("expect").equals(h.label)) throw new No("changed");
         return h;
@@ -345,9 +349,6 @@ final class Abilities {
         switch (key) {
             case "back": a = AccessibilityService.GLOBAL_ACTION_BACK; break;
             case "home": a = AccessibilityService.GLOBAL_ACTION_HOME; break;
-            case "recents": a = AccessibilityService.GLOBAL_ACTION_RECENTS; break;
-            case "notifications": a = AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS; break;
-            case "quick_settings": a = AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS; break;
             default: throw new No("bad_request");
         }
         if (!s.performGlobalAction(a)) throw new No("failed");

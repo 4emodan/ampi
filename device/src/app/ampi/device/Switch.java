@@ -24,16 +24,32 @@ public final class Switch extends BroadcastReceiver {
         show(c);
     }
 
+    /** The off switch is there: notifications allowed and its channel not blocked. Hidden, it counts as stopped. */
+    static boolean visible(Context c) {
+        NotificationManager nm = c.getSystemService(NotificationManager.class);
+        NotificationChannel ch = nm.getNotificationChannel(CHANNEL);
+        return nm.areNotificationsEnabled() && ch != null && ch.getImportance() != NotificationManager.IMPORTANCE_NONE;
+    }
+
+    static void ensureShown(Context c) {
+        for (android.service.notification.StatusBarNotification n : c.getSystemService(NotificationManager.class).getActiveNotifications())
+            if (n.getId() == ID) return;
+        show(c);
+    }
+
     @Override
     public void onReceive(Context c, Intent i) {
-        set(c, !stopped(c));
+        // Each button says what it does: a tap on "Stop" right after a stop from Telegram never starts Ampi again.
+        if ("stop".equals(i.getAction())) set(c, true);
+        else if ("start".equals(i.getAction())) set(c, false);
     }
 
     static void show(Context c) {
         NotificationManager nm = c.getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Ampi's control", NotificationManager.IMPORTANCE_LOW));
         boolean off = stopped(c);
-        PendingIntent flip = PendingIntent.getBroadcast(c, 0, new Intent(c, Switch.class), PendingIntent.FLAG_IMMUTABLE);
+        PendingIntent flip = PendingIntent.getBroadcast(c, off ? 2 : 1, new Intent(off ? "start" : "stop").setClass(c, Switch.class),
+                PendingIntent.FLAG_IMMUTABLE);
         Notification n = new Notification.Builder(c, CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_menu_manage)
                 .setContentTitle(off ? "Ampi is stopped" : "Ampi can control this phone")

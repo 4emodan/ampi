@@ -71,7 +71,7 @@ MAX_REQUEST = 32 * 1024 * 1024  # watcher snapshots and space files (base64) tra
 # they come from, and say which chats the assistant reads itself.
 ADMIN = {"approvals.pending", "approvals.notified", "approvals.decide", "notices.ack", "runs.register", "home.timezone",
          "info.overview", "info.revoke_grant",
-         "runs.unregister", "telegram.protect",
+         "runs.unregister", "telegram.protect", "device.quiet",
          # watchers v2: only the bridge's engine talks to the keeper
          "watch.propose", "watch.get", "watch.list", "watch.status", "watch.delete", "watch.space_get",
          "watch.space_put", "watch.audit", "watch.run", "watch.settings",
@@ -326,6 +326,11 @@ class Daemon:
                 return {"ok": True}
             if isinstance(cmd, str) and cmd.startswith("topic."):
                 return self.topic_cmd(cmd, request)
+            if cmd == "device.quiet":
+                # The bridge, before it handles anything from the owner: how long since Ampi last acted on its phone
+                # (where the owner's Telegram may be signed in).
+                side = self.services.device_side
+                return {"ok": True, "since": side.quiet_for() if side is not None else None}
             if cmd == "telegram.protect":
                 ids = request.get("ids")
                 if not isinstance(ids, list) or not all(isinstance(i, int) and not isinstance(i, bool) for i in ids):
@@ -489,7 +494,7 @@ class Daemon:
             card = cards.make_card(ops, actions, who or asker or ("Ampi, in your chat" if origin == "private" else
                                                          "an unidentified process"), OUTSIDE if who else None)
             # A phone action approved much later would do something else than meant (an alarm for tomorrow, a timer).
-            ttl = ops_phone.APPROVAL_TTL if any(o["op"] in ops_phone.WRITES for o in ops) else \
+            ttl = ops_phone.APPROVAL_TTL if any(o["op"] in ops_phone.WRITES | ops_device.WRITES for o in ops) else \
                 ops_connect.APPROVAL_TTL if ops[0]["op"] == "signin.connect" else None
             approval_id = self.approvals.add(ops, summary, reason, grants, meta={"origin": origin, "scope": scope, **self._where(scope)},
                                              card=card, ttl=ttl)

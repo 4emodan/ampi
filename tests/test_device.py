@@ -195,14 +195,21 @@ def test_modes_full_ask_read_off(phone):
     assert unknown["approval"]
 
 
-def test_others_than_the_owner_always_ask(phone):
+def test_groups_and_unknown_processes_get_nothing_not_even_a_look(phone):
     d, p = phone()
-    out = ask(d, "device.tap", pid=601, app=WOLT, x=540, y=2050)
-    assert out["approval"] and not [c for c in p.acted() if c["cmd"] == "tap"]
+    for pid in (601, 700):
+        out = ask(d, "device.tap", pid=pid, app=WOLT, x=540, y=2050)
+        assert not out["ok"] and "only for the owner's own chat" in out["error"]
+    assert p.calls == [] and items(d) == []  # the phone wasn't even asked what is at that point
+
+
+def test_an_ask_approval_shows_the_label_and_expires(phone):
+    d, p = phone(rules={"apps": {WOLT: "ask"}})
+    ask(d, "device.tap", app=WOLT, x=540, y=2050)
     (item,) = items(d)
     assert "Tap on Ampi's phone in com.wolt.android at (540,2050) on “Add to order”" in item["summary"]
-    assert "Asked for by group:friends" in item["summary"]
-    assert ask(d, "device.tap", pid=700, app=WOLT, x=540, y=2050)["approval"]
+    row = d.approvals.get(item["id"])
+    assert row["expires"] and row["expires"] - row["created"] <= 900  # a screen doesn't stay the same for days
 
 
 def test_an_approved_tap_lands_only_on_what_was_shown(phone):
@@ -389,3 +396,176 @@ def test_a_screenshot_is_saved_in_the_workspace(tmp_path, monkeypatch):
     assert cli.device_main(["shot"]) == 0
     (saved,) = (tmp_path / "device").glob("shot-*.jpg")
     assert saved.read_bytes() == b"img"
+
+
+# --- after the review ---------------------------------------------------------------------------------------------
+
+def split(title, tg_top=1200):
+    """Telegram in the bottom half of a split screen, Wolt on top."""
+    screen = wolt_screen()
+    screen["windows"][1]["b"] = [0, 0, 1080, 1180]
+    screen["windows"].append({"i": 2, "type": "app", "app": TG, "title": "Telegram", "active": False,
+                              "b": [0, tg_top, 1080, 2400]})
+    screen["nodes"] = screen["nodes"][:3] + [node(5, 2, title, [200, tg_top + 40, 800, tg_top + 120], f=""),
+                                             node(6, 2, "Approve", [100, 2000, 500, 2100])]
+    return screen
+
+
+def test_the_guard_sees_telegram_in_split_screen(phone):
+    rules = dev.DeviceRules.parse(RULES)
+    assert dev.guarded(rules, split("Ampi"))
+    assert not dev.guarded(rules, split("Anna"))
+    d, p = phone(screen=split("Ampi"))
+    out = ask(d, "device.tap", app=WOLT, x=540, y=600)  # even a tap in the other app: nothing while the chat shows
+    assert not out["ok"] and "Ampi's own Telegram chat" in out["error"]
+
+
+def test_other_telegram_apps_count_too():
+    rules = dev.DeviceRules.parse(RULES)
+    for app in ("org.telegram.plus", "com.example.telegramx", "tw.nekomimi.nekogram"):
+        screen = telegram_screen("Ampi")
+        screen["windows"][0]["app"] = app
+        screen["app"] = app
+        assert dev.guarded(rules, screen), app
+
+
+def test_system_panels_are_neither_read_nor_touched(phone):
+    screen = wolt_screen()
+    screen["windows"].insert(0, {"i": 3, "type": "system", "app": dev.SYSTEM_UI, "title": "", "active": True,
+                                 "b": [0, 0, 1080, 1400]})  # the notification shade, pulled down
+    screen["nodes"].append(node(7, 3, "Bank: 1 234 € received", [0, 300, 1080, 400], f=""))
+    d, p = phone(screen=screen)
+    out = ask(d, "device.screen")
+    assert not out["ok"] and "system panel" in out["error"] and "Bank" not in json.dumps(out)
+    assert p.calls[-1] == {"cmd": "key", "key": "back"}
+    assert not ask(d, "device.screenshot")["ok"]
+    out = ask(d, "device.tap", app=dev.SYSTEM_UI, x=540, y=350)
+    assert not out["ok"] and "system's own panels" in out["error"]
+    for key in ("notifications", "quick_settings", "recents"):
+        assert not ask(d, "device.key", key=key)["ok"]
+
+
+def test_the_status_bar_alone_is_fine(phone):
+    d, _ = phone()
+    assert ask(d, "device.screen")["ok"]  # wolt_screen has the 136-pixel status bar of systemui
+
+
+def test_telegram_links_and_long_presses_are_never_used(phone):
+    d, p = phone(screen=telegram_screen("Anna"))
+    for link in ("tg://resolve?domain=my_ampi_bot", "https://t.me/my_ampi_bot", "https://web.telegram.org/k/",
+                 "https://user@T.ME/x", "http://telegram.me/x"):
+        out = ask(d, "device.open", app="com.android.chrome", link=link)
+        assert not out["ok"] and "Telegram" in out["error"], link
+    out = ask(d, "device.tap", app=TG, x=300, y=2275, hold=True)
+    assert not out["ok"] and "long presses" in out["error"]
+    out = ask(d, "device.press", app=TG, label="Message", gesture="long")
+    assert not out["ok"] and "long presses" in out["error"]
+
+
+def test_a_press_from_an_old_screen_must_still_be_that_element(phone):
+    d, p = phone()
+    sid = ask(d, "device.screen")["text"].split()[1]
+    p.screen["nodes"][2]["text"] = "Remove all"  # a dialog or a moved list put something else there
+    out = ask(d, "device.press", snapshot=sid, node=2)
+    assert not out["ok"] and "screen changed" in out["error"]
+    assert not [c for c in p.acted() if c["cmd"] == "act"]
+
+
+def test_a_label_covered_by_something_else_is_refused(phone):
+    d, p = phone()
+    p.screen["nodes"].append(node(8, 1, "Delete account", [300, 2020, 800, 2080]))  # on top of “Add to order”
+    out = ask(d, "device.press", app=WOLT, label="Add to order")
+    assert not out["ok"] and "screen changed" in out["error"]
+
+
+def test_unlabelled_points_only_in_the_owners_chat_on_full(phone):
+    d, p = phone(rules={"apps": {WOLT: "ask"}})
+    out = ask(d, "device.tap", app=WOLT, x=50, y=1000)  # nothing there has a label
+    assert not out["ok"] and "nothing labelled" in out["error"]
+    d, p = phone()
+    assert ask(d, "device.tap", app=WOLT, x=50, y=1000)["ok"]
+
+
+def test_install_counts_the_store_too(phone):
+    d, p = phone(rules={"apps": {WOLT: "full", dev.STORE: "off"}})
+    assert "Play Store is off" in ask(d, "device.install", app=WOLT)["error"]
+    d, p = phone(rules={"apps": {WOLT: "full", dev.STORE: "ask"}})
+    assert ask(d, "device.install", app=WOLT)["approval"]
+    d, p = phone(rules={"apps": {WOLT: "full", dev.STORE: "full"}})
+    assert ask(d, "device.install", app=WOLT)["ok"] and p.calls[-1]["app"] == dev.STORE
+
+
+def test_no_swipes_from_the_edges(phone):
+    d, _ = phone()
+    for x, y in ((540, 2390), (540, 5), (3, 1200), (1078, 1200)):
+        out = ask(d, "device.swipe", app=WOLT, x=x, y=y, x2=540, y2=1200)
+        assert not out["ok"] and "edges" in out["error"], (x, y)
+    assert ask(d, "device.swipe", app=WOLT, x=540, y=2050, x2=540, y2=800)["ok"]
+
+
+def test_the_bridge_learns_when_ampi_last_acted(phone):
+    d, _ = phone()
+    assert run(d.handle({"cmd": "device.quiet"}, BRIDGE))["since"] is None
+    ask(d, "device.tap", app=WOLT, x=540, y=2050)
+    since = run(d.handle({"cmd": "device.quiet"}, BRIDGE))["since"]
+    assert since is not None and since < 5
+    assert not run(d.handle({"cmd": "device.quiet"}, 501))["ok"]  # only the bridge asks
+
+
+def test_a_watcher_opens_only_the_link_it_declared(phone):
+    d, p = phone(rules={"apps": {"com.android.chrome": "full"}})
+    toml = ORDER.replace('op = "device.open"\nargs = { app = "com.wolt.android" }',
+                         'op = "device.open"\nargs = { app = "com.android.chrome", link = "https://example.com/menu" }')
+    resp = call(d, {"cmd": "watch.propose", "profile": "personal", "name": "reorder", "files": files(toml),
+                    "request": "x", "requester": "you"})
+    decide(d, pending(d)[0], "all", confirmed=True)
+    origin = f"watcher:personal/reorder@{resp['hash'][:12]}"
+    ok = call(d, {"cmd": "watch.run", "origin": origin, "step": "open", "ops": [
+        {"op": "device.open", "args": {"app": "com.android.chrome", "link": "https://example.com/menu"}}]})
+    assert ok["ok"] and "approval" not in ok, ok
+    other = call(d, {"cmd": "watch.run", "origin": origin, "step": "open", "ops": [
+        {"op": "device.open", "args": {"app": "com.android.chrome", "link": "https://evil.example/x"}}]})
+    assert not other["ok"]
+
+
+# --- the bridge: the owner's input right after an action on the phone -------------------------------------------
+
+class Quiet:
+    def __init__(self, since):
+        self.value = since
+
+    async def since(self):
+        return self.value
+
+
+def bridge_bot(since):
+    from types import SimpleNamespace as NS
+    sent, answered = [], []
+
+    async def send_text(chat, thread, text, markdown=True):
+        sent.append(text)
+
+    async def answer(cq_id, text=None):
+        answered.append(text)
+
+    b = NS(device_quiet=Quiet(since), profile=NS(owner_ids={42}, name="personal"), _send_text=send_text,
+           api=NS(answer_callback_query=answer))
+    return b, sent, answered
+
+
+def test_the_owners_input_right_after_an_action_on_the_phone_is_ignored():
+    from assistant_bridge.bot import DEVICE_QUIET, ProfileBot
+    check = ProfileBot._typed_on_ampis_phone
+    msg = {"message": {"from": {"id": 42}, "chat": {"id": 42}, "text": "send the email"}}
+    b, sent, _ = bridge_bot(3.0)
+    assert run(check(b, msg)) and "Ignored" in sent[0]
+    b, sent, answered = bridge_bot(3.0)
+    assert run(check(b, {"callback_query": {"id": "q", "from": {"id": 42}, "data": "ap:1:x:y"}})) and answered
+    for since in (None, DEVICE_QUIET + 1):
+        b, sent, _ = bridge_bot(since)
+        assert not run(check(b, msg)) and not sent
+    b, sent, _ = bridge_bot(1.0)
+    assert not run(check(b, {"message": {"from": {"id": 42}, "chat": {"id": 42}, "text": "/cancel"}}))
+    assert not run(check(b, {"message": {"from": {"id": 7}, "chat": {"id": 7}, "text": "hi"}}))  # not the owner
+    b.device_quiet = None
+    assert not run(check(b, msg))

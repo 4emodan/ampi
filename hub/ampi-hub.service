@@ -1,0 +1,22 @@
+# The hub on a Linux home computer (docs/DEVICE.md). Install as root:
+#   cp hub/ampi-hub.sh /usr/local/bin/ampi-hub && chmod 755 /usr/local/bin/ampi-hub
+#   cp hub/ampi-hub.service /etc/systemd/system/ && systemctl edit ampi-hub   (set AMPI_SERVER, User)
+#   systemctl enable --now ampi-hub
+[Unit]
+Description=Ampi's phone: adb forward and the SSH link to the server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=ampihub
+Environment=AMPI_SERVER=ampidevice@your.server
+ExecStart=/usr/local/bin/ampi-hub
+Restart=always
+RestartSec=20
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/home/ampihub
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

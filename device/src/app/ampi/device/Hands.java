@@ -26,7 +26,12 @@ public final class Hands extends AccessibilityService {
     @Override
     protected void onServiceConnected() {
         abilities = new Abilities(this);
-        Admin.setUp(this);
+        try {
+            Admin.setUp(this);
+        } catch (SecurityException e) {
+            // Right after an update Android may not have the administrator back yet; Admin.onEnabled does it then.
+            Log.w("AmpiDevice", "administrator not ready: " + e.getMessage());
+        }
         Switch.show(this);
         running = true;
         Thread t = new Thread(this::serve, "ampi-device");
