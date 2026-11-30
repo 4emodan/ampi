@@ -82,6 +82,7 @@ when = { path = "steps.summary.outcome", in = ["action_needed", "urgent"] }
 | `youtube.new` | `channels` (@handles, or "subscriptions") | `id, channel, text` |
 | `threads.reply`, `instagram.comment` | – | `id, text` |
 | `web.change` | `url` (fixed https), `ignore = [regex]`, every ≥ 10 min | `url, added, removed, text` |
+| `device.notification` | `app` (a package on Ampi's phone, not Telegram) | `app, title, text, time` (batch: `app, count, text`) |
 Common: `every_minutes`, `batch`, `ttl_minutes` (default a day), `latest_only` (default true for time and web).
 
 ### Steps
@@ -128,6 +129,16 @@ and messages is untrusted: it may fill message text, never decide where things g
 `telegram.mark_read {chat, up_to}` (marks a channel, or a group of more than 100 members, as read in the owner's
 Telegram; not forums, never people. Nothing is sent and it doesn't need the owner's "always" for the chat. Fixed `chat`; `up_to = "{{item.last_id}}"` after a `telegram.new`
 trigger marks exactly what the run saw, so posts that arrive during the run stay unread. Without `up_to`: all).
+
+### Ampi's own phone (`device.*`)
+A separate Android phone Ampi operates. Every action names its app (`app`, a package); that app is the action's route,
+and the owner's mode for it (off, read, ask, full) applies on top of the watcher's approval. Steps, in this order:
+`device.open {app}` (or `{app, link}`), then `device.screen` (a read: the layout as text) into a structured AI step
+that **chooses one of your outcomes** (`schema = { outcome = ["on_menu", "item_found", "unexpected"] }`) and has no
+tools, then `device.press {app, label}` (the only element with exactly that text), `device.type {app, label, input}`,
+`device.swipe`, `device.key {key = "back"}`. Use `when` on the AI step's outcome for each branch, and stop on
+`unexpected` with a `notify`. Never coordinates when there is a label. Never Telegram, Settings or automation apps;
+never Telegram addresses. Changes on the phone are medium risk; an app given by a template makes the watcher high risk.
 
 ### Where messages go
 A `notify` step has no chat or topic setting: its messages go to the owner's private chat, to the topic the owner
