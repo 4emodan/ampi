@@ -83,7 +83,10 @@ Match User $LINK_USER
     AuthorizedKeysFile $CONF_DIR/authorized_keys
     PasswordAuthentication no
     KbdInteractiveAuthentication no
-    AllowTcpForwarding no
+    # "no" would also stop the Unix-socket forward (OpenSSH 8.2, tested); "remote" with no ports to listen on allows
+    # only that: no -L into this server, no TCP port opened here.
+    AllowTcpForwarding remote
+    PermitListen none
     AllowStreamLocalForwarding remote
     StreamLocalBindMask 0117
     StreamLocalBindUnlink yes
@@ -108,7 +111,8 @@ fi
 reload_sshd
 
 echo "==> Check"
-sshd -T -C "user=$LINK_USER,host=hub,addr=127.0.0.1" | grep -Ei '^(allowtcpforwarding|allowstreamlocalforwarding|permittty|forcecommand|streamlocalbind)' | sed 's/^/    /'
+sshd -T -C "user=$LINK_USER,host=hub,addr=127.0.0.1" | grep -Ei '^(allowtcpforwarding|permitlisten|allowstreamlocalforwarding|permittty|forcecommand|streamlocalbind)' | sed 's/^/    /'
+# (scripts/test-device-link.sh tried exactly this drop-in against a throwaway sshd: one socket, nothing else.)
 echo "Done. Restart ampi-tools (it is now in $USE_GROUP). On the home computer: hub/ampi-hub.sh (docs/DEVICE.md)."
 echo "In the tools' config.toml:"
 echo '  [device]'

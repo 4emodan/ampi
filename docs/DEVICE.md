@@ -10,13 +10,35 @@ locked bootloader, no root.
 ## How it is connected
 
 ```
-ampi-tools ──(address in [device])──► adb forward ──USB──► Ampi Device app (abstract socket "ampi-device")
+server: ampi-tools ─► /run/ampi-device/device.sock ◄─ sshd (user ampidevice: this one socket, nothing else)
+                                                          ▲ SSH, started by the home computer (no port open at home)
+home:   hub/ampi-hub.sh ─ ssh -R …device.sock:127.0.0.1:7310 ; adb forward tcp:7310 localabstract:ampi-device
+                                                          ▼ USB
+phone:  Ampi Device app (abstract socket "ampi-device", answers only adbd)
 ```
 
 - The app listens only on an abstract local socket and answers only the shell user (adbd), so only adb over the USB
-  cable reaches it. It has no INTERNET permission.
-- The home computer runs `adb forward tcp:7310 localabstract:ampi-device` and makes it reachable to ampi-tools (step 2
-  of the plan: the hub). For tests on one computer: `address = "tcp:127.0.0.1:7310"`.
+  cable reaches it. It has no INTERNET permission. (An app on the phone that runs as the shell user, Shizuku-style,
+  could reach it too: none is installed, and installs go through ampi-tools.)
+- `adb forward` listens on 127.0.0.1 of the home computer only: nothing else should run there.
+- For tests on one computer: `address = "tcp:127.0.0.1:7310"`.
+
+### Setting up the link
+
+1. On the home computer: `ssh-keygen -t ed25519 -N "" -f ~/.ssh/ampi-hub` (a key only for this).
+2. On the server: `sudo bash deploy/install-device-link.sh "$(cat ampi-hub.pub)"`, then restart ampi-tools. It adds
+   the user `ampidevice` and an sshd drop-in (checked with `sshd -t`, and refused if it would change anything for
+   other users), and `/run/ampi-device`, where only that user can make the socket and only ampi-tools can use it.
+3. On the home computer, once: `ssh-keyscan -t ed25519 your.server >> ~/.ssh/known_hosts`, and compare the key with
+   `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the server. The hub never accepts a new host key itself.
+4. Linux: `hub/ampi-hub.service` (as its comment says). Windows: `hub\ampi-hub.ps1 -Server ampidevice@your.server`.
+5. `[device] address = "unix:/run/ampi-device/device.sock"` in the tools' config.toml.
+
+Tested: `scripts/test-device-link.sh` runs the installer's drop-in against a throwaway sshd (OpenSSH 8.2): the socket
+works; no shell, no TCP forward either way, no forward to the server's own sockets. (`AllowTcpForwarding no` would also
+have stopped the socket forward there; it is `remote` with `PermitListen none`.) The whole chain was tried with a
+Windows hub and the emulator: answers through it, a dropped link reconnects, and a lost adb forward shows as no answer.
+Not tried yet: the real server's OpenSSH version.
 - One JSON line per request, one back: `state`, `apps`, `stop`, `layout`, `at`, `screenshot`, `tap`, `swipe`, `act`,
   `key`, `open`, `remove`. Refusals are codes, which ampi-tools turns into fixed words.
 
