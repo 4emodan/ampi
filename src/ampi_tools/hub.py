@@ -43,12 +43,12 @@ log = logging.getLogger("ampi-hub")
 
 STATIC = Path(__file__).with_name("hub_static")
 PAGES = {"/": "index.html", "/address-book": "address-book.html", **{f"/{p}": f"{p}.html" for p in (
-    "abilities", "topics", "watchers", "activity", "given", "setup")}}
+    "abilities", "topics", "watchers", "activity", "given", "setup", "phone")}}
 ASSETS = {"/hub.css": ("hub.css", "text/css; charset=utf-8"), "/hub.js": ("hub.js", "text/javascript; charset=utf-8"),
           **{f"/{n}.js": (f"{n}.js", "text/javascript; charset=utf-8") for n in (
-              "address-book", "home", "activity", "abilities", "watchers", "topics", "given", "setup")}}
+              "address-book", "home", "activity", "abilities", "watchers", "topics", "given", "setup", "phone")}}
 POSTS = {"set": ("scope", "changes"), "role": ("scope", "role"), "pause": ("scopes",), "resume": ("scopes", "everything"), "stop": (),
-         "forget": ("scope",), "deliver": ("scope", "topic"), "revoke": ("kind", "key")}
+         "forget": ("scope",), "deliver": ("scope", "topic"), "revoke": ("kind", "key"), "phoneset": ("changes",)}
 HOSTS = {"127.0.0.1", "localhost", "[::1]"}
 MAX_BODY = 64 * 1024
 GEOCODES_PER_DAY = 30
@@ -349,7 +349,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._static(path)
             self._check_api()
             book = self.hub.book
-            if method == "GET" and (m := re.fullmatch(r"/api/(home|overview|activity|watchers|abilities|topics|given)", path)):
+            if method == "GET" and (m := re.fullmatch(r"/api/(home|overview|activity|watchers|abilities|topics|given|phone)", path)):
                 q = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items() if k in ("scope", "name", "op", "status")}
                 before = parse_qs(urlsplit(self.path).query).get("before", [""])[0]
                 return self._json(200, self.hub.ask({"cmd": f"hub.{m[1]}", "scope": "chat", **q,

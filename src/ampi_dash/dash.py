@@ -16,11 +16,12 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 HERE = Path(__file__).resolve().parent
-PAGES = {"/": "index.html", **{f"/{p}": f"{p}.html" for p in ("abilities", "topics", "watchers", "activity", "given", "setup")}}
+PAGES = {"/": "index.html", **{f"/{p}": f"{p}.html" for p in ("abilities", "topics", "watchers", "activity", "given", "setup",
+                                                                "phone")}}
 ASSETS = {"/hub.css": "text/css; charset=utf-8", **{f"/{n}.js": "text/javascript; charset=utf-8" for n in (
-    "hub", "home", "abilities", "topics", "watchers", "activity", "given", "setup")}}
+    "hub", "home", "abilities", "topics", "watchers", "activity", "given", "setup", "phone")}}
 POSTS = {"set": ("scope", "changes"), "role": ("scope", "role"), "pause": ("scopes",), "resume": ("scopes", "everything"), "stop": (),
-         "forget": ("scope",), "deliver": ("scope", "topic"), "revoke": ("kind", "key")}
+         "forget": ("scope",), "deliver": ("scope", "topic"), "revoke": ("kind", "key"), "phoneset": ("changes",)}
 MAX_BODY = 16 * 1024
 WORKERS = 12
 COOKIE = "__Host-ampi"
@@ -143,7 +144,7 @@ class Handler(BaseHTTPRequestHandler):
             self._body()
             self._tools({"cmd": "web.logout", "session": session})
             return self._json(200, {"ok": True}, "")
-        m = re.fullmatch(r"/api/(home|overview|activity|watchers|abilities|topics|given)", path)
+        m = re.fullmatch(r"/api/(home|overview|activity|watchers|abilities|topics|given|phone)", path)
         if m and self.command == "GET":
             query = parse_qs(urlsplit(self.path).query)
             q = {k: v[0] for k, v in query.items() if k in ("scope", "name", "op", "status")}

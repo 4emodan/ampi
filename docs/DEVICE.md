@@ -60,8 +60,9 @@ works; no shell, no TCP forward either way, no forward to the server's own socke
 have stopped the socket forward there; it is `remote` with `PermitListen none`.) The whole chain was tried with a
 Windows hub and the emulator: answers through it, a dropped link reconnects, and a lost adb forward shows as no answer.
 Not tried yet: the real server's OpenSSH version.
-- One JSON line per request, one back: `state`, `apps`, `stop`, `layout`, `at`, `screenshot`, `tap`, `swipe`, `act`,
-  `key`, `open`, `remove`. Refusals are codes, which ampi-tools turns into fixed words.
+- One JSON line per request, one back: `state`, `apps`, `info`, `stop`, `layout`, `at`, `screenshot`, `tap`, `swipe`,
+  `act`, `key`, `open`, `remove`, `wake`, `settings`, `clear`, `permission`. Refusals are codes, which ampi-tools turns
+  into fixed words.
 
 ## The app's own rules (whatever it is asked)
 
@@ -85,7 +86,17 @@ guard = ["Ampi", "@your_ampi_bot"]              # how Ampi's bot chat is titled 
 - **off**: never read, never photographed, never touched (its windows are left out of every screen).
 - **read**: read only. **ask**: every change asks the owner. **full**: changes without asking from the owner's own chat,
   and by approved watchers as declared. Anything else (a group, a forwarded message, an unknown process) asks.
-- Back and Home always work (leaving is never a way in). Removing an app always asks.
+- Back and Home always work (leaving is never a way in). Removing an app, wiping its data (`device clear`) and changing
+  its permissions (`device permission`: camera, microphone, location, notifications, photos, contacts) always ask; the
+  last two are never for watchers. The phone's own settings (`device settings`: sound, volumes, brightness, screen
+  timeout, Wi-Fi, location) are changes in Settings, which is never "full": they ask unless Settings is off or read.
+- Reads besides the screen: `device info` (battery, storage, Wi-Fi, sound, Android and its patch), `device find TEXT`
+  (numbered elements, as `device screen`), `device wait TEXT` (reads about once a second, 30 s at most) and `device
+  wake` (screen on). Same rules as reading the screen.
+- **The hub's Phone page** shows each app's mode (from config.toml, from the phone's last `device apps`, and those set
+  there) and changes it: stricter at once, looser only after the owner's Approve in Telegram (and their fingerprint
+  when `confirm_on_phone` is on). What is set there is kept in ampi-tools' database over config.toml's; `guard` and
+  `confirm_on_phone` stay config.toml's only.
 - **guard**: Telegram on the phone is signed in as the owner, so a press on an Approve button in Ampi's own chat would
   count as theirs. Whenever a Telegram app shows a title (top fifth of the screen) equal to one of these names, or
   containing the @username, nothing is read or touched and Back is pressed. Without names, Telegram can't be used.

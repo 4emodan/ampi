@@ -33,9 +33,19 @@ from .todoist import ToolError
 DEFAULT_ADDRESS = "unix:/run/ampi-device/device.sock"
 DEFAULT_HUB = "unix:/run/ampi-device/hub.sock"  # ampi-adb (src/ampi_hub): which phones are plugged in, adopting one
 MODES = ("off", "read", "ask", "full")
-READS = frozenset({"device.state", "device.apps", "device.screen", "device.screenshot", "device.events"})
+RANK = {m: i for i, m in enumerate(MODES)}
+READS = frozenset({"device.state", "device.apps", "device.screen", "device.screenshot", "device.events", "device.info",
+                   "device.find", "device.wait", "device.wake"})
 WRITES = frozenset({"device.open", "device.install", "device.tap", "device.press", "device.type", "device.swipe",
-                    "device.key", "device.remove"})
+                    "device.key", "device.remove", "device.settings", "device.clear", "device.permission"})
+ALWAYS_ASK = frozenset({"device.remove", "device.clear", "device.permission"})  # whatever the app's mode
+# The phone's own settings Ampi may change (each asks: they are changes in Settings, which is never "full").
+SETTINGS = {"sound": "on or off (everything muted)", "volume_media": "0-100", "volume_ring": "0-100",
+            "volume_alarm": "0-100", "brightness": "0-100 or auto", "screen_timeout": "seconds: 15, 30, 60, 120, 300, 600 or 1800",
+            "wifi": "on or off", "location": "on or off"}
+# Runtime permissions Ampi may grant or take back, per app.
+PERMISSIONS = ("camera", "microphone", "location", "notifications", "photos", "contacts")
+WAIT_MAX = 30
 OWNER_ONLY = frozenset({"device.stop", "device.phones", "device.adopt"})
 # Telegram apps: Ampi's own bot chat is off limits in them (an Approve press there would count as the owner's).
 TELEGRAM_APPS = frozenset({"org.telegram.messenger", "org.telegram.messenger.web", "org.thunderdog.challegram",
@@ -72,12 +82,15 @@ REFUSALS = {
     "own_app": "Ampi Device itself is never touched", "app_changed": "another app is on screen there now; nothing was done",
     "changed": "the screen changed since it was read; nothing was done (read it again)", "no_app": "that app isn't on the phone",
     "no_link": "no app on the phone opens that link", "not_owner": "Ampi Device isn't the phone's administrator (docs/DEVICE.md)",
-    "system_app": "system apps aren't removed", "secure": "the app on screen doesn't allow screenshots",
+    "system_app": "system apps aren't removed, wiped or given permissions by Ampi", "secure": "the app on screen doesn't allow screenshots",
     "too_soon": "screenshots at most about three a second; try again", "not_editable": "that element doesn't take text",
     "cancelled": "the phone cancelled the gesture", "timeout": "the phone didn't finish in time; check the screen",
     "failed": "the phone couldn't do it", "bad_request": "the phone didn't understand the request",
     "system_ui": "the system's own panels (notifications, quick settings) aren't touched; nothing was done",
     "late": "the request reached the phone too late (or the phone's clock is off); nothing was done",
+    "not_allowed": "Android didn't allow that change on this phone", "no_setting": "the phone doesn't have that setting",
+    "not_requested": "that app doesn't ask for that permission", "partly": "Android allowed only part of it (e.g. coarse "
+    "location but not fine); check the app",
 }
 APP_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,60}(\.[A-Za-z0-9_]{1,60}){1,8}")
 BANNED_SCHEMES = ("intent", "file", "content", "javascript", "data", "android-app")
@@ -299,8 +312,12 @@ class DeviceSide:
     last_act: float = 0.0  # time.time() of the last action on the phone (device.quiet), kept in `state`
     state: Path | None = None
     keys: deque = field(default_factory=deque)
+    base: DeviceRules | None = None  # config.toml's; `rules` is it with the modes set in the hub on top
+    known_apps: list = field(default_factory=list)  # from the last `device apps`, for the hub's page
 
     def __post_init__(self) -> None:
+        if self.base is None:
+            self.base = self.rules
         if self.state is not None:
             try:
                 self.last_act = float(self.state.read_text().strip())
@@ -341,6 +358,25 @@ class DeviceSide:
         while len(self.screens) > SNAPSHOTS_KEPT:
             self.screens.popitem(last=False)
         return sid
+
+
+def base_value(d: DeviceSide, app: str) -> str:
+    """config.toml's own value for an app ("*": the default); "" when it has none."""
+    return d.base.default if app == "*" else d.base.apps.get(app, "")
+
+
+def hub_modes(d: DeviceSide, rows: dict) -> dict[str, str]:
+    """The hub's modes that still count: one set there is dropped once root changes config.toml's value for that app
+    (root's file has the last word)."""
+    return {app: mode for app, (mode, base) in rows.items() if mode in MODES and base == base_value(d, app)}
+
+
+def apply_modes(d: DeviceSide, rows: dict) -> None:
+    """The hub's modes over config.toml's (the hub's Phone page; looser ones were approved by the owner)."""
+    from dataclasses import replace
+    hub = hub_modes(d, rows)
+    d.rules = replace(d.base, apps={**d.base.apps, **{k: v for k, v in hub.items() if k != "*"}},
+                      default=hub.get("*", d.base.default))
 
 
 def side(s: Services) -> DeviceSide:
@@ -466,6 +502,8 @@ async def dev_apps(s: Services, a: dict) -> str:
     d = side(s)
     got = await d.client.call({"cmd": "apps"})
     rows = sorted(got.get("apps") or [], key=lambda x: str(x.get("label")).casefold())
+    d.known_apps = [{"app": str(x.get("app")), "label": clean(x.get("label"), 60), "system": bool(x.get("system"))}
+                    for x in rows if APP_RE.fullmatch(str(x.get("app")))][:500]
     lines = [f"- {clean(x.get('label'), 60)} · {x.get('app')} · {d.rules.mode(str(x.get('app')))}"
              + (" · system" if x.get("system") else "") for x in rows]
     return f"Apps on the phone (label · package · Ampi's mode there), {len(rows)}:\n" + "\n".join(lines)
@@ -553,7 +591,115 @@ def _boot(v: Any) -> str:
     return v
 
 
-FIELDS.update({"after": _int, "boot": _boot})
+def _look_for(v: Any) -> str:
+    if not isinstance(v, str) or not 1 <= len(v.strip()) <= 100:
+        raise ToolError("the text to look for: 1 to 100 characters")
+    return v.strip()
+
+
+def _within(v: Any) -> int:
+    if isinstance(v, bool) or not isinstance(v, int) or not 1 <= v <= WAIT_MAX:
+        raise ToolError(f"seconds to wait: 1 to {WAIT_MAX}")
+    return v
+
+
+def _level(v: Any) -> str:
+    if isinstance(v, bool) or not isinstance(v, (str, int)) or len(str(v)) > 10:
+        raise ToolError("the setting's new value")
+    return str(v).strip().lower()
+
+
+FIELDS.update({"after": _int, "boot": _boot, "look_for": _look_for, "within": _within, "level": _level,
+               "setting": _choice(*SETTINGS), "perm": _choice(*PERMISSIONS), "grant": _choice("grant", "deny", "default")})
+
+
+def setting_value(name: str, level: str) -> str:
+    """The value as the phone takes it, or ToolError."""
+    if name in ("sound", "wifi", "location"):
+        if level not in ("on", "off"):
+            raise ToolError(f"{name}: on or off")
+        return level
+    if name == "brightness" and level == "auto":
+        return level
+    if name == "screen_timeout":
+        if level not in ("15", "30", "60", "120", "300", "600", "1800"):
+            raise ToolError("screen_timeout: seconds, one of 15, 30, 60, 120, 300, 600, 1800")
+        return level
+    if not level.isdigit() or not 0 <= int(level) <= 100:
+        raise ToolError(f"{name}: {SETTINGS[name]}")
+    return str(int(level))
+
+
+# --- more reads: the phone itself, finding and waiting for things on screen ------------------------------------
+
+async def dev_info(s: Services, a: dict) -> str:
+    i = await side(s).client.call({"cmd": "info"})
+    bits = [f"{clean(i.get('model'), 40)}, Android {clean(i.get('android'), 10)} (security patch {clean(i.get('patch'), 12)})",
+            f"battery {i.get('battery')}%" + (" charging" if i.get("charging") else " NOT charging"),
+            f"storage free {i.get('free_mb')} of {i.get('total_mb')} MB",
+            "Wi-Fi " + ("connected" if i.get("wifi_connected") else "on, not connected" if i.get("wifi") else "off"),
+            "location " + ("on" if i.get("location") else "off"),
+            "sound " + ("muted" if i.get("muted") else "on") + f" (media {i.get('volume_media')}%, ring {i.get('volume_ring')}%, "
+            f"alarm {i.get('volume_alarm')}%)",
+            "brightness " + ("auto" if i.get("brightness_auto") else f"{i.get('brightness')}%"),
+            f"screen timeout {i.get('screen_timeout')} s"]
+    return "Ampi's phone: " + "; ".join(bits)
+
+
+def _matches(layout: dict, text: str) -> list[dict]:
+    t = text.casefold()
+    return [n for n in layout.get("nodes") or [] if t in str(n.get("text") or "").casefold()
+            or t in str(n.get("desc") or "").casefold() or t == str(n.get("rid") or "").rsplit("/", 1)[-1].casefold()]
+
+
+async def _readable(s: Services) -> dict:
+    d = side(s)
+    layout = await _guard(s, acts=True, reading=True)
+    if _off(d.rules, str(layout.get("app") or "")):
+        raise ToolError(f"{layout.get('app') or 'what is on screen'} is off for Ampi: its screen isn't read")
+    return _visible_layout(s, layout)
+
+
+def _found(sid: str, layout: dict, hits: list[dict], text: str) -> str:
+    if not hits:
+        return f"Nothing on screen {sid} ({layout.get('app')}) matches “{clean(text, 100)}”."
+    lines = [f"Screen {sid} · {layout.get('app')} · {len(hits)} element(s) matching “{clean(text, 100)}” (press one: "
+             f"`device press {sid} N`):"]
+    for n in hits[:30]:
+        x, y = _center(n)
+        lines.append(f"#{n.get('i')} {n.get('cls')} “{clean(n.get('text') or n.get('desc'), 160)}” ({x},{y}) {n.get('f') or ''}".rstrip())
+    return "\n".join(lines)
+
+
+async def dev_find(s: Services, a: dict) -> str:
+    if not a.get("look_for"):
+        raise ToolError("what to look for? (look_for)")
+    layout = await _readable(s)
+    return _found(side(s).keep(layout), layout, _matches(layout, a["look_for"]), a["look_for"])
+
+
+async def dev_wait(s: Services, a: dict) -> str:
+    """Until an element with that text shows (or `app` is on top), at most `within` seconds; reads the screen about once a
+    second meanwhile."""
+    if not a.get("look_for") and not a.get("app"):
+        raise ToolError("wait for what? look_for (text on screen) and/or app (on top)")
+    deadline = time.monotonic() + (a.get("within") or 10)
+    while True:
+        layout = await _readable(s)
+        hits = _matches(layout, a["look_for"]) if a.get("look_for") else []
+        if (not a.get("app") or layout.get("app") == a["app"]) and (hits or not a.get("look_for")):
+            sid = side(s).keep(layout)
+            return f"There after waiting. " + (_found(sid, layout, hits, a["look_for"]) if a.get("look_for") else
+                                               f"Screen {sid}: {layout.get('app')} is on top.")
+        if time.monotonic() >= deadline:
+            return (f"Not there after {a.get('within') or 10} s: on top is {layout.get('app') or '?'}. Read the screen "
+                    "(`device screen`) to see what is there instead.")
+        await asyncio.sleep(1.0)
+
+
+async def dev_wake(s: Services, a: dict) -> str:
+    st = await side(s).client.call({"cmd": "wake"})
+    return "The screen is on." if st.get("screen_on") else "The phone didn't turn its screen on."
 
 
 async def dev_events(s: Services, a: dict) -> dict:
@@ -646,6 +792,19 @@ async def pre_resolve(s: Services, a: dict, op: str) -> dict:
         r = {"app": a["app"]}
         if op == "device.open" and a.get("link"):
             r["link"] = a["link"]
+    elif op == "device.settings":
+        if a.get("setting") is None or a.get("level") is None:
+            raise ToolError("which setting, and its new value (setting, level): " +
+                            "; ".join(f"{k} {v}" for k, v in SETTINGS.items()))
+        r = {"app": SETTINGS_APP, "setting": a["setting"], "level": setting_value(a["setting"], a["level"])}
+    elif op in ("device.clear", "device.permission"):
+        if not a.get("app"):
+            raise ToolError("which app? Its package name (see `device apps`)")
+        r = {"app": a["app"]}
+        if op == "device.permission":
+            if not a.get("perm"):
+                raise ToolError("which permission? " + ", ".join(PERMISSIONS))
+            r.update(perm=a["perm"], grant=a.get("grant") or "grant")
     elif op == "device.key":
         st = await d.client.call({"cmd": "state"})
         r = {"app": str(st.get("app") or ""), "key": a.get("key") or "back"}
@@ -729,7 +888,7 @@ def check(s: Services, o: dict, origin: str, watcher: bool = False) -> bool:
     if op in UNLABELLED and not r.get("label") and not (mode == "full" and origin == "private" and not watcher):
         raise ToolError("nothing labelled is at that point, so nobody could check what it touches: only in the owner's "
                         "own chat, in an app that is on full")
-    return mode == "ask" or store_asks or op == "device.remove" or (origin != "private" and not watcher)
+    return mode == "ask" or store_asks or op in ALWAYS_ASK or (origin != "private" and not watcher)
 
 
 async def _act(s: Services, r: dict, req: dict) -> None:
@@ -799,6 +958,25 @@ async def dev_key(s: Services, a: dict) -> str:
         raise ToolError(f"at most {KEYS_PER_MINUTE} Back/Home presses a minute")
     await _act(s, r, {"cmd": "key", "key": r["key"]})
     return f"Pressed {r['key']}."
+
+
+async def dev_settings(s: Services, a: dict) -> str:
+    r = a["resolved"]
+    await _act(s, r, {"cmd": "settings", "setting": r["setting"], "level": r["level"]})
+    return f"Set {r['setting']} to {r['level']} on Ampi's phone."
+
+
+async def dev_clear(s: Services, a: dict) -> str:
+    r = a["resolved"]
+    await _act(s, r, {"cmd": "clear"})
+    return f"Cleared the data of {r['app']}: it starts as if new (signed out)."
+
+
+async def dev_permission(s: Services, a: dict) -> str:
+    r = a["resolved"]
+    await _act(s, r, {"cmd": "permission", "perm": r["perm"], "grant": r["grant"]})
+    return {"grant": f"{r['app']} has the {r['perm']} permission now.", "deny": f"{r['app']} can't use {r['perm']} now.",
+            "default": f"{r['app']} asks for {r['perm']} again when it needs it."}[r["grant"]]
 
 
 async def dev_stop(s: Services, a: dict) -> str:
@@ -878,7 +1056,13 @@ async def describe(s: Services, a: dict, op: str = "") -> str:
     return {"device.open": f"Open {r['app']} on Ampi's phone" + (f" at {r.get('link')}" if r.get("link") else ""),
             "device.install": f"Open the Play Store page of {r['app']} on Ampi's phone",
             "device.remove": f"REMOVE the app {r['app']} from Ampi's phone, with its data",
-            "device.key": f"Press {r.get('key')} on Ampi's phone (now in {r.get('app')})"}.get(op, op)
+            "device.key": f"Press {r.get('key')} on Ampi's phone (now in {r.get('app')})",
+            "device.settings": f"Change a setting on Ampi's phone: {r.get('setting')} to {r.get('level')}",
+            "device.clear": f"CLEAR ALL DATA of {r['app']} on Ampi's phone (it is signed out; what it kept is gone)",
+            "device.permission": {"grant": f"Give {r['app']} the {r.get('perm')} permission on Ampi's phone",
+                                  "deny": f"Take the {r.get('perm')} permission from {r['app']} on Ampi's phone",
+                                  "default": f"Let {r['app']} ask for {r.get('perm')} again on Ampi's phone"}.get(
+                str(r.get("grant")), op)}.get(op, op)
 
 
 def _describer(op: str):
@@ -891,6 +1075,13 @@ DEVICE_OPS = [
     Op("device.screen", False, dev_screen),
     Op("device.screenshot", False, dev_screenshot),
     Op("device.events", False, dev_events),
+    Op("device.info", False, dev_info),
+    Op("device.find", False, dev_find),
+    Op("device.wait", False, dev_wait),
+    Op("device.wake", False, dev_wake),
+    Op("device.settings", False, dev_settings, _describer("device.settings"), "Setting on Ampi's phone"),
+    Op("device.clear", True, dev_clear, _describer("device.clear"), "CLEAR app data on Ampi's phone"),
+    Op("device.permission", True, dev_permission, _describer("device.permission"), "Permission on Ampi's phone"),
     Op("device.open", False, dev_open, _describer("device.open"), "Open app on Ampi's phone"),
     Op("device.install", False, dev_install, _describer("device.install"), "Play Store page on Ampi's phone"),
     Op("device.remove", True, dev_remove, _describer("device.remove"), "REMOVE app from Ampi's phone"),

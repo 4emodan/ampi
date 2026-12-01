@@ -79,7 +79,7 @@ ADMIN = {"approvals.pending", "approvals.notified", "approvals.decide", "notices
          "web.link", "web.out", "topic.get", "topic.set", "topic.deliver"}
 # The hub (the same user as this service; Ampi and the bridge run as another).
 HUB = {"hub.overview", "hub.activity", "hub.abilities", "hub.watchers", "hub.set", "hub.home", "hub.topics", "hub.role", "hub.pause",
-       "hub.resume", "hub.stop", "hub.forget", "hub.deliver", "hub.given", "hub.revoke"}
+       "hub.resume", "hub.stop", "hub.forget", "hub.deliver", "hub.given", "hub.revoke", "hub.phone", "hub.phoneset"}
 WATCHER_ONLY = {"youtube.ids", "youtube.show", "gmail.meta"} | ops_social.WATCHER_ONLY
 ACTIVATE_CHOICES = [{"key": "all", "label": "✅ Turn on and allow all"},
                     {"key": "ask", "label": "▶️ Turn on, ask each time"},
@@ -211,6 +211,8 @@ class Daemon:
         self.runs = runs or RunRegistry()
         self.keeper = keeper
         self.permissions = permissions or Permissions(":memory:")
+        if services.device_side is not None:  # the modes set in the hub's Phone page, over config.toml's
+            ops_device.apply_modes(services.device_side, self.permissions.device_modes())
         self._tg_lock = asyncio.Lock()
         self._proposed: dict[tuple[str, str], list[float]] = {}  # when each watcher was proposed (a looping builder)
         self._confirming: dict[int, asyncio.Task] = {}  # approvals waiting for the owner's fingerprint on their phone
@@ -682,6 +684,8 @@ class Daemon:
             return await self._decide_watch_action(current, choice)
         if current.get("kind") == "settings.change":
             return self._decide_settings(current, approve)
+        if current.get("kind") == "device.modes":
+            return self._decide_device(current, approve)
         if current.get("kind"):
             raise ToolError("unknown kind of request")
         grants = json.loads(current.get("grants") or "null")
@@ -705,6 +709,9 @@ class Daemon:
                 meta = json.loads(current.get("meta") or "{}")
                 scope = str(meta.get("scope") or self._scope(str(meta.get("origin") or "")))
                 self.permissions.refuse(scope, ops)
+                for o in ops:  # an app on Ampi's phone made stricter (the hub's Phone page) since it was asked
+                    if o["op"] in ops_device.WRITES and self.services.device_side is not None:
+                        ops_device.check(self.services, o, "private")
             except ToolError as e:
                 text = f"Not done: {e}"
                 return {"ok": True, "status": "failed", "text": text}
@@ -871,6 +878,7 @@ class Daemon:
         out = hub_data.answer(self, cmd, req)
         if out.get("changed") and self.tg_store:
             what = {"hub.set": f"made stricter for {perms.words(str(req.get('scope')))}", "hub.stop": "changed: everything stopped",
+                    "hub.phoneset": "made stricter on Ampi's phone",
                     "hub.pause": "watcher(s) paused", "hub.revoke": "permission removed", "hub.forget": "topic forgotten",
                     "hub.deliver": "watcher sends to the main chat again"}.get(cmd, "changed")
             self.tg_store.notice(f"🔒 Dashboard: {out['changed']} {what}.")
@@ -960,6 +968,50 @@ class Daemon:
                 "risks": [f"For {perms.words(scope)}", "Approve only if you just changed this yourself"]}
         return self.approvals.add([], summary, None, kind="settings.change", ttl=SETTINGS_TTL,
                                   meta={"scope": scope, "changes": changes, "extra": extra or {}}, card=card)
+
+    def ask_device(self, changes: dict[str, list[str]]) -> int:
+        """Looser modes for apps on Ampi's phone (the hub's Phone page): asked in Telegram, one request at a time."""
+        self.approvals.expire()
+        replaced = []
+        for row in self.approvals.recent(100):
+            if row["status"] == "pending" and row.get("kind") == "device.modes":
+                meta = json.loads(row.get("meta") or "{}")
+                # Still applicable, and not about an app this save changes again.
+                changes = {**{a: c for a, c in meta.get("changes", {}).items()
+                              if a not in changes and hub_data.phone_now(self, a) == c[0]}, **changes}
+                replaced.append(row["id"])
+        if len(changes) > 60:
+            raise ToolError("too many changes at once; save a few at a time")
+        lines = [f"• {'every app not listed' if a == '*' else a}: {old} → {new}" for a, (old, new) in changes.items()]
+        for i in replaced:
+            self.approvals.claim(i, "expired")
+            lines.append(f"(replaces request #{i})")
+        summary = "Let Ampi do more on her phone:\n" + "\n".join(lines)
+        card = {"who": "you, in the Ampi hub", "what": "Ampi's phone: what she may do in apps", "details": "\n".join(lines),
+                "level": "high", "risks": ["“full”: changes without asking in your own chat", "Approve only if you just changed this yourself"]}
+        return self.approvals.add([], summary, None, kind="device.modes", ttl=SETTINGS_TTL, meta={"changes": changes}, card=card)
+
+    def _decide_device(self, current: dict, approve: bool) -> dict:
+        item = self.approvals.claim(current["id"], "approved" if approve else "rejected")
+        if item is None:
+            state = (self.approvals.get(current["id"]) or {}).get("status", "unknown")
+            return {"ok": True, "status": state, "text": f"Request #{current['id']} is already {state}."}
+        status, text = "rejected", "Rejected; nothing was changed."
+        if approve:
+            status, text = "done", "Changed."
+            try:
+                changes = json.loads(item["meta"])["changes"]
+                hub_data.check_phone_changes(self, changes)
+                if any(hub_data.phone_now(self, a) != c[0] for a, c in changes.items()):
+                    raise ToolError("changed meanwhile; nothing was changed now")
+                side = self.services.device_side
+                self.permissions.set_device_modes(changes, f"hub, approved in Telegram (#{current['id']})",
+                                                  {a: ops_device.base_value(side, a) for a in changes})
+                ops_device.apply_modes(self.services.device_side, self.permissions.device_modes())
+            except ToolError as e:
+                status, text = "failed", str(e)
+        self.approvals.finish(current["id"], status, text)
+        return {"ok": True, "status": status, "text": text}
 
     def _decide_settings(self, current: dict, approve: bool) -> dict:
         item = self.approvals.claim(current["id"], "approved" if approve else "rejected")

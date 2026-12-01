@@ -420,6 +420,67 @@ def _json(raw: Any) -> dict | None:
     return v if isinstance(v, dict) else None
 
 
+def phone(d: Any) -> dict:
+    """Ampi's phone: each app's mode (config.toml's, or set here), and what can only be changed on the box."""
+    from . import ops_device as dev
+    side = d.services.device_side
+    if side is None:
+        return {"ok": True, "configured": False}
+    hub = dev.hub_modes(side, d.permissions.device_modes())
+    known = {a["app"]: a for a in side.known_apps}
+    names = sorted(set(side.base.apps) | (set(hub) - {"*"}) | set(known), key=lambda a: (known.get(a, {}).get("label") or a).casefold())
+    apps = [{"app": a, "label": known.get(a, {}).get("label", ""), "system": known.get(a, {}).get("system", False),
+             "mode": side.rules.mode(a), "explicit": a in side.rules.apps, "from": "hub" if a in hub else "box" if a in side.base.apps else "",
+             "never": a in dev.NEVER, "note": "always asks (Settings is never full)" if a == dev.SETTINGS_APP else
+             "Ampi's own chat there is never touched" if dev.is_telegram(a) else ""} for a in names]
+    return {"ok": True, "configured": True, "default": side.rules.default, "apps": apps, "waiting": phone_waiting(d),
+            "confirm_on_phone": side.rules.confirm_on_phone, "guard": list(side.rules.guard), "known": bool(known)}
+
+
+def phone_waiting(d: Any) -> dict[str, str]:
+    d.approvals.expire()
+    for r in d.approvals.recent(50):
+        if r["status"] == "pending" and r.get("kind") == "device.modes":
+            return {a: c[1] for a, c in json.loads(r.get("meta") or "{}").get("changes", {}).items()}
+    return {}
+
+
+def check_phone_changes(d: Any, changes: Any) -> None:
+    from . import ops_device as dev
+    side = d.services.device_side
+    if side is None:
+        raise ToolError("Ampi's phone isn't set up ([device] in config.toml)")
+    if not isinstance(changes, dict) or not 1 <= len(changes) <= 60:
+        raise ToolError("no changes")
+    for app, pair in changes.items():
+        if not (app == "*" or dev.APP_RE.fullmatch(str(app))) or not (isinstance(pair, list) and len(pair) == 2
+                                                                      and all(m in dev.MODES for m in pair) and pair[0] != pair[1]):
+            raise ToolError("bad change")
+        if app in dev.NEVER and pair[1] != "off":
+            raise ToolError(f"{app} acts on its own later: it stays off for Ampi")
+
+
+def phone_now(d: Any, app: str) -> str:
+    side = d.services.device_side
+    return side.rules.default if app == "*" else side.rules.mode(app)
+
+
+def phone_set(d: Any, changes: Any) -> dict:
+    from . import ops_device as dev
+    check_phone_changes(d, changes)
+    for app, (old, _) in changes.items():
+        if phone_now(d, app) != old:
+            raise ToolError("something was changed meanwhile; reload the page")
+    stricter = {a: c for a, c in changes.items() if dev.RANK[c[1]] < dev.RANK[c[0]]}
+    looser = {a: c for a, c in changes.items() if a not in stricter}
+    side = d.services.device_side
+    if stricter:  # first: a request still waiting for one of these apps is left out of the new one
+        d.permissions.set_device_modes(stricter, "hub", {a: dev.base_value(side, a) for a in stricter})
+        dev.apply_modes(side, d.permissions.device_modes())
+    approval = d.ask_device(looser) if looser else None
+    return {"ok": True, "changed": len(stricter), "approval": approval}
+
+
 def answer(d: Any, cmd: str, req: dict) -> dict:
     scope = req.get("scope", "chat")
     if cmd == "hub.overview":
@@ -430,6 +491,10 @@ def answer(d: Any, cmd: str, req: dict) -> dict:
         return {"ok": True, "topics": topics(d)}
     if cmd == "hub.given":
         return given(d)
+    if cmd == "hub.phone":
+        return phone(d)
+    if cmd == "hub.phoneset":
+        return phone_set(d, req.get("changes"))
     if cmd == "hub.revoke":
         return revoke(d, req.get("kind"), req.get("key"))
     if cmd == "hub.pause":

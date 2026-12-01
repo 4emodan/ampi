@@ -59,6 +59,8 @@ CREATE TABLE IF NOT EXISTS topics (scope TEXT PRIMARY KEY, title TEXT NOT NULL D
     seen REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS notes (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS deliver (watcher TEXT PRIMARY KEY, topic TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS device_modes (app TEXT PRIMARY KEY, mode TEXT NOT NULL, changed REAL NOT NULL,
+    base TEXT NOT NULL DEFAULT '');
 """
 
 SCOPE_RE = re.compile(r"chat|topic:[a-z0-9][a-z0-9_-]{0,31}/[a-z0-9][a-z0-9_-]{0,31}/\d{1,12}|watcher:[a-z0-9][a-z0-9_-]{0,31}/[a-z0-9][a-z0-9_-]{0,39}")
@@ -215,6 +217,20 @@ class Permissions:
         """For a process that belongs to no known run: what is off in any topic could be what it was meant to be kept from."""
         for r in self.db.execute("SELECT DISTINCT scope FROM settings WHERE scope LIKE 'topic:%'").fetchall():
             self.refuse(r["scope"], ops)
+
+    # --- Ampi's phone: each app's mode set in the hub ("*": the default), over config.toml's [device] -------------
+
+    def device_modes(self) -> dict[str, tuple[str, str]]:
+        """app -> (mode, config.toml's value for it when it was set here)."""
+        return {r["app"]: (r["mode"], r["base"]) for r in self.db.execute("SELECT app, mode, base FROM device_modes")}
+
+    def set_device_modes(self, changes: dict[str, list[str]], how: str, base: dict[str, str]) -> None:
+        with self.db:
+            for app, (old, new) in changes.items():
+                self.db.execute("INSERT OR REPLACE INTO device_modes (app, mode, changed, base) VALUES (?, ?, ?, ?)",
+                                (app, new, time.time(), base.get(app, "")))
+                self.db.execute("INSERT INTO changes (at, scope, op, old, new, how) VALUES (?, 'device', ?, ?, ?, ?)",
+                                (time.time(), app, old, new, how))
 
     def remember(self, key: str, value: Any) -> None:
         self.db.execute("INSERT OR REPLACE INTO notes VALUES (?, ?)", (key, json.dumps(value)))

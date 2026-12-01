@@ -28,7 +28,7 @@ const Hub = (() => {
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "Couldn't sign in.");
   }
   const PAGES = [["index", "Home", "./"], ["abilities", "Abilities"], ["topics", "Topics"], ["watchers", "Watchers"], ["activity", "Activity"],
-    ["given", "Given"], ["setup", "Setup"], ...(web ? [] : [["address-book", "Address book"]])];
+    ["given", "Given"], ["phone", "Phone"], ["setup", "Setup"], ...(web ? [] : [["address-book", "Address book"]])];
   document.addEventListener("DOMContentLoaded", () => {
     const nav = document.getElementById("nav"), on = nav.dataset.page;
     nav.append(el("a", { class: "brand", href: "./" }, "Ampi"));
