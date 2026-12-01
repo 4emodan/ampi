@@ -26,13 +26,30 @@ def classes(tmp_path_factory):
     out = tmp_path_factory.mktemp("classes")
     src = ROOT / "src/app/ampi/companion"
     subprocess.run([JAVAC, "-encoding", "UTF-8", "--release", "17", "-d", str(out), *(str(src / f) for f in (
-        "Frames.java", "AlarmTimes.java", "Texts.java", "Tls.java", "Hosts.java", "Totp.java", "SessionBox.java", "Sites.java", "Apps.java", "Relay.java")), *map(str, (ROOT / "test").rglob("*.java"))], check=True)
+        "Frames.java", "AlarmTimes.java", "Texts.java", "Tls.java", "Hosts.java", "Totp.java", "SessionBox.java", "Sites.java", "Apps.java", "Relay.java", "QrDecode.java", "QrPairing.java")), *map(str, (ROOT / "test").rglob("*.java"))], check=True)
     return out
 
 
 def test_logic(classes):
     r = subprocess.run([JAVA, "-cp", str(classes), "app.ampi.companion.LogicTest"], capture_output=True, text=True)
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_the_qr_decoder(classes):
+    r = subprocess.run([JAVA, "-cp", str(classes), "app.ampi.companion.QrTest"], capture_output=True, text=True, timeout=300)
+    assert r.returncode == 0 and "ok" in r.stdout, r.stdout + r.stderr
+
+
+def test_the_app_reads_the_qr_codes_the_box_makes(classes, tmp_path):
+    """The box's encoder (ampi_phone.qr) and the app's decoder (QrDecode), written apart, agree."""
+    from ampi_phone import qr
+    texts = ["AMPI3|203.0.113.10:8443|abcdefghijklmnopqrst|" + "A" * 43 + "|" + "B" * 22, "AMPI3|relay.example.net:443|" + "z" * 20
+             + "|" + "x_-9" * 10 + "abc|" + "Q" * 22, "hi", "x" * 300, "\u00e9 \u00fc \u20ac " * 20]
+    for i, t in enumerate(texts):
+        (tmp_path / f"{i}.pgm").write_bytes(qr.pgm(qr.matrix(t.encode()), scale=3))
+    r = subprocess.run([JAVA, "-Dstdout.encoding=UTF-8", "-cp", str(classes), "app.ampi.companion.QrTest", "pgm",
+                        *(str(tmp_path / f"{i}.pgm") for i in range(len(texts)))], capture_output=True, timeout=120)
+    assert r.stdout.decode("utf-8").splitlines() == texts
 
 
 def test_pairing_code_is_the_same_on_both_sides(classes):

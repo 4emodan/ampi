@@ -69,7 +69,7 @@ done
 
 echo "==> Code and config"
 install -d -o root -g root -m 755 "$LIB_DIR" "$LIB_DIR/ampi_phone"
-for f in __init__.py trust.py gateway.py admin.py; do
+for f in __init__.py trust.py gateway.py admin.py pairing.py qr.py; do
   install -o root -g root -m 644 "$SRC_DIR/src/ampi_phone/$f" "$LIB_DIR/ampi_phone/$f"
 done
 install -o root -g root -m 644 "$SRC_DIR/deploy/ampi-phone-run.py" "$LIB_DIR/run.py"

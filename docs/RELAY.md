@@ -46,6 +46,7 @@ TLS (the relay's public certificate, checked by name like any website), then one
 | box | `{"v": 1, "box": ID, "key": KEY}` | `{"ok": true}`, then `{"open": TICKET}` and `{"ping": T}` lines (it answers each ping) |
 | box, per phone | `{"v": 1, "box": ID, "key": KEY, "ticket": T}` | `{"ok": true}`, then the phone's bytes |
 | phone | `{"v": 1, "phone": ID}` | `{"ok": true}`, then the box's bytes; or `{"ok": false, "code": "offline" \| "busy"}` |
+| phone, pairing | `{"v": 1, "phone": ID, "pair": true}` | the same; the box joins it to `ampi-phone pair` instead of the gateway |
 
 ## Code
 
@@ -58,6 +59,23 @@ TLS (the relay's public certificate, checked by name like any website), then one
   gateway's TLS as an engine over its streams (`Tls.java`, `Conn.java`): an SSLSocket on top of another would, on
   Android, use the TCP socket's file descriptor underneath and skip the relay's TLS. Pairing (`ampi-phone offer`) passes the relay's address and the box id when the
   gateway's `config.json` has `"relay"` and `"box"`.
+
+## On the current server (until it has its own)
+
+The owner's decision of 1 Dec: the relay runs on the present server for now. `deploy/install-relay.sh`:
+- `relay HOST [PORT]`: port **8443** (443 is the dashboard's), with **the dashboard's IP-address certificate** (a
+  second one for the same address, renewed every few days too, would run into Let's Encrypt's limit of 5 a week). A
+  deploy hook copies it to `/etc/ampi-relay/tls` for group `ampirelay-cert` after each renewal; the relay rereads it
+  within an hour. The price: the relay's process holds the dashboard's TLS key, so a break-in there could pose as the
+  dashboard to someone it can also intercept. No domain needed: Android and Python check an IP address in a
+  certificate like a name. Port 8443 opened in ufw.
+- `box [NAME]`: this server as a box of that relay too, until the home box exists: the box's key, `box.toml`, the
+  gateway's relay socket and `"relay"`/`"box"` in its config.json. Needs install-phone.sh of the same checkout.
+- `--uninstall` removes both (the certificate's folder stays).
+
+Moving the relay later: a new address means pairing the phones again (the relay's address is in the pairing).
+Pairing a phone (by QR code too) still opens the gateway's public port as before (`ampi-phone add`); once every phone
+goes through the relay, that port can be closed by hand: not automated yet.
 
 ## Setting it up
 
@@ -92,5 +110,4 @@ TLS (the relay's public certificate, checked by name like any website), then one
 
 ## Not done
 
-- Pairing by QR code (plan 9.5): pairing still goes through adb from a computer.
 - Waking the phone by push (Firebase): the app keeps its connection, as now.

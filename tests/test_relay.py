@@ -222,7 +222,7 @@ def test_the_box_counts_joins_before_they_start(world):
         link._open = opened
         started = []
 
-        async def join(ticket):
+        async def join(ticket, pair=False):
             started.append(ticket)
             await asyncio.sleep(0.05)
             link.joins -= 1

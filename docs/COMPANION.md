@@ -127,6 +127,28 @@ accessibility or notification-reading permission.
 
 A lost phone: `ampi-phone remove NAME`.
 
+## Pairing by QR code: through the relay, no cable
+
+When the box has a relay (docs/RELAY.md: `"relay"` and `"box"` in config.json):
+
+1. On the box, as root: `ampi-phone pair NAME`. It shows a QR code in the terminal (dark on light whatever its colours):
+   `AMPI3|relay|box id|SHA-256 of the gateway's certificate|one-time ticket`, with the same text under it (the app
+   takes it pasted too). It waits 10 minutes for one phone.
+2. In the app: **Pair with a QR code** (on its main screen while unpaired). The camera reads the code (`QrDecode`, our
+   own decoder: no library, no Google service). The app makes its key, goes through the relay saying `"pair"`, and the
+   box's relay link joins it to `ampi-phone pair`'s socket (`/run/ampi-phone-pair`, only root and the relay link's
+   group). TLS there is the gateway's own key, pinned by the hash in the QR. The app sends the ticket and its
+   certificate; the box answers with the sign-in service's certificate.
+3. The phone shows the first ten characters of the pairing code (the same three certificates as over USB). The owner
+   **types that code on the box** (the box never shows it: a "yes" to a code the box printed could pair someone else's
+   phone that was quicker) and presses **I typed it on the box** on the phone; only then is the phone added
+   (`ampi-phone add`'s code). A second phone with the same QR is told the code was used, and the box says so too.
+
+The ticket works for one phone, once; five wrong tickets end it. Someone who saw the QR could at most start a pairing
+that then fails: the code the owner types from their own phone isn't the other phone's. Tested: the box's side and the
+app's own Java code through the real relay on loopback, and the app's decoder on the box's own QR images. Not yet: the
+camera on a phone.
+
 ## Saved logins and signing in (phases B and C1)
 
 The owner's logins exist **only on the phone**: the server has neither a key to them nor an encrypted copy. Unlocking one needs

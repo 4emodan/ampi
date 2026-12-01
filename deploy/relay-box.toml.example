@@ -3,3 +3,4 @@ relay = "relay.example.net:443"          # the relay's name and port
 box = "abcdefghijklmnopqrst"             # the id `ampi-relay add` printed
 key_file = "/etc/ampi-relay/box.key"     # its key (root:ampirelay 0640)
 gateway = "/run/ampi-phone-relay.sock"   # ampi-phone-relay.socket
+pair = "/run/ampi-phone-pair/pair.sock"  # `ampi-phone pair`, while it runs (pairing by QR code)

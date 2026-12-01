@@ -2,6 +2,7 @@
 See docs/COMPANION.md.
 
     ampi-phone offer                    what the phone needs to know (public data), for scripts/companion.ps1
+    ampi-phone pair NAME                pairing by QR code, through the Ampi relay (shows the code here)
     ampi-phone code   < certificate     the code to compare with the phone's screen
     ampi-phone add NAME --code CODE < certificate
     ampi-phone devices | remove NAME | status
@@ -10,6 +11,7 @@ See docs/COMPANION.md.
 from __future__ import annotations
 
 import argparse
+import asyncio
 import base64
 import contextlib
 import hashlib
@@ -19,10 +21,11 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
-from . import trust
+from . import pairing, qr, trust
 
 SOCKET = "/run/ampi-phone.sock"
 SIGNIN = Path("/etc/ampi-signin")
@@ -142,11 +145,56 @@ def describe(f: Path, conf: Path, signin: Path) -> str:
     return f"{d['name']}  added {d['added']}  {code}  saved logins: {'yes' if with_signin else 'no (pair again to use them)'}"
 
 
+async def ask_owner() -> str:
+    """The code the owner types from their phone (a thread of its own: the pairing may end while it waits)."""
+    loop = asyncio.get_running_loop()
+    answer = loop.create_future()
+
+    def read() -> None:
+        try:
+            line = sys.stdin.readline()
+        except (OSError, ValueError):
+            line = ""
+        loop.call_soon_threadsafe(lambda: answer.done() or answer.set_result(line))
+
+    print("\nA phone scanned the code. Type the code YOUR phone shows now (or no): ", end="", flush=True)
+    threading.Thread(target=read, daemon=True).start()
+    return await answer
+
+
+def pair(conf: Path, name: str, signin: Path = SIGNIN) -> str:
+    if not trust.NAME_RE.fullmatch(name):
+        raise ValueError("the name may have a-z, 0-9 and -")
+    c = trust.load_config(conf)
+    if not c.get("relay"):
+        raise ValueError("pairing by QR code goes through the Ampi relay: set \"relay\" and \"box\" in config.json "
+                         "(docs/RELAY.md), or pair over the USB cable (scripts/companion.ps1 -Pair)")
+    if any(d.name == name for d in trust.load_devices(conf)):
+        raise ValueError(f"{name} is already paired (ampi-phone remove {name})")
+    ticket = pairing.new_ticket()
+    text = pairing.qr_text(c["relay"], c["box"], trust.server_der(conf), ticket)
+    print()
+    for line in qr.terminal(qr.matrix(text.encode())):
+        print(line)
+    print(f"\n{text}")
+    print("\nIn the Ampi app on your phone: Pair with a QR code, and point it at this code. It works once, for 10 minutes.\n"
+          "Only you should see it: close this window if you walk away.", flush=True)
+    lock = pairing.prepare_dir()
+    p = pairing.Pairing(conf, signin_der(signin), ticket, ask_owner, lambda der, code: add(conf, name, der, code, signin),
+                        say=lambda s: print(s, flush=True))
+    try:
+        return asyncio.run(p.serve(str(pairing.PAIR_SOCKET)))
+    finally:
+        pairing.PAIR_SOCKET.unlink(missing_ok=True)
+        lock.close()
+
+
 def main(argv: list[str] | None = None, conf: Path = trust.CONF, signin: Path = SIGNIN) -> int:
     p = argparse.ArgumentParser(prog="ampi-phone", description="Pair and remove the owner's phone (root).")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("offer")
     sub.add_parser("code")
+    sub.add_parser("pair").add_argument("name")
     s = sub.add_parser("add")
     s.add_argument("name")
     s.add_argument("--code", required=True)
@@ -166,6 +214,10 @@ def main(argv: list[str] | None = None, conf: Path = trust.CONF, signin: Path = 
             if c.get("relay"):  # the phone reaches this box through the Ampi relay (docs/RELAY.md)
                 offer.update(relay=c["relay"], box=c["box"])
             print(json.dumps(offer))
+        elif a.cmd == "pair":
+            result = pair(conf, a.name, signin)
+            print(f"\n{a.name} is paired" if result == "paired" else f"\nNot paired: {result}")
+            return 0 if result == "paired" else 1
         elif a.cmd == "code":
             print(trust.pair_code(trust.server_der(conf), read_cert(), signin_der(signin)))
         elif a.cmd == "add":

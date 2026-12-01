@@ -40,13 +40,14 @@ class BoxConfig:
     key: str
     gateway: str  # the gateway's relay socket (a path; "tcp:127.0.0.1:PORT" only for tests)
     cafile: str = ""  # only for tests: trust this certificate instead of the system's
+    pair: str = "/run/ampi-phone-pair/pair.sock"  # `ampi-phone pair`, while it runs (pairing by QR code)
 
     @staticmethod
     def load(path: Path) -> "BoxConfig":
         with open(path, "rb") as f:
             raw = tomllib.load(f)
-        if set(raw) - {"relay", "box", "key_file", "gateway", "cafile"}:
-            raise ValueError("box.toml takes relay, box, key_file, gateway and cafile")
+        if set(raw) - {"relay", "box", "key_file", "gateway", "cafile", "pair"}:
+            raise ValueError("box.toml takes relay, box, key_file, gateway, pair and cafile")
         m = re.fullmatch(r"([A-Za-z0-9.-]{1,253}):(\d{1,5})", str(raw.get("relay", "")))
         if not m:
             raise ValueError('relay: "relay.example.net:443"')
@@ -56,7 +57,7 @@ class BoxConfig:
         if not KEY_RE.fullmatch(key):
             raise ValueError("key_file: holds the key `ampi-relay add` printed")
         return BoxConfig(m[1], int(m[2]), raw["box"], key, str(raw.get("gateway", "/run/ampi-phone-relay.sock")),
-                         str(raw.get("cafile", "")))
+                         str(raw.get("cafile", "")), str(raw.get("pair", "/run/ampi-phone-pair/pair.sock")))
 
     def context(self) -> ssl.SSLContext:
         ctx = ssl.create_default_context(cafile=self.cafile or None)
@@ -123,23 +124,24 @@ class BoxLink:
                 ticket = msg.get("open")
                 if isinstance(ticket, str) and TICKET_RE.fullmatch(ticket) and self.joins < JOINS:
                     self.joins += 1  # now: several "open" lines can come in one read
-                    task = asyncio.create_task(self.join(ticket))
+                    task = asyncio.create_task(self.join(ticket, msg.get("pair") is True))
                     self._tasks.add(task)
                     task.add_done_callback(self._tasks.discard)
         finally:
             w.transport.abort()
 
-    async def join(self, ticket: str) -> None:
-        """(self.joins was counted for it by control().)"""
+    async def join(self, ticket: str, pair: bool = False) -> None:
+        """(self.joins was counted for it by control().) pair: to `ampi-phone pair`'s socket (there only while it runs)."""
         rw = gw = None
         try:
             r, rw, answer = await self._open({"box": self.conf.box, "key": self.conf.key, "ticket": ticket})
             if not answer.get("ok"):
                 return
-            if self.conf.gateway.startswith("tcp:127.0.0.1:"):
-                opening = asyncio.open_connection("127.0.0.1", int(self.conf.gateway.rsplit(":", 1)[1]), limit=64 * 1024)
+            to = self.conf.pair if pair else self.conf.gateway
+            if to.startswith("tcp:127.0.0.1:"):
+                opening = asyncio.open_connection("127.0.0.1", int(to.rsplit(":", 1)[1]), limit=64 * 1024)
             else:
-                opening = asyncio.open_unix_connection(self.conf.gateway, limit=64 * 1024)
+                opening = asyncio.open_unix_connection(to, limit=64 * 1024)
             gr, gw = await asyncio.wait_for(opening, 5)
             await splice(r, rw, gr, gw, Bucket(rate=1e9, burst=1e9))
         except (OSError, asyncio.TimeoutError, ConnectionError, ValueError, ssl.SSLError, RuntimeError):

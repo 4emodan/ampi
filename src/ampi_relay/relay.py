@@ -15,7 +15,7 @@ Protocol: TLS, then one JSON line from the client, one back, then (for a phone a
     box:        {"v": 1, "box": ID, "key": KEY}               -> {"ok": true}, then {"open": TICKET} / {"ping": T}
                 (the box answers anything, e.g. {"pong": T}, at least every 200 s)
     box data:   {"v": 1, "box": ID, "key": KEY, "ticket": T}  -> {"ok": true}, then the phone's bytes
-    phone:      {"v": 1, "phone": ID}                         -> {"ok": true}, then the box's bytes; or
+    phone:      {"v": 1, "phone": ID[, "pair": true]}         -> {"ok": true}, then the box's bytes; or
                 {"ok": false, "code": "offline"}               (also for an id that doesn't exist: nobody learns which do)
 """
 
@@ -330,7 +330,8 @@ class Relay:
         fut = asyncio.get_running_loop().create_future()
         box.waiting[ticket] = fut
         try:
-            box.send({"open": ticket})
+            # "pair": a phone pairing by QR code (the box joins it to its pairing socket, not the gateway's).
+            box.send({"open": ticket, "pair": True} if hello.get("pair") is True else {"open": ticket})
             await asyncio.wait({fut}, timeout=OPEN_WAIT)  # (not wait_for: the box going away cancels fut, not this task)
         except ConnectionError:
             pass

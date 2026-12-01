@@ -63,7 +63,8 @@ public final class MainActivity extends Activity {
         LinearLayout status = Ui.card(page);
         if (cfg == null) {
             Ui.body(status, "Not paired");
-            Ui.small(status, "Connect the phone to your PC with a USB cable and run scripts\\companion.ps1 -Pair there.");
+            Ui.small(status, "Run ampi-phone pair NAME on Ampi's box and scan the code it shows. (Or, over a USB cable: scripts\\companion.ps1 -Pair on your PC.)");
+            Ui.button(status, "Pair with a QR code", true, v -> startActivity(new android.content.Intent(this, ScanActivity.class)));
         } else if (LinkService.connectedSince != 0) {
             Ui.body(status, "Connected");
             Ui.small(status, "since " + Alarm.when(LinkService.connectedSince));

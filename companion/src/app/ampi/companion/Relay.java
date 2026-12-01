@@ -27,6 +27,12 @@ final class Relay {
 
     /** The socket the server's TLS goes over. {@code raw} ends it all when closed. */
     static Socket open(Socket raw, String relay, String box, SSLSocketFactory factory, HostnameVerifier names) throws IOException {
+        return open(raw, relay, box, factory, names, false);
+    }
+
+    /** {@code pair}: pairing by QR code (the box joins this to `ampi-phone pair`, not to its gateway). */
+    static Socket open(Socket raw, String relay, String box, SSLSocketFactory factory, HostnameVerifier names, boolean pair)
+            throws IOException {
         if (!ADDRESS.matcher(relay).matches() || !BOX.matcher(box).matches()) throw new IOException("no relay set up");
         int colon = relay.lastIndexOf(':');
         String host = relay.substring(0, colon);
@@ -41,7 +47,7 @@ final class Relay {
         outer.startHandshake();
         if (!names.verify(host, outer.getSession())) throw new IOException("that isn't the relay (its certificate is for another name)");
         OutputStream out = outer.getOutputStream();
-        out.write(("{\"v\":1,\"phone\":\"" + box + "\"}\n").getBytes(StandardCharsets.UTF_8));
+        out.write(("{\"v\":1,\"phone\":\"" + box + "\"" + (pair ? ",\"pair\":true" : "") + "}\n").getBytes(StandardCharsets.UTF_8));
         out.flush();
         String answer = line(outer.getInputStream());
         if (!OK.matcher(answer).matches()) {
