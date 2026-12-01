@@ -14,6 +14,7 @@ import asyncio
 import base64
 import hashlib
 import json
+import logging
 import os
 import re
 import time
@@ -21,12 +22,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+log = logging.getLogger("ampi-adb")
 PACKAGE = "app.ampi.device"
 ADMIN = "app.ampi.device/.Admin"
 HANDS = "app.ampi.device/app.ampi.device.Hands"
 ON_PHONE = "localabstract:ampi-device"
 MIN_SDK = 30  # the app's own minimum (Android 11)
-SERIAL_RE = re.compile(r"[A-Za-z0-9._:-]{1,64}")
+SERIAL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,63}")
+INSTALLED_RE = re.compile(r"package:(/data/app/[A-Za-z0-9_~=.+/-]{1,200}/base\.apk)")
+MAX_OUT = 4 * 1024 * 1024  # what one adb command may say (dumpsys is tens of KB)
 PROPS = ("ro.product.manufacturer", "ro.product.model", "ro.build.version.release", "ro.build.version.sdk",
          "ro.build.version.security_patch")
 STATES = ("device", "unauthorized", "offline", "no permissions", "authorizing", "connecting", "recovery", "sideload",
@@ -40,6 +44,10 @@ STEP_WORDS = {"check": "checked the phone", "install": "installed Ampi Device", 
 
 class AdoptError(Exception):
     """A step that can't go on; its text is for the owner (fixed words, plus at most a short line from the phone)."""
+
+
+def _printable(v: str, n: int = 60) -> str:
+    return "".join(c for c in v if c.isprintable()).strip()[:n]
 
 
 def _short(text: str, n: int = 160) -> str:
@@ -68,12 +76,36 @@ class Adb:
         except OSError as e:
             return -1, f"adb couldn't start: {e.strerror or e}"
         try:
-            out, _ = await asyncio.wait_for(proc.communicate(), timeout)
+            out = await asyncio.wait_for(_read_capped(proc.stdout), timeout)
+            if out is None:
+                _kill(proc)
+                await proc.wait()
+                return -1, "adb said too much"
+            await asyncio.wait_for(proc.wait(), 5)
         except asyncio.TimeoutError:
-            proc.kill()
+            _kill(proc)
             await proc.wait()
             return -1, "adb didn't finish in time"
+        except BaseException:  # cancelled: the adb client mustn't outlive the request
+            _kill(proc)
+            raise
         return proc.returncode or 0, out.decode("utf-8", "replace").replace("\r", "")
+
+
+def _kill(proc) -> None:
+    try:
+        proc.kill()
+    except ProcessLookupError:
+        pass
+
+
+async def _read_capped(stream) -> bytes | None:
+    out = bytearray()
+    while chunk := await stream.read(65536):
+        out += chunk
+        if len(out) > MAX_OUT:
+            return None
+    return bytes(out)
 
 
 def parse_devices(out: str) -> list[dict]:
@@ -83,7 +115,7 @@ def parse_devices(out: str) -> list[dict]:
         if not m or not SERIAL_RE.fullmatch(m[1]):
             continue
         extra = dict(kv.split(":", 1) for kv in m[3].split() if ":" in kv)
-        rows.append({"serial": m[1], "state": m[2], "model": extra.get("model", "").replace("_", " ")[:60]})
+        rows.append({"serial": m[1], "state": m[2], "model": _printable(extra.get("model", "").replace("_", " "))})
     return rows
 
 
@@ -111,7 +143,7 @@ async def phone_info(adb: Adb, serial: str) -> dict:
     if code != 0:
         raise AdoptError(f"couldn't read the phone: {_short(out)}")
     vals = (out.split("\n") + [""] * len(PROPS))[:len(PROPS)]
-    maker, model, release, sdk, patch = (v.strip()[:60] for v in vals)
+    maker, model, release, sdk, patch = (_printable(v) for v in vals)  # a phone's own words: short, nothing hidden
     _, acc = await adb.run("shell", "dumpsys account", serial=serial)
     _, pol = await adb.run("shell", "dumpsys device_policy", serial=serial)
     _, path = await adb.run("shell", f"pm path {PACKAGE}", serial=serial)
@@ -153,7 +185,7 @@ class HubConfig:
             raise ValueError('forward: "localfilesystem:/path" (or "tcp:PORT" for tests on one computer)')
         server = raw.get("adb_server", "")
         if not isinstance(server, str) or (server and not re.fullmatch(r"localfilesystem:/[\w./-]+|tcp:\d{2,5}", server)):
-            raise ValueError('adb_server: "localfilesystem:/run/ampi-hub/adb.sock"')
+            raise ValueError('adb_server: "localfilesystem:/run/ampi-adb/adb.sock"')
         return HubConfig(adb, Path(str(raw.get("apk", "/usr/local/lib/ampi-hub/ampi-device.apk"))), sha, fwd, server,
                          state or HubConfig.state)
 
@@ -201,6 +233,7 @@ class Hub:
         self.current: Adoption | None = None
         self._task: asyncio.Task | None = None
         self.lock = asyncio.Lock()  # one adb conversation with a phone at a time
+        self.last_phones: list[dict] = []  # shown while an adoption step holds adb
 
     # --- the adopted phone ----------------------------------------------------------------------------------
 
@@ -218,24 +251,41 @@ class Hub:
         tmp.replace(self.conf.state)
 
     async def keep_forward(self) -> None:
-        """adb drops its forward when the phone is unplugged or restarts: put it back (it's idempotent)."""
-        if self.current is not None and not self.current.done:
+        """adb drops its forward when the phone is unplugged or restarts: put it back, but only to the adopted phone (the
+        same model, with Ampi Device as its administrator: another device can claim the same serial)."""
+        if (self.current is not None and not self.current.done) or self.lock.locked():
             return  # adoption sets it itself
         got = self.adopted()
         if got is None:
             return
         async with self.lock:
+            _, listed = await self.adb.run("forward", "--list", timeout=10)
+            if any(line.split()[:3] == [got["serial"], self.conf.forward, ON_PHONE] for line in listed.splitlines()):
+                return
+            code, out = await self.adb.run("devices", "-l", timeout=15)
+            if not any(r["serial"] == got["serial"] and r["state"] == "device" for r in parse_devices(out)):
+                return  # unplugged: nothing to forward to
+            info = await phone_info(self.adb, got["serial"])
+            if info["model"] != got.get("model") or info["owner"] != PACKAGE:
+                log.warning("a device with the adopted phone's serial isn't Ampi's phone; not connected")
+                return
+            _unlink_socket(self.conf.forward)
             await self.adb.run("forward", self.conf.forward, ON_PHONE, serial=got["serial"], timeout=10)
 
     # --- reading ---------------------------------------------------------------------------------------------
 
     async def phones(self) -> dict:
-        async with self.lock:
+        adopted = self.adopted()
+        try:
+            await asyncio.wait_for(self.lock.acquire(), 5)
+        except asyncio.TimeoutError:  # an adoption step (an install takes up to 2 minutes): its progress, and the list from before
+            return {"phones": self.last_phones, "busy": True, "adopted": adopted,
+                    "adoption": self.current.view() if self.current else None}
+        try:
             code, out = await self.adb.run("devices", "-l", timeout=15)
             if code != 0:
                 raise AdoptError(f"adb doesn't answer: {_short(out)}")
             rows = parse_devices(out)
-            adopted = self.adopted()
             for r in rows:
                 r["adopted"] = bool(adopted and adopted["serial"] == r["serial"])
                 if r["state"] == "device":
@@ -244,6 +294,9 @@ class Hub:
                         r["patch_age_days"] = patch_age_days(r["patch"])
                     except AdoptError as e:
                         r["error"] = str(e)
+            self.last_phones = rows
+        finally:
+            self.lock.release()
         return {"phones": rows, "adoption": self.current.view() if self.current else None,
                 "adopted": adopted}
 
@@ -293,7 +346,8 @@ class Hub:
                              "phone: reset it and skip every account during setup. Nothing was changed")
         age = patch_age_days(info["patch"])
         old = f"; its security patch is from {info['patch']} ({age // 30} months old)" if age and age > 120 else ""
-        return f"checked: {info['maker']} {info['model']}, Android {info['android']}, no accounts{old}"
+        state = "already Ampi's phone" if info["owner"] == PACKAGE else "no accounts"
+        return f"checked: {info['maker']} {info['model']}, Android {info['android']}, {state}{old}"
 
     async def _step_install(self, a: Adoption) -> str:
         apk = self.conf.apk
@@ -305,12 +359,21 @@ class Hub:
             raise AdoptError("the Ampi Device build on this computer isn't the one in hub.toml (apk_sha256); nothing installed")
         async with self.lock:
             _, path = await self.adb.run("shell", f"pm path {PACKAGE}", serial=a.serial)
-            if path.strip().startswith("package:"):
-                return "Ampi Device was installed already"
+            path = path.strip()
+            replacing = False
+            if path:
+                m = INSTALLED_RE.fullmatch(path)
+                if m is None:
+                    raise AdoptError("Ampi Device on the phone is installed oddly; reset the phone")
+                _, sums = await self.adb.run("shell", f"sha256sum {m[1]}", serial=a.serial)
+                if sums.split()[:1] == [self.conf.apk_sha256]:
+                    return "Ampi Device was installed already (the build in hub.toml)"
+                replacing = True  # another build of it (older, or not ours): replaced, or refused by Android
             code, out = await self.adb.run("install", "-r", "-t", str(apk), serial=a.serial, timeout=120)
         if code != 0 or "Success" not in out:
-            raise AdoptError(f"installing Ampi Device failed: {_short(out)}")
-        return "installed Ampi Device"
+            what = "replacing the Ampi Device build on the phone" if replacing else "installing Ampi Device"
+            raise AdoptError(f"{what} failed: {_short(out)}")
+        return "replaced the Ampi Device build on the phone with the one in hub.toml" if replacing else "installed Ampi Device"
 
     async def _step_owner(self, a: Adoption) -> str:
         async with self.lock:
@@ -326,17 +389,19 @@ class Hub:
 
     async def _step_hands(self, a: Adoption) -> str:
         async with self.lock:
-            await self.adb.run("shell", f"settings put secure enabled_accessibility_services {HANDS}", serial=a.serial)
+            _, now = await self.adb.run("shell", "settings get secure enabled_accessibility_services", serial=a.serial)
+            have = [x for x in now.strip().split(":") if re.fullmatch(r"[\w.]+/[\w.$]+", x)]
+            if HANDS not in have:  # added to what is there (device owner then allows only Ampi Device's anyway)
+                await self.adb.run("shell", "settings put secure enabled_accessibility_services " + ":".join(have + [HANDS]),
+                                   serial=a.serial)
             await self.adb.run("shell", "settings put secure accessibility_enabled 1", serial=a.serial)
             _, got = await self.adb.run("shell", "settings get secure enabled_accessibility_services", serial=a.serial)
-        if got.strip() != HANDS:
+        if HANDS not in got.strip().split(":"):
             raise AdoptError("Android didn't turn on Ampi Device's screen access")
         return "turned on Ampi Device's screen access"
 
     async def _step_forward(self, a: Adoption) -> str:
-        kind, _, where = self.conf.forward.partition(":")
-        if kind == "localfilesystem":
-            Path(where).unlink(missing_ok=True)  # a socket left from before; adb won't replace it
+        _unlink_socket(self.conf.forward)
         async with self.lock:
             code, out = await self.adb.run("forward", self.conf.forward, ON_PHONE, serial=a.serial, timeout=15)
         if code != 0:
@@ -367,6 +432,13 @@ class Hub:
         return "tested: it answers as the administrator, reads the screen and takes screenshots"
 
 
+def _unlink_socket(forward: str) -> None:
+    """A socket file left from before (a restart): binding the forward there again needs it gone."""
+    kind, _, where = forward.partition(":")
+    if kind == "localfilesystem":
+        Path(where).unlink(missing_ok=True)
+
+
 def view_text(got: dict) -> str:
     """`device phones`, in words for Ampi (and through it, the owner)."""
     lines = []
@@ -374,7 +446,9 @@ def view_text(got: dict) -> str:
     if adopted:
         lines.append(f"Ampi's phone: {adopted.get('model')} (serial {adopted.get('serial')}).")
     phones = got.get("phones") or []
-    if not phones:
+    if got.get("busy"):
+        lines.append("(adb is busy with an adoption step: this list is from before it)")
+    if not phones and not got.get("busy"):
         lines.append(NOTHING_PLUGGED)
     for p in phones:
         head = f"- {p.get('model') or '?'} · serial {p['serial']} · "

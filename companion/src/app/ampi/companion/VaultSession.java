@@ -39,7 +39,7 @@ final class VaultSession implements Runnable {
     private final Socket raw = new Socket();
     private final Object writing = new Object();
     private final Runnable end = this::closeRaw;
-    private volatile SSLSocket outer;
+    private volatile Conn outer;
     private Tls tls;
     private Unlock.Ask ask;
 
@@ -88,7 +88,7 @@ final class VaultSession implements Runnable {
             new Thread(() -> {
                 try {
                     raw.close();
-                    SSLSocket s = outer;
+                    Conn s = outer;
                     if (s != null) s.close();  // its native parts
                 } catch (IOException e) {
                     // Closed either way.
@@ -108,12 +108,12 @@ final class VaultSession implements Runnable {
     public void run() {
         main.postDelayed(end, SETUP);  // a timeout per read isn't one for all of it
         try {
-            SSLSocket s = Link.connect(cfg, raw);
+            Conn s = Link.connect(cfg, raw);
             outer = s;
             s.setSoTimeout((int) SETUP);
             Link.welcome(s);
-            Frames.write(s.getOutputStream(), new JSONObject().put("t", "vault").put("ch", ch).toString());
-            tls = new Tls(Keys.context(cfg.alias(), cfg.signin()), s.getInputStream(), s.getOutputStream());
+            Frames.write(s.out, new JSONObject().put("t", "vault").put("ch", ch).toString());
+            tls = new Tls(Keys.context(cfg.alias(), cfg.signin()), s.in, s.out);
             if (!Arrays.equals(tls.peer(), cfg.signin())) throw new IOException("another sign-in service");
             long proved = SystemClock.elapsedRealtime();
             s.setSoTimeout((int) REQUEST);

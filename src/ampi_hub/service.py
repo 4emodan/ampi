@@ -68,7 +68,7 @@ class Service:
                 req = json.loads(line) if line and len(line) <= MAX_LINE else None
             except ValueError:
                 req = None
-            resp = await asyncio.wait_for(handle(self.hub, req), 120)
+            resp = await asyncio.wait_for(handle(self.hub, req), 80)  # (ampi-tools waits 90 s)
             writer.write(json.dumps(resp).encode() + b"\n")
             await writer.drain()
         except (OSError, asyncio.TimeoutError, ValueError):

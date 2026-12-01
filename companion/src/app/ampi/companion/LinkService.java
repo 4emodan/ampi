@@ -47,7 +47,7 @@ public final class LinkService extends Service {
     private final Object wake = new Object();
     private boolean nudged;
     private volatile boolean stopping;
-    private volatile Socket socket;
+    private volatile java.io.Closeable socket;
     private volatile long lastFrame;  // elapsedRealtime
     private volatile long welcomes;
     private Thread thread;
@@ -154,7 +154,7 @@ public final class LinkService extends Service {
     }
 
     private void close() {
-        Socket s = socket;
+        java.io.Closeable s = socket;
         if (s == null) return;
         // Off the main thread: closing a TLS socket can write.
         new Thread(() -> {
@@ -229,11 +229,11 @@ public final class LinkService extends Service {
         Socket raw = new Socket();
         socket = raw;
         try {
-            SSLSocket s = Link.connect(cfg, raw);
+            Conn s = Link.connect(cfg, raw);
             socket = s;
             talk(s, cfg);
         } finally {
-            Socket s = socket;
+            java.io.Closeable s = socket;
             try {
                 if (s != null) s.close();
                 raw.close();
@@ -243,9 +243,9 @@ public final class LinkService extends Service {
         }
     }
 
-    private void talk(SSLSocket s, Config cfg) throws IOException, JSONException {
-        InputStream in = s.getInputStream();
-        OutputStream out = s.getOutputStream();
+    private void talk(Conn s, Config cfg) throws IOException, JSONException {
+        InputStream in = s.in;
+        OutputStream out = s.out;
         Clock clock = new Clock(Link.welcome(s).optDouble("now", 0));
         lastFrame = SystemClock.elapsedRealtime();
         Frames.write(out, hello(cfg).toString());

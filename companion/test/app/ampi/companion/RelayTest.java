@@ -10,7 +10,6 @@ import java.util.Arrays;
 
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
-import javax.net.ssl.SSLSocket;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.TrustManagerFactory;
 import javax.net.ssl.X509TrustManager;
@@ -48,16 +47,13 @@ final class RelayTest {
             @Override public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
         }}, null);
         try (Socket raw = new Socket()) {
-            Socket under = Relay.open(raw, a[0], a[1], outer.getSocketFactory());
-            SSLSocket s = (SSLSocket) inner.getSocketFactory().createSocket(under, "ampi-box", 1, true);
-            s.setEnabledProtocols(new String[] {"TLSv1.3"});
-            s.setSoTimeout(20_000);
-            s.startHandshake();
+            // As the app does it (Link): the relay's TLS, then the server's as an engine over its streams. The JDK checks
+            // the relay's name itself (endpoint identification); Android's verifier is passed in the app.
+            Socket under = Relay.open(raw, a[0], a[1], outer.getSocketFactory(), (h, s) -> true);
+            Tls t = new Tls(inner, under.getInputStream(), under.getOutputStream());
             // Echoes frames until the other side ends.
-            for (String f = Frames.read(s.getInputStream()); f != null; f = Frames.read(s.getInputStream())) {
-                s.getOutputStream().write(Frames.bytes(f));
-                s.getOutputStream().flush();
-            }
+            for (String f = Frames.read(t.input()); f != null; f = Frames.read(t.input())) t.write(Frames.bytes(f));
+            t.close();
             System.out.println("goodbye");
         } catch (java.io.IOException e) {
             System.out.println("error " + e.getMessage());

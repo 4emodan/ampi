@@ -13,7 +13,7 @@ Restart=always
 RestartSec=10
 
 MemoryMax=96M
-TasksMax=8
+TasksMax=64  # name lookups run in threads
 LimitCORE=0
 
 NoNewPrivileges=true

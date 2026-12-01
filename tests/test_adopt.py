@@ -30,7 +30,9 @@ class FakeAdb(ad.Adb):
         self.accounts, self.owner, self.model, self.state, self.sdk, self.patch = accounts, owner, model, state, sdk, patch
         self.refuse_owner = refuse_owner
         self.installed = owner == ad.PACKAGE
+        self.installed_sha = hashlib.sha256(APK).hexdigest() if self.installed else ""
         self.hands = ""
+        self.listed = ""  # adb forward --list
         self.forwards: list[tuple[str, str]] = []
         self.calls: list[tuple] = []
 
@@ -38,12 +40,16 @@ class FakeAdb(ad.Adb):
         self.calls.append(args)
         if args[:2] == ("devices", "-l"):
             return 0, f"List of devices attached\n{SERIAL}  {self.state} usb:1-1 product:oriole model:{self.model.replace(' ', '_')} device:oriole transport_id:3\n"
+        if args == ("forward", "--list"):
+            return 0, self.listed
         assert serial == SERIAL
         if args[0] == "install":
             self.installed = True
+            self.installed_sha = hashlib.sha256(APK).hexdigest()
             return 0, "Performing Streamed Install\nSuccess\n"
         if args[0] == "forward":
             self.forwards.append((args[1], args[2]))
+            self.listed = f"{SERIAL} {args[1]} {args[2]}\n"
             return 0, ""
         assert args[0] == "shell" and len(args) == 2
         cmd = args[1]
@@ -55,7 +61,9 @@ class FakeAdb(ad.Adb):
             return 0, (f"  Device Owner: \n    admin=ComponentInfo{{{self.owner}/{self.owner}.Admin}}\n" if self.owner else
                        "Current Device Policy Manager state:\n")
         if cmd == f"pm path {ad.PACKAGE}":
-            return 0, "package:/data/app/base.apk\n" if self.installed else ""
+            return 0, "package:/data/app/~~Bm==/app.ampi.device-OD==/base.apk\n" if self.installed else ""
+        if cmd == "sha256sum /data/app/~~Bm==/app.ampi.device-OD==/base.apk":
+            return 0, f"{self.installed_sha}  /data/app/~~Bm==/app.ampi.device-OD==/base.apk\n"
         if cmd == f"dpm set-device-owner {ad.ADMIN}":
             if self.refuse_owner:
                 return 255, self.refuse_owner
@@ -188,7 +196,7 @@ def test_androids_refusal_is_explained_and_a_second_run_carries_on(tmp_path):
     adb.refuse_owner = ""
     _, got = adopt(tmp_path, adb)
     a = got["adoption"]
-    assert a["done"] and not a["error"] and a["steps"][1]["note"] == "Ampi Device was installed already"
+    assert a["done"] and not a["error"] and a["steps"][1]["note"].startswith("Ampi Device was installed already")
     assert sum(c[0] == "install" for c in adb.calls) == 1
 
 
@@ -303,3 +311,54 @@ def test_the_command_and_the_config():
         dev.DeviceRules.parse({"hub": "tcp:0.0.0.0:1"})
     with pytest.raises(ToolError):
         dev._serial("a b")
+
+
+def test_another_build_already_on_the_phone_is_replaced_not_trusted(tmp_path):
+    adb = FakeAdb()
+    adb.installed, adb.installed_sha = True, "f" * 64  # an old debug build, or one somebody put there
+    _, got = adopt(tmp_path, adb)
+    assert not got["adoption"]["error"] and "replaced" in got["adoption"]["steps"][1]["note"]
+    assert sum(c[0] == "install" for c in adb.calls) == 1 and adb.installed_sha == hashlib.sha256(APK).hexdigest()
+
+
+def test_phones_answers_while_an_adoption_holds_adb(tmp_path):
+    async def go():
+        hub = make_hub(tmp_path, FakeAdb())
+        first = await hub.phones()
+        await hub.lock.acquire()  # an install in progress
+        hub.current = ad.Adoption(SERIAL, MODEL)
+        got = await hub.phones()
+        hub.lock.release()
+        return first, got
+
+    first, got = asyncio.run(go())
+    assert got["busy"] and got["phones"] == first["phones"] and "busy with an adoption" in ad.view_text(got)
+
+
+def test_the_forward_goes_back_only_to_the_adopted_phone(tmp_path):
+    async def go(adb):
+        hub = make_hub(tmp_path, adb)
+        hub._remember(SERIAL, MODEL)
+        await hub.keep_forward()
+        return adb
+
+    adb = asyncio.run(go(FakeAdb(owner=ad.PACKAGE)))
+    assert adb.forwards == [(f"tcp:7310", ad.ON_PHONE)]
+    adb = asyncio.run(go(FakeAdb(owner=ad.PACKAGE, model="Pixel 8")))  # the same serial, another device
+    assert adb.forwards == []
+    adb = FakeAdb(owner=ad.PACKAGE)
+    adb.listed = f"{SERIAL} tcp:7310 {ad.ON_PHONE}\n"  # still there: nothing to do
+    assert asyncio.run(go(adb)).forwards == []
+
+
+def test_screen_access_is_added_to_what_is_there(tmp_path):
+    adb = FakeAdb()
+    adb.hands = "com.example.reader/.Service"
+    _, got = adopt(tmp_path, adb)
+    assert not got["adoption"]["error"] and adb.hands == f"com.example.reader/.Service:{ad.HANDS}"
+
+
+def test_a_phones_own_words_are_cut_and_cleaned(tmp_path):
+    got = asyncio.run(make_hub(tmp_path, FakeAdb(model="Pixel\u202e 6" + "x" * 100)).phones())
+    assert "\u202e" not in ad.view_text(got) and len(got["phones"][0]["model"]) <= 60
+    assert ad.parse_devices("-s device usb:1\n") == []

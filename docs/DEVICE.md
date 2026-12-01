@@ -14,15 +14,18 @@ On Ampi's box (all of Ampi on one computer at home, the phone on its USB):
 ```
 ampi-tools ─► /run/ampi-device/device.sock ─ adb forward ─USB─► phone: Ampi Device (abstract socket "ampi-device")
            ─► /run/ampi-device/hub.sock    ─ ampi-adb (user ampihub): which phones are plugged in, adopting one
-                                              adb's own server: /run/ampi-hub/adb.sock, only ampihub
+                                              adb's own server: /run/ampi-adb/adb.sock, only ampihub
 ```
 
 - **ampi-adb** (`src/ampi_hub`, `deploy/ampi-adb.service`) is the only process that uses adb. It keeps the adopted
   phone's forward up (every 15 s; unplugging or restarting drops it) and answers ampi-tools, and only ampi-tools
   (uid checked), with two requests: `phones` and `adopt`. No shell, no other adb command.
 - adb's server listens on a Unix socket that only ampihub can open (`ADB_SERVER_SOCKET`), not on TCP 5037, and the
-  phone's forward is a Unix socket too, in `/run/ampi-device` (ampihub:ampitools, 2750). Other users on the box (the
-  script sandbox, the browsers, tg-reader) reach neither. Not yet tried on Linux: adb's `localfilesystem:` sockets.
+  phone's forward is a Unix socket too, in `/run/ampi-device` (ampihub, group `ampidevice-use` whose only member is
+  ampitools; 2750). The assistant's own user (in group ampitools) and the other users on the box (the script sandbox,
+  the browsers, tg-reader) reach neither: the phone's socket has no rules of its own, ampi-tools holds them all.
+- Before forwarding again (after unplugging, a restart), ampi-adb checks that the device under the adopted serial is
+  the adopted model with Ampi Device as its administrator: serials can be faked. Not yet tried on Linux: adb's `localfilesystem:` sockets.
 - `[device] address = "unix:/run/ampi-device/device.sock"` and `hub = "unix:/run/ampi-device/hub.sock"` (the defaults).
 
 ### Before the box: the phone at home, Ampi on a server
@@ -104,7 +107,7 @@ second run carries on where one stopped:
 | Step | What | Refuses when |
 |---|---|---|
 | check | serial and model still the approved ones; Android 11+; patch date | accounts on the phone (or they can't be counted), another administrator: **before anything is installed** |
-| install | the Ampi Device build from `hub.toml`, only if its SHA-256 matches | already installed: skipped |
+| install | the Ampi Device build from `hub.toml`, only if its SHA-256 matches | the same build already there: skipped; another build: replaced (Android refuses one signed by someone else) |
 | owner | `dpm set-device-owner` | Android refuses (accounts, users); its reason is shown |
 | hands | turns on the accessibility service | |
 | forward | the phone's app at `/run/ampi-device/device.sock` | |
@@ -122,7 +125,8 @@ owner and finished. Not tried: a real phone, and ampi-adb under systemd on Linux
 ### Setting up ampi-adb on the box
 
 1. The owner approves adb (Android platform tools) on the box: outside software.
-2. Users `ampihub` (adb) and `ampitools` (exists); a udev rule giving USB phones to group ampihub.
+2. User `ampihub` (adb); group `ampidevice-use` with only `ampitools` in it; a udev rule giving USB phones to group
+   ampihub.
 3. `/usr/local/lib/ampi-hub/`: `src/ampi_hub` and `deploy/ampi-hub-run.py` as `run.py`, root-owned. The Ampi Device
    build as `ampi-device.apk`; `/etc/ampi-hub/hub.toml` from `deploy/hub.toml.example` with its SHA-256.
 4. `deploy/ampi-adb.service`, then `device phones` from the owner's chat.

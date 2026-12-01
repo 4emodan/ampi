@@ -4,4 +4,4 @@ adb = "/usr/lib/android-sdk/platform-tools/adb"          # adb itself (needs the
 apk = "/usr/local/lib/ampi-hub/ampi-device.apk"          # the Ampi Device build to install when adopting
 apk_sha256 = "0000000000000000000000000000000000000000000000000000000000000000"  # sha256sum of that file
 forward = "localfilesystem:/run/ampi-device/device.sock" # where ampi-tools reaches the phone's app ([device] address)
-adb_server = "localfilesystem:/run/ampi-hub/adb.sock"    # adb's own server: only this service can open it
+adb_server = "localfilesystem:/run/ampi-adb/adb.sock"    # adb's own server: only this service can open it

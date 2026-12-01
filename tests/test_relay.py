@@ -1,4 +1,4 @@
-﻿"""The Ampi relay (src/ampi_relay): a phone reaches its box's gateway through it, with the phone's own mutual TLS inside.
+"""The Ampi relay (src/ampi_relay): a phone reaches its box's gateway through it, with the phone's own mutual TLS inside.
 Real TLS over loopback with throwaway certificates (needs the openssl command)."""
 
 from __future__ import annotations
@@ -148,7 +148,8 @@ def test_a_wrong_box_key_is_refused(world):
     async def go():
         async with Up(world, key="x" * 43) as up:
             assert up.box not in up.relay.online
-            with pytest.raises(PermissionError):
+            from ampi_relay.box import Refused
+            with pytest.raises(Refused):
                 await up.tasks[-1]
             answer, _, _ = await up.phone()
             assert answer["code"] == "offline"
@@ -178,7 +179,7 @@ def test_box_data_needs_a_ticket_the_relay_gave(world):
 def test_limits():
     g = rl.Gate(clock=lambda: 0.0)
     assert all(g.enter("1.2.3.4") for _ in range(rl.PER_ADDR)) and not g.enter("1.2.3.4") and g.enter("5.6.7.8")
-    assert rl.Gate.key("2001:db8::1") == rl.Gate.key("2001:db8::2") == "2001:db8::/64"
+    assert rl.Gate.key("2001:db8::1") == rl.Gate.key("2001:db8:0:ff::2") == "2001:db8::/56"
     t = [0.0]
     g = rl.Gate(clock=lambda: t[0])
     for _ in range(rl.PER_ADDR_PER_MINUTE):
@@ -187,6 +188,53 @@ def test_limits():
     assert not g.enter("9.9.9.9")
     t[0] = 61.0
     assert g.enter("9.9.9.9")
+
+
+def test_a_flood_of_addresses_keeps_neither_boxes_nor_new_phones_out(monkeypatch):
+    monkeypatch.setattr(rl, "RECENT_MAX", 50)
+    g = rl.Gate(clock=lambda: 0.0)
+    g.boxed("10.0.0.1")
+    for i in range(rl.CONNECTIONS - rl.RESERVED):
+        assert g.enter(f"198.51.{i // 250}.{i % 250}")  # every ordinary slot taken
+    assert not g.enter("203.0.113.7") and g.enter("10.0.0.1")  # a box's address still gets in
+    g2 = rl.Gate(clock=lambda: 0.0)
+    for i in range(200):  # many addresses seen: the oldest are forgotten, nobody is refused for it
+        assert g2.enter(f"100.64.{i // 250}.{i % 250}")
+        g2.leave(f"100.64.{i // 250}.{i % 250}")
+    assert len(g2.recent) <= 50
+
+
+def test_the_box_counts_joins_before_they_start(world):
+    _, _, _, _, box, key = world
+    link = BoxLink(BoxConfig(host="localhost", port=1, box=box, key=key, gateway="tcp:127.0.0.1:1"))
+
+    class Burst:
+        def __init__(self):
+            self.lines = [json.dumps({"open": f"{i:022d}"}).encode() + b"\n" for i in range(20)]
+
+        async def readline(self):
+            return self.lines.pop(0) if self.lines else b""
+
+    async def go():
+        async def opened(hello):
+            return Burst(), type("W", (), {"transport": type("T", (), {"abort": lambda s: None})()})(), {"ok": True}
+
+        link._open = opened
+        started = []
+
+        async def join(ticket):
+            started.append(ticket)
+            await asyncio.sleep(0.05)
+            link.joins -= 1
+
+        link.join = join
+        with pytest.raises(ConnectionError):
+            await link.control()
+        assert link.joins <= 8 and len(link._tasks) <= 8
+        await asyncio.gather(*link._tasks, return_exceptions=True)
+        return started
+
+    assert len(asyncio.run(go())) == 8
 
 
 def test_a_quiet_pair_ends():
@@ -229,7 +277,8 @@ def test_the_apps_own_relay_code(world, tmp_path):
     classes = tmp_path / "classes"
     src = ROOT / "src/app/ampi/companion"
     subprocess.run([JAVAC, "-encoding", "UTF-8", "--release", "17", "-d", str(classes), str(src / "Frames.java"),
-                    str(src / "Relay.java"), str(ROOT / "test/app/ampi/companion/RelayTest.java")], check=True)
+                    str(src / "Relay.java"), str(src / "Tls.java"), str(ROOT / "test/app/ampi/companion/RelayTest.java")],
+                   check=True)
     subprocess.run([OPENSSL, "pkcs12", "-export", "-inkey", "a.key", "-in", "a.crt", "-out", "a.p12", "-passout", "pass:test"],
                    cwd=d, check=True, capture_output=True)
     texts = ["{}", "é" * 20000, "x" * 60000]
@@ -259,8 +308,14 @@ def test_the_apps_own_relay_code(world, tmp_path):
                 JAVA, "-cp", str(classes), "app.ampi.companion.RelayTest", f"localhost:{up.port}", "b" * 20,
                 str(d / "relay.crt"), str(d / "a.p12"), str(d / "server.crt"), stdout=asyncio.subprocess.PIPE)
             out_bad, _ = await asyncio.wait_for(bad.communicate(), 60)
-            return out.decode().strip(), out_bad.decode().strip()
+            # Another name than the relay's certificate has (here: its address): not the relay.
+            wrong = await asyncio.create_subprocess_exec(
+                JAVA, "-cp", str(classes), "app.ampi.companion.RelayTest", f"127.0.0.1:{up.port}", up.box,
+                str(d / "relay.crt"), str(d / "a.p12"), str(d / "server.crt"), stdout=asyncio.subprocess.PIPE)
+            out_wrong, _ = await asyncio.wait_for(wrong.communicate(), 60)
+            return out.decode().strip(), out_bad.decode().strip(), out_wrong.decode().strip()
 
-    said, said_bad = asyncio.run(go())
+    said, said_bad, said_wrong = asyncio.run(go())
     assert seen == [True, True, True] and said == "goodbye", said
     assert said_bad == "error Ampi's box isn't connected to the relay"
+    assert said_wrong.startswith("error") and len(seen) == 3

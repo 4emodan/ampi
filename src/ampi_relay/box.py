@@ -25,6 +25,10 @@ from .relay import BOX_RE, KEY_RE, TICKET_RE, Bucket, splice
 
 log = logging.getLogger("ampi-relay-box")
 JOINS = 8  # phone connections at once
+
+
+class Refused(Exception):
+    """The relay doesn't know this box's key."""
 SILENT = 200.0  # the relay pings every 60 s
 
 
@@ -89,10 +93,10 @@ class BoxLink:
             self.up_since = 0.0
             try:
                 await self.control()
-            except PermissionError:
+            except Refused:
                 log.error("the relay doesn't know this box's key (ampi-relay add); trying again in an hour")
                 wait = 3600.0
-            except (OSError, asyncio.TimeoutError, ConnectionError, ValueError, ssl.SSLError) as e:
+            except (OSError, asyncio.TimeoutError, ConnectionError, ValueError, ssl.SSLError, RuntimeError) as e:
                 log.info("relay connection ended (%s)", type(e).__name__)
             if self.up_since and time.monotonic() - self.up_since > 60:
                 wait = 5.0  # it was up for a while: a fresh start, not a failing one
@@ -103,7 +107,7 @@ class BoxLink:
         r, w, answer = await self._open({"box": self.conf.box, "key": self.conf.key})
         try:
             if not answer.get("ok"):
-                raise PermissionError(answer.get("code"))
+                raise Refused(answer.get("code"))
             log.info("connected to the relay")
             self.up_since = time.monotonic()
             while True:
@@ -118,6 +122,7 @@ class BoxLink:
                     await w.drain()
                 ticket = msg.get("open")
                 if isinstance(ticket, str) and TICKET_RE.fullmatch(ticket) and self.joins < JOINS:
+                    self.joins += 1  # now: several "open" lines can come in one read
                     task = asyncio.create_task(self.join(ticket))
                     self._tasks.add(task)
                     task.add_done_callback(self._tasks.discard)
@@ -125,7 +130,7 @@ class BoxLink:
             w.transport.abort()
 
     async def join(self, ticket: str) -> None:
-        self.joins += 1
+        """(self.joins was counted for it by control().)"""
         rw = gw = None
         try:
             r, rw, answer = await self._open({"box": self.conf.box, "key": self.conf.key, "ticket": ticket})
@@ -137,7 +142,7 @@ class BoxLink:
                 opening = asyncio.open_unix_connection(self.conf.gateway, limit=64 * 1024)
             gr, gw = await asyncio.wait_for(opening, 5)
             await splice(r, rw, gr, gw, Bucket(rate=1e9, burst=1e9))
-        except (OSError, asyncio.TimeoutError, ConnectionError, ValueError, ssl.SSLError):
+        except (OSError, asyncio.TimeoutError, ConnectionError, ValueError, ssl.SSLError, RuntimeError):
             pass
         finally:
             self.joins -= 1

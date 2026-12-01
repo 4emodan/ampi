@@ -6,8 +6,8 @@ Wants=network-online.target
 [Service]
 Type=simple
 DynamicUser=yes
-# certbot's files for the relay's name, readable through the group (see docs/RELAY.md); boxes: root's, 0644 is fine
-# (it holds only hashes of the box keys).
+# certbot's files for the relay's name, readable through the group (docs/RELAY.md: a deploy hook keeps them so); the
+# boxes file: root's, 0644 (only hashes of the box keys; `ampi-relay add` writes it so).
 SupplementaryGroups=ampirelay-cert
 ExecStart=/usr/bin/python3 -I /usr/local/lib/ampi-relay/run.py --boxes /etc/ampi-relay/boxes serve --port 443 --cert /etc/letsencrypt/live/RELAY.NAME/fullchain.pem --key /etc/letsencrypt/live/RELAY.NAME/privkey.pem
 AmbientCapabilities=CAP_NET_BIND_SERVICE
@@ -16,7 +16,7 @@ Restart=always
 RestartSec=5
 
 MemoryMax=256M
-TasksMax=16
+TasksMax=64
 LimitNOFILE=4096
 LimitCORE=0
 

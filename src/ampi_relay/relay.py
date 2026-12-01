@@ -36,7 +36,7 @@ import socket
 import ssl
 import sys
 import time
-from collections import Counter, deque
+from collections import Counter, OrderedDict, deque
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -52,7 +52,9 @@ PING_EVERY, BOX_SILENT = 60.0, 200.0
 IDLE = 900.0  # a joined pair with no bytes either way this long ends (the companion pings every 170 s)
 PAIRS_PER_BOX, WAITING_PER_BOX = 8, 4
 CONNECTIONS = 1024  # all at once
-PER_ADDR, PER_ADDR_PER_MINUTE = 8, 60  # TLS handshakes and hellos: at once, and a minute, per address (/64 for IPv6)
+PER_ADDR, PER_ADDR_PER_MINUTE = 8, 60  # TLS handshakes and hellos: at once, and a minute, per address (/56 for IPv6)
+# Addresses a box signed in from in the last day: slots nobody else can take, so a flood can't keep boxes out.
+RESERVED, KNOWN_S, KNOWN_MAX, RECENT_MAX = 128, 24 * 3600, 20000, 20000
 RATE, BURST = 256 * 1024, 2 * 1024 * 1024  # bytes a second per box, both ways together (approvals and logins are tiny)
 CHUNK = 64 * 1024
 DEFAULT_BOXES = Path("/etc/ampi-relay/boxes")
@@ -82,7 +84,12 @@ class Boxes:
         if stamp == self.stamp:
             return
         hashes = {}
-        for line in self.path.read_text(encoding="utf-8").splitlines():
+        try:
+            text = self.path.read_text(encoding="utf-8")
+        except OSError:
+            log.error("can't read %s", self.path)
+            return
+        for line in text.splitlines():
             parts = line.split(maxsplit=2)
             if len(parts) >= 2 and BOX_RE.fullmatch(parts[0]) and re.fullmatch(r"[0-9a-f]{64}", parts[1]):
                 hashes[parts[0]] = parts[1]
@@ -99,13 +106,21 @@ class Boxes:
 # --- limits ----------------------------------------------------------------------------------------------------
 
 class Gate:
-    """Per address: how many at once before the hello is done, and how many a minute."""
+    """Per address: how many at once before the hello is done, and how many a minute. Addresses boxes come from keep
+    reserved slots; when too many addresses were seen, the oldest are forgotten (never: everyone refused)."""
 
     def __init__(self, clock=time.monotonic):
         self.clock = clock
         self.running: Counter = Counter()
-        self.recent: dict[str, deque] = {}
+        self.recent: OrderedDict[str, deque] = OrderedDict()
+        self.known: OrderedDict[str, float] = OrderedDict()
         self.total = 0
+
+    def boxed(self, key: str) -> None:
+        self.known[key] = self.clock()
+        self.known.move_to_end(key)
+        while len(self.known) > KNOWN_MAX:
+            self.known.popitem(last=False)
 
     @staticmethod
     def key(address: str) -> str:
@@ -116,20 +131,21 @@ class Gate:
         if isinstance(ip, ipaddress.IPv6Address):
             if ip.ipv4_mapped:
                 return str(ip.ipv4_mapped)
-            return str(ipaddress.ip_network((ip, 64), strict=False))
+            return str(ipaddress.ip_network((ip, 56), strict=False))  # what one customer usually gets
         return str(ip)
 
     def enter(self, key: str) -> bool:
-        if self.total >= CONNECTIONS or self.running[key] >= PER_ADDR:
-            return False
         now = self.clock()
+        known = now - self.known.get(key, -1e18) < KNOWN_S
+        if self.total >= CONNECTIONS - (0 if known else RESERVED) or self.running[key] >= PER_ADDR:
+            return False
         q = self.recent.get(key)
         if q is None:
-            if len(self.recent) > 20000:
-                self.recent = {k: v for k, v in self.recent.items() if v and v[-1] > now - 60}
-                if len(self.recent) > 20000:
-                    return False
+            while len(self.recent) >= RECENT_MAX:
+                self.recent.popitem(last=False)
             q = self.recent[key] = deque()
+        else:
+            self.recent.move_to_end(key)
         while q and q[0] <= now - 60:
             q.popleft()
         if len(q) >= PER_ADDR_PER_MINUTE:
@@ -224,14 +240,15 @@ class Relay:
                 line = await asyncio.wait_for(reader.readline(), HELLO_WAIT)
                 hello = json.loads(line) if line.endswith(b"\n") and len(line) <= HELLO_MAX else None
             except (OSError, ssl.SSLError, asyncio.TimeoutError, ConnectionError, ValueError, asyncio.LimitOverrunError):
-                conn.close()
+                if writer is None:
+                    conn.close()  # (with a transport, it closes the socket itself: below)
                 return
             finally:
                 self.gate.leave(key)
                 entered = False
-            if not isinstance(hello, dict) or hello.get("v") != 1:
+            if not isinstance(hello, dict) or type(hello.get("v")) is not int or hello["v"] != 1:
                 return
-            await self.handle(hello, reader, writer)
+            await self.handle(hello, reader, writer, key)
         except Exception:
             log.exception("connection failed")
         finally:
@@ -244,21 +261,22 @@ class Relay:
                         await asyncio.wait_for(writer.wait_closed(), 3)
                 writer.transport.abort()
 
-    async def handle(self, hello: dict, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    async def handle(self, hello: dict, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, key: str = "?") -> None:
         if "phone" in hello:
             await self._phone(hello, reader, writer)
         elif "ticket" in hello:
             await self._box_data(hello, reader, writer)
         elif "box" in hello:
-            await self._box(hello, reader, writer)
+            await self._box(hello, reader, writer, key)
 
-    async def _box(self, hello: dict, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    async def _box(self, hello: dict, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, key: str = "?") -> None:
         if not self.boxes.check(hello.get("box"), hello.get("key")):
             self.counts["bad key"] += 1
             _say(writer, {"ok": False, "code": "unknown"})
             await writer.drain()
             return
         bid = hello["box"]
+        self.gate.boxed(key)
         old = self.online.get(bid)
         if old is not None:
             old.writer.transport.abort()
@@ -303,7 +321,7 @@ class Relay:
     async def _phone(self, hello: dict, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         bid = hello.get("phone")
         box = self.online.get(bid) if isinstance(bid, str) else None
-        if box is None or box.pairs >= PAIRS_PER_BOX or len(box.waiting) >= WAITING_PER_BOX:
+        if box is None or box.pairs + len(box.waiting) >= PAIRS_PER_BOX or len(box.waiting) >= WAITING_PER_BOX:
             self.counts["phone refused"] += 1
             _say(writer, {"ok": False, "code": "offline" if box is None else "busy"})
             await writer.drain()
@@ -313,16 +331,18 @@ class Relay:
         box.waiting[ticket] = fut
         try:
             box.send({"open": ticket})
-            other_reader, other_writer, over = await asyncio.wait_for(fut, OPEN_WAIT)
-        except (asyncio.TimeoutError, asyncio.CancelledError, ConnectionError):
-            if not fut.cancelled() and fut.done():
-                fut.result()[2].set()
+            await asyncio.wait({fut}, timeout=OPEN_WAIT)  # (not wait_for: the box going away cancels fut, not this task)
+        except ConnectionError:
+            pass
+        finally:
+            box.waiting.pop(ticket, None)
+        if not fut.done() or fut.cancelled():
+            fut.cancel()
             _say(writer, {"ok": False, "code": "offline"})
             with contextlib.suppress(OSError):
                 await writer.drain()
             return
-        finally:
-            box.waiting.pop(ticket, None)
+        other_reader, other_writer, over = fut.result()
         box.pairs += 1
         self.counts["joined"] += 1
         try:
@@ -426,7 +446,7 @@ def add(path: Path, name: str) -> tuple[str, str]:
     name = re.sub(r"[^\w .@-]", "", name)[:60] or "box"
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "a", encoding="utf-8") as f:
-        os.chmod(path, 0o600)
+        os.chmod(path, 0o644)  # only hashes: the relay's own user must read it
         f.write(f"{box} {key_hash(key)} {name}\n")
     return box, key
 
@@ -441,7 +461,7 @@ def remove(path: Path, box: str) -> bool:
         return False
     tmp = path.with_suffix(".tmp")
     tmp.write_text("".join(x + "\n" for x in keep), encoding="utf-8")
-    os.chmod(tmp, 0o600)
+    os.chmod(tmp, 0o644)
     tmp.replace(path)
     return True
 
