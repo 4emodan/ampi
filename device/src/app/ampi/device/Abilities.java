@@ -4,7 +4,10 @@ import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.GestureDescription;
 import android.app.KeyguardManager;
 import android.app.PendingIntent;
+import android.app.admin.DevicePolicyManager;
+import android.content.ContentResolver;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
@@ -12,9 +15,19 @@ import android.graphics.Bitmap;
 import android.graphics.Path;
 import android.graphics.Rect;
 import android.hardware.HardwareBuffer;
+import android.location.LocationManager;
+import android.media.AudioManager;
+import android.net.ConnectivityManager;
+import android.net.NetworkCapabilities;
 import android.net.Uri;
+import android.net.wifi.WifiManager;
+import android.os.BatteryManager;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.PowerManager;
+import android.os.StatFs;
+import android.provider.Settings;
 import android.util.Base64;
 import android.view.Display;
 import android.view.WindowManager;
@@ -36,7 +49,7 @@ import org.json.JSONObject;
  * fixed rules: nothing while stopped, never in this app itself, and every action names the app it is meant for and is
  * refused if something else is there (or the element at that point changed). */
 final class Abilities {
-    static final int VERSION = 1;
+    static final int VERSION = 2;
     private static final int MAX_NODES = 1500;
     private static final int MAX_TEXT = 500;
     private static final int SHOT_WIDTH = 720;
@@ -75,6 +88,7 @@ final class Abilities {
             switch (cmd) {
                 case "state": return ok(state());
                 case "apps": return ok(apps());
+                case "info": return ok(info());
                 case "stop":
                     Switch.set(s, true);  // stopping always works; starting again only from the phone
                     return ok(new JSONObject().put("stopped", true));
@@ -98,6 +112,10 @@ final class Abilities {
                 case "key": return ok(key(r.getString("key")));
                 case "open": return ok(open(r.getString("app"), r.optString("link", "")));
                 case "remove": return ok(remove(r.getString("app")));
+                case "wake": return ok(wake());
+                case "settings": return ok(settings(r.getString("setting"), r.getString("level")));
+                case "clear": return ok(clear(r.getString("app")));
+                case "permission": return ok(permission(r.getString("app"), r.getString("perm"), r.getString("grant")));
                 default: throw new No("bad_request");
             }
         } catch (No e) {
@@ -387,6 +405,159 @@ final class Abilities {
                 PendingIntent.FLAG_IMMUTABLE);
         s.getPackageManager().getPackageInstaller().uninstall(app, result.getIntentSender());
         return new JSONObject().put("started", true);
+    }
+
+    // --- the phone itself: its state and settings (device owner) --------------------------------------------
+
+    private static final int[] STREAMS = {AudioManager.STREAM_MUSIC, AudioManager.STREAM_RING, AudioManager.STREAM_ALARM};
+    private static final String[] STREAM_NAMES = {"volume_media", "volume_ring", "volume_alarm"};
+
+    private JSONObject info() throws JSONException {
+        JSONObject o = new JSONObject().put("model", Build.MANUFACTURER + " " + Build.MODEL).put("android", Build.VERSION.RELEASE)
+                .put("patch", Build.VERSION.SECURITY_PATCH);
+        Intent bat = s.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        if (bat != null) {
+            int scale = Math.max(1, bat.getIntExtra(BatteryManager.EXTRA_SCALE, 100));
+            o.put("battery", bat.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) * 100 / scale)
+                    .put("charging", bat.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0);
+        }
+        StatFs fs = new StatFs(Environment.getDataDirectory().getPath());
+        o.put("free_mb", fs.getAvailableBytes() >> 20).put("total_mb", fs.getTotalBytes() >> 20);
+        ConnectivityManager cm = s.getSystemService(ConnectivityManager.class);
+        NetworkCapabilities nc = cm.getNetworkCapabilities(cm.getActiveNetwork());
+        o.put("wifi", s.getSystemService(WifiManager.class).isWifiEnabled())
+                .put("wifi_connected", nc != null && nc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI))
+                .put("location", s.getSystemService(LocationManager.class).isLocationEnabled());
+        AudioManager am = s.getSystemService(AudioManager.class);
+        for (int i = 0; i < STREAMS.length; i++) {
+            o.put(STREAM_NAMES[i], am.getStreamVolume(STREAMS[i]) * 100 / Math.max(1, am.getStreamMaxVolume(STREAMS[i])));
+        }
+        if (Admin.owner(s)) o.put("muted", s.getSystemService(DevicePolicyManager.class).isMasterVolumeMuted(Admin.who(s)));
+        ContentResolver cr = s.getContentResolver();
+        o.put("brightness_auto", Settings.System.getInt(cr, Settings.System.SCREEN_BRIGHTNESS_MODE, 0) == 1)
+                .put("brightness", Settings.System.getInt(cr, Settings.System.SCREEN_BRIGHTNESS, 0) * 100 / 255)
+                .put("screen_timeout", Settings.System.getInt(cr, Settings.System.SCREEN_OFF_TIMEOUT, 0) / 1000);
+        return o;
+    }
+
+    @SuppressWarnings("deprecation")  // the only way to wake the screen from a service; held for 3 s
+    private JSONObject wake() throws JSONException {
+        PowerManager pm = s.getSystemService(PowerManager.class);
+        if (!pm.isInteractive()) {
+            pm.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP, "ampi:wake").acquire(3000);
+            for (int i = 0; i < 20 && !pm.isInteractive(); i++) {  // it turns on a moment later
+                try {
+                    Thread.sleep(50);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+        }
+        return new JSONObject().put("screen_on", pm.isInteractive());
+    }
+
+    @SuppressWarnings("deprecation")  // setWifiEnabled: still allowed to a device owner
+    private JSONObject settings(String name, String level) throws JSONException, No {
+        if (!Admin.owner(s)) throw new No("not_owner");
+        DevicePolicyManager dpm = s.getSystemService(DevicePolicyManager.class);
+        boolean on = level.equals("on");
+        try {
+            switch (name) {
+                case "sound": dpm.setMasterVolumeMuted(Admin.who(s), !on); break;
+                case "volume_media": case "volume_ring": case "volume_alarm": {
+                    int stream = STREAMS[java.util.Arrays.asList(STREAM_NAMES).indexOf(name)];
+                    AudioManager am = s.getSystemService(AudioManager.class);
+                    am.setStreamVolume(stream, Math.round(Integer.parseInt(level) * am.getStreamMaxVolume(stream) / 100f), 0);
+                    break;
+                }
+                case "brightness":
+                    if (level.equals("auto")) {
+                        dpm.setSystemSetting(Admin.who(s), Settings.System.SCREEN_BRIGHTNESS_MODE, "1");
+                    } else {
+                        dpm.setSystemSetting(Admin.who(s), Settings.System.SCREEN_BRIGHTNESS_MODE, "0");
+                        dpm.setSystemSetting(Admin.who(s), Settings.System.SCREEN_BRIGHTNESS,
+                                String.valueOf(Math.max(1, Integer.parseInt(level) * 255 / 100)));
+                    }
+                    break;
+                case "screen_timeout":
+                    dpm.setSystemSetting(Admin.who(s), Settings.System.SCREEN_OFF_TIMEOUT, String.valueOf(Integer.parseInt(level) * 1000));
+                    break;
+                case "wifi":
+                    if (!s.getSystemService(WifiManager.class).setWifiEnabled(on)) throw new No("not_allowed");
+                    break;
+                case "location": dpm.setLocationEnabled(Admin.who(s), on); break;
+                default: throw new No("no_setting");
+            }
+        } catch (SecurityException | IllegalArgumentException e) {
+            throw new No("not_allowed");
+        }
+        return new JSONObject().put("done", true);
+    }
+
+    private void ownedApp(String app) throws No {
+        if (!Admin.owner(s)) throw new No("not_owner");
+        if (app.equals(s.getPackageName())) throw new No("own_app");
+        try {
+            ApplicationInfo ai = s.getPackageManager().getApplicationInfo(app, 0);
+            if ((ai.flags & ApplicationInfo.FLAG_SYSTEM) != 0) throw new No("system_app");
+        } catch (PackageManager.NameNotFoundException e) {
+            throw new No("no_app");
+        }
+    }
+
+    private JSONObject clear(String app) throws JSONException, No {
+        ownedApp(app);
+        CountDownLatch done = new CountDownLatch(1);
+        AtomicBoolean ok = new AtomicBoolean();
+        s.getSystemService(DevicePolicyManager.class).clearApplicationUserData(Admin.who(s), app, s.getMainExecutor(),
+                (pkg, succeeded) -> {
+                    ok.set(succeeded);
+                    done.countDown();
+                });
+        await(done, 10);
+        if (!ok.get()) throw new No("failed");
+        return new JSONObject().put("done", true);
+    }
+
+    private static String[] permissionsOf(String name) throws No {
+        switch (name) {
+            case "camera": return new String[] {android.Manifest.permission.CAMERA};
+            case "microphone": return new String[] {android.Manifest.permission.RECORD_AUDIO};
+            case "location": return new String[] {android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION};
+            case "notifications": return new String[] {android.Manifest.permission.POST_NOTIFICATIONS};
+            case "photos": return new String[] {android.Manifest.permission.READ_MEDIA_IMAGES, android.Manifest.permission.READ_MEDIA_VIDEO};
+            case "contacts": return new String[] {android.Manifest.permission.READ_CONTACTS, android.Manifest.permission.WRITE_CONTACTS};
+            default: throw new No("bad_request");
+        }
+    }
+
+    private JSONObject permission(String app, String name, String grant) throws JSONException, No {
+        ownedApp(app);
+        int state;
+        switch (grant) {
+            case "grant": state = DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED; break;
+            case "deny": state = DevicePolicyManager.PERMISSION_GRANT_STATE_DENIED; break;
+            case "default": state = DevicePolicyManager.PERMISSION_GRANT_STATE_DEFAULT; break;
+            default: throw new No("bad_request");
+        }
+        DevicePolicyManager dpm = s.getSystemService(DevicePolicyManager.class);
+        int done = 0, asked = 0;
+        for (String p : permissionsOf(name)) {
+            try {
+                // Only what the app asks for counts (an app may use coarse location without fine).
+                if (!java.util.Arrays.asList(s.getPackageManager().getPackageInfo(app, PackageManager.GET_PERMISSIONS)
+                        .requestedPermissions == null ? new String[0] : s.getPackageManager().getPackageInfo(app,
+                        PackageManager.GET_PERMISSIONS).requestedPermissions).contains(p)) continue;
+                asked++;
+                if (dpm.setPermissionGrantState(Admin.who(s), app, p, state)) done++;
+            } catch (SecurityException | IllegalArgumentException | PackageManager.NameNotFoundException e) {
+                // One Android keeps from administrators: counted as not done.
+            }
+        }
+        if (asked == 0) throw new No("not_requested");
+        if (done < asked) throw new No(done == 0 ? "not_allowed" : "partly");
+        return new JSONObject().put("done", true);
     }
 
     // --- small helpers ------------------------------------------------------------------------------------

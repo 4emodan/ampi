@@ -104,6 +104,9 @@ WRITE_OPS: dict[str, OpInfo] = {
     "device.swipe": OpInfo("medium", route=("app",)),
     "device.key": OpInfo("medium"),
     "device.remove": OpInfo("high", route=("app",)),
+    "device.settings": OpInfo("medium", route=("setting",)),
+    "device.clear": OpInfo("high", route=("app",)),
+    "device.permission": OpInfo("high", route=("app", "perm")),
     "wolt.basket_replace": OpInfo("medium", route=("venue",)),
     "info.reveal": OpInfo("high"),
     "info.collect": OpInfo("high"),
@@ -153,7 +156,9 @@ NOT_FOR_WATCHERS = frozenset({"telegram.revoke", "telegram.permissions", "info.r
                               "signin.test", "signin.fill", "signin.code", "signin.session",
                               "signin.connect", "signin.connections", "signin.disconnect",
                               # the off switch for the phone: the owner's chat only
-                              "device.stop", "device.phones", "device.adopt"}) \
+                              "device.stop", "device.phones", "device.adopt",
+                              # wiping an app or changing what it may use: the owner's chat only
+                              "device.clear", "device.permission"}) \
     | SOCIAL_SESSION_READS | SOCIAL_SESSION_WRITES
 # Reads a watcher test run never makes for real: it gets stub data (ampi_tools.social_dm) instead.
 TEST_STUB_OPS = frozenset({"igweb.inbox", "igweb.dm"})

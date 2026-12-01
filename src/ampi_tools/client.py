@@ -1207,6 +1207,25 @@ def device_parser() -> argparse.ArgumentParser:
         sw.add_argument(k, type=int)
     sw.add_argument("--ms", type=int, default=400)
     sub.add_parser("key", help="back or home").add_argument("key", choices=["back", "home"])
+    sub.add_parser("info", help="the phone itself: battery, storage, Wi-Fi, sound, brightness, Android and its patch")
+    f = sub.add_parser("find", help="elements on screen now whose text has TEXT (numbers for `device press`)")
+    f.add_argument("text")
+    w = sub.add_parser("wait", help="wait until TEXT shows on screen (and/or --app is on top), at most --seconds")
+    w.add_argument("text", nargs="?")
+    w.add_argument("--app")
+    w.add_argument("--seconds", type=int, default=10)
+    sub.add_parser("wake", help="turn the screen on")
+    st = sub.add_parser("settings", help="change a phone setting (asks the owner): sound on|off, volume_media|volume_ring|"
+                                         "volume_alarm 0-100, brightness 0-100|auto, screen_timeout SECONDS, wifi on|off, "
+                                         "location on|off")
+    st.add_argument("setting", choices=["sound", "volume_media", "volume_ring", "volume_alarm", "brightness",
+                                        "screen_timeout", "wifi", "location"])
+    st.add_argument("value")
+    sub.add_parser("clear", help="wipe an app's data (always asks the owner)").add_argument("app")
+    pm = sub.add_parser("permission", help="give or take an app's permission (always asks the owner)")
+    pm.add_argument("app")
+    pm.add_argument("permission", choices=["camera", "microphone", "location", "notifications", "photos", "contacts"])
+    pm.add_argument("grant", choices=["grant", "deny", "default"])
     sub.add_parser("stop", help="stop Ampi on the phone (only the owner can start it again, there)")
     sub.add_parser("phones", help="phones plugged into Ampi's box, whether one can be adopted, and how an adoption goes")
     sub.add_parser("adopt", help="take over a freshly reset phone as Ampi's phone (always asks the owner)").add_argument(
@@ -1216,8 +1235,18 @@ def device_parser() -> argparse.ArgumentParser:
 
 def device_ops(a: argparse.Namespace) -> list[dict]:
     c = a.cmd
-    if c in ("state", "apps", "stop", "phones"):
+    if c in ("state", "apps", "stop", "phones", "info", "wake"):
         return _op(f"device.{c}")
+    if c == "find":
+        return _op("device.find", look_for=a.text)
+    if c == "wait":
+        return _op("device.wait", look_for=a.text, app=a.app, within=a.seconds)
+    if c == "settings":
+        return _op("device.settings", setting=a.setting, level=a.value)
+    if c == "clear":
+        return _op("device.clear", app=a.app)
+    if c == "permission":
+        return _op("device.permission", app=a.app, perm=a.permission, grant=a.grant)
     if c == "adopt":
         return _op("device.adopt", serial=a.serial)
     if c == "screen":

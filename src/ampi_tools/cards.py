@@ -30,6 +30,8 @@ NOTES = {
     "telegram.delete": "Deletes messages; can't be undone",
     "telegram.mark_read": "Marks a channel or big group as read; nothing is sent",
     "device.remove": "Removes an app and its data from Ampi's phone",
+    "device.clear": "Wipes an app's data on Ampi's phone (signed out, its state gone)",
+    "device.permission": "Changes what an app on Ampi's phone may use (camera, microphone, location…)",
     "device.adopt": "Takes over a freshly reset phone as Ampi's phone (only a factory reset undoes it)",
     "device.tap": "Touches the screen of Ampi's phone",
     "device.press": "Presses an element on Ampi's phone",

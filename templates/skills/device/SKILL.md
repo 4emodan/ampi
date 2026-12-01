@@ -21,6 +21,14 @@ device type SCREEN N --text "ramen"       put text into a field (replaces what i
 device tap APP X Y [--hold]               touch a point, when there is no element for it
 device swipe APP X Y X2 Y2 [--ms 400]     scroll or swipe
 device key back|home
+device find "Pay"                         elements on screen now whose text has that (numbers for `device press`)
+device wait "Order sent" [--app APP] [--seconds 10]   until that shows (at most 30 s); says what is there instead
+device wake                               turn the screen on
+device info                               battery, storage, Wi-Fi, sound, brightness, Android and its security patch
+device settings SETTING VALUE             sound on|off, volume_media|volume_ring|volume_alarm 0-100, brightness 0-100|auto,
+                                          screen_timeout SECONDS, wifi on|off, location on|off (asks the owner)
+device clear APP                          wipe an app's data: signs it out (always asks the owner)
+device permission APP camera|microphone|location|notifications|photos|contacts grant|deny|default  (always asks)
 device install APP                        open its Play Store page; then press Install there
 device remove APP                         remove an app and its data (always asks the owner)
 device stop                               stop yourself on the phone (only the owner starts you again, there)
