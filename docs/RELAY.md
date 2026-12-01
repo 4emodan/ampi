@@ -62,7 +62,9 @@ TLS (the relay's public certificate, checked by name like any website), then one
 **The box:**
 1. The same code in `/usr/local/lib/ampi-relay/`; user `ampirelay`; `/etc/ampi-relay/box.toml` from
    `deploy/relay-box.toml.example`, the key in `box.key` (root:ampirelay 0640).
-2. `deploy/ampi-phone-relay.socket` and `deploy/ampi-relay-box.service`. In `/etc/ampi-phone/config.json`:
+2. `deploy/ampi-phone-relay.socket` and `deploy/ampi-relay-box.service`, and a drop-in for `ampi-phone.service` that
+   hands the gateway that socket too (`[Service]` `Sockets=ampi-phone-relay.socket`: the list adds up). In
+   `/etc/ampi-phone/config.json`:
    `"relay": "relay.example.net:443", "box": "ID"`.
 3. Pair the phone again (`ampi-phone offer`): it then connects through the relay. The public port in
    `ampi-phone.socket` can go.
