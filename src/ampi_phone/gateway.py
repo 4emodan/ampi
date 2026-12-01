@@ -50,6 +50,9 @@ RESERVED, KNOWN_PER_ADDR, KNOWN_PER_MINUTE, KNOWN_S, KNOWN_MAX = 16, 8, 120, 24 
 CONTROLS, VAULT_CALLS = 16, 4  # connections to the control socket, and to the sign-in service's, at once
 MAX_CONTROL = 64 * 1024
 VAULT_SOCKET = "ampi-phone-vault.socket"
+# Phones that come through the Ampi relay (docs/RELAY.md): the box's relay link joins them to this Unix socket. They all
+# arrive from one place, so they share one key in the Gate, known from the start (the relay limits them per box).
+RELAY_SOCKET, RELAYED = "ampi-phone-relay.socket", "relay"
 # Sign-in channels: how many, how long the phone has to open its connection, how long and how much one may carry.
 VAULT_PER_MINUTE, VAULT_PER_HOUR, VAULT_DIAL, VAULT_LIFE, VAULT_BYTES = 6, 40, 12.0, 175.0, 64 * 1024
 
@@ -92,7 +95,7 @@ class Gate:
             del self.known[next(iter(self.known))]
 
     def _is_known(self, key: str) -> bool:
-        return key != "local" and self.clock() - self.known.get(key, -1e12) < KNOWN_S
+        return key == RELAYED or (key != "local" and self.clock() - self.known.get(key, -1e12) < KNOWN_S)
 
     @staticmethod
     def key(address: str) -> str:
@@ -228,7 +231,7 @@ class Gateway:
             except OSError:  # e.g. out of file descriptors
                 await asyncio.sleep(0.5)
                 continue
-            key = self.gate.key(str(addr[0]) if addr else "?")
+            key = RELAYED if sock.family == getattr(socket, "AF_UNIX", None) else self.gate.key(str(addr[0]) if addr else "?")
             if self.ctx is None or not self.gate.enter(key):
                 conn.close()
                 continue
@@ -505,8 +508,8 @@ def peer_uid(writer: asyncio.StreamWriter) -> int:
 
 
 def systemd_sockets() -> tuple[list[socket.socket], socket.socket, socket.socket | None]:
-    """(public listeners, control socket, the sign-in service's socket) handed over by systemd, told apart by the names of
-    their units."""
+    """(phone listeners, control socket, the sign-in service's socket) handed over by systemd, told apart by the names of
+    their units. Phone listeners: the public port, and/or the relay link's Unix socket."""
     if os.environ.get("LISTEN_PID") != str(os.getpid()):
         raise SystemExit("run me through ampi-phone.socket")
     public, control, vault = [], None, None
@@ -517,6 +520,8 @@ def systemd_sockets() -> tuple[list[socket.socket], socket.socket, socket.socket
         name, unix = names[i] if i < len(names) else "", s.family == socket.AF_UNIX
         if name == VAULT_SOCKET and unix:
             vault = s
+        elif name == RELAY_SOCKET and unix:
+            public.append(s)
         elif name != "ampi-phone.socket":
             raise SystemExit(f"unknown socket {name}")
         elif unix:
@@ -524,7 +529,7 @@ def systemd_sockets() -> tuple[list[socket.socket], socket.socket, socket.socket
         else:
             public.append(s)
     if control is None or not public:
-        raise SystemExit("ampi-phone.socket must pass one public and one control socket")
+        raise SystemExit("ampi-phone.socket must pass a control socket, and a public port or ampi-phone-relay.socket")
     return public, control, vault
 
 

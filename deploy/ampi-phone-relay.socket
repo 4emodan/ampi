@@ -1,0 +1,15 @@
+[Unit]
+Description=Ampi phone gateway: phones that come through the Ampi relay (docs/RELAY.md)
+PartOf=ampi-phone.service
+
+[Socket]
+# Only the box's relay link (user ampirelay) can connect; the phone's TLS with the gateway runs inside, as on the
+# public port. With this, the public port in ampi-phone.socket can go: the box then has no open port.
+ListenStream=/run/ampi-phone-relay.sock
+SocketUser=root
+SocketGroup=ampirelay
+SocketMode=0660
+Service=ampi-phone.service
+
+[Install]
+WantedBy=sockets.target

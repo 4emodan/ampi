@@ -160,9 +160,12 @@ def main(argv: list[str] | None = None, conf: Path = trust.CONF, signin: Path = 
     try:
         if a.cmd == "offer":
             c = trust.load_config(conf)
-            print(json.dumps({"v": 2, "host": c["host"], "port": c["port"],
-                              "cert": base64.b64encode(trust.server_der(conf)).decode(),
-                              "signin": base64.b64encode(signin_der(signin)).decode()}))
+            offer = {"v": 2, "host": c["host"], "port": c["port"],
+                     "cert": base64.b64encode(trust.server_der(conf)).decode(),
+                     "signin": base64.b64encode(signin_der(signin)).decode()}
+            if c.get("relay"):  # the phone reaches this box through the Ampi relay (docs/RELAY.md)
+                offer.update(relay=c["relay"], box=c["box"])
+            print(json.dumps(offer))
         elif a.cmd == "code":
             print(trust.pair_code(trust.server_der(conf), read_cert(), signin_der(signin)))
         elif a.cmd == "add":

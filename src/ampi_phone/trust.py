@@ -68,6 +68,10 @@ def load_config(conf: Path = CONF) -> dict:
     c = json.loads((conf / "config.json").read_text(encoding="utf-8"))
     if not isinstance(c.get("host"), str) or not isinstance(c.get("port"), int):
         raise ValueError("config.json needs host and port")
+    if c.get("relay") is not None or c.get("box") is not None:  # docs/RELAY.md
+        if not (isinstance(c.get("relay"), str) and re.fullmatch(r"[A-Za-z0-9.-]{1,253}:\d{1,5}", c["relay"])
+                and isinstance(c.get("box"), str) and re.fullmatch(r"[a-z2-7]{20}", c["box"])):
+            raise ValueError('config.json: "relay": "relay.example.net:443" and "box": the id `ampi-relay add` printed')
     return c
 
 

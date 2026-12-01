@@ -130,7 +130,8 @@ public final class MainActivity extends Activity {
         LinearLayout about = Ui.card(page);
         Ui.small(about, "Version " + Checks.version(this));
         if (cfg != null) {
-            Ui.small(about, "Server " + cfg.host() + ":" + cfg.port() + "\nPairing code " + cfg.code());
+            Ui.small(about, (cfg.relay().isEmpty() ? "Server " + cfg.host() + ":" + cfg.port() : "Through the relay " + cfg.relay())
+                    + "\nPairing code " + cfg.code());
             Ui.button(about, "Unpair", false, v -> confirmUnpair());
         }
     }

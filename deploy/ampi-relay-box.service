@@ -1,0 +1,47 @@
+[Unit]
+Description=Ampi's box, reachable through the Ampi relay (docs/RELAY.md): connects out, joins phones to the gateway
+After=network-online.target ampi-phone-relay.socket
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ampirelay
+Group=ampirelay
+# The box's relay key: /etc/ampi-relay/box.key, root:ampirelay 0640. The gateway's relay socket: group ampirelay.
+ExecStart=/usr/bin/python3 -I /usr/local/lib/ampi-relay/run.py box --config /etc/ampi-relay/box.toml
+Restart=always
+RestartSec=10
+
+MemoryMax=96M
+TasksMax=8
+LimitCORE=0
+
+NoNewPrivileges=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictRealtime=true
+RestrictNamespaces=true
+MemoryDenyWriteExecute=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=true
+PrivateDevices=true
+ProtectProc=invisible
+ProcSubset=pid
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

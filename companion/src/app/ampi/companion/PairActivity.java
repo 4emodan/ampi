@@ -59,11 +59,15 @@ public final class PairActivity extends Activity {
             byte[] server = certificate(o.getString("cert"));
             byte[] signin = o.getString("signin").isEmpty() ? new byte[0] : certificate(o.getString("signin"));
             if (port < 1 || port > 65535 || !host.matches("[A-Za-z0-9.:-]{3,100}")) throw new JSONException("bad address");
-            Ui.body(card, host + ":" + port);
+            String relay = o.optString("relay", ""), box = o.optString("box", "");
+            if (!(relay.isEmpty() && box.isEmpty()) && !(Relay.ADDRESS.matcher(relay).matches() && Relay.BOX.matcher(box).matches())) {
+                throw new JSONException("bad relay");
+            }
+            Ui.body(card, relay.isEmpty() ? host + ":" + port : "Ampi's box, through the relay " + relay);
             Ui.small(card, "Only go on if you just started this on your own PC. Ampi's server will be able to show notifications "
                     + "and set alarms on this phone" + (signin.length == 0 ? "." : ", and to ask for saved logins (each time you "
                     + "decide with your fingerprint)."));
-            Ui.button(card, "Pair", true, v -> begin(host, port, server, signin));
+            Ui.button(card, "Pair", true, v -> begin(host, port, server, signin, relay, box));
             Ui.button(card, "Cancel", false, v -> finish());
         } catch (JSONException | GeneralSecurityException | IllegalArgumentException e) {
             Ui.body(card, "That isn't a pairing offer.");
@@ -76,14 +80,14 @@ public final class PairActivity extends Activity {
                 new ByteArrayInputStream(Base64.decode(b64, Base64.DEFAULT)))).getEncoded();
     }
 
-    private void begin(String host, int port, byte[] server, byte[] signin) {
+    private void begin(String host, int port, byte[] server, byte[] signin, String relay, String box) {
         String alias = null;
         try {
             drop();
             alias = Keys.create();
             byte[] mine = Keys.certificate(alias).getEncoded();
             String code = Texts.pairCode(server, mine, signin);
-            pending = new Pending(new Config(host, port, server, signin, alias, code), mine);
+            pending = new Pending(new Config(host, port, server, signin, alias, code, relay, box), mine);
             LinearLayout page = Ui.page(this);
             Ui.title(page, "Compare the code");
             LinearLayout card = Ui.card(page);

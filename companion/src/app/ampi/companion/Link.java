@@ -9,17 +9,25 @@ import java.net.Socket;
 import java.security.GeneralSecurityException;
 
 import javax.net.ssl.SSLSocket;
+import javax.net.ssl.SSLSocketFactory;
 
-/** Connecting to the paired server's gateway. */
+/** Connecting to the paired server's gateway: directly, or through the Ampi relay (Relay, docs/RELAY.md). */
 final class Link {
     private Link() {}
 
     /** TLS with the pinned server over {@code raw} (which the caller can close to end it). */
     static SSLSocket connect(Config cfg, Socket raw) throws IOException, GeneralSecurityException {
-        raw.connect(new InetSocketAddress(cfg.host(), cfg.port()), 15_000);
-        raw.setTcpNoDelay(true);
+        Socket under;
+        if (cfg.relay().isEmpty()) {
+            raw.connect(new InetSocketAddress(cfg.host(), cfg.port()), 15_000);
+            raw.setTcpNoDelay(true);
+            under = raw;
+        } else {
+            under = Relay.open(raw, cfg.relay(), cfg.box(), (SSLSocketFactory) SSLSocketFactory.getDefault());
+        }
+        // The same TLS either way: the relay only passes its bytes, and can neither read nor make them.
         SSLSocket s = (SSLSocket) Keys.context(cfg.alias(), cfg.server()).getSocketFactory()
-                .createSocket(raw, cfg.host(), cfg.port(), true);
+                .createSocket(under, cfg.host(), cfg.port(), true);
         s.setEnabledProtocols(new String[] {"TLSv1.3"});
         s.setSoTimeout(20_000);
         s.startHandshake();
