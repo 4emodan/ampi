@@ -500,7 +500,8 @@ class Daemon:
             card = cards.make_card(ops, actions, who or asker or ("Ampi, in your chat" if origin == "private" else
                                                          "an unidentified process"), OUTSIDE if who else None)
             # A phone action approved much later would do something else than meant (an alarm for tomorrow, a timer).
-            ttl = ops_phone.APPROVAL_TTL if any(o["op"] in ops_phone.WRITES | ops_device.WRITES for o in ops) else \
+            ttl = ops_phone.APPROVAL_TTL if any(o["op"] in ops_phone.WRITES | ops_device.WRITES | {"device.adopt"}
+                                                for o in ops) else \
                 ops_connect.APPROVAL_TTL if ops[0]["op"] == "signin.connect" else None
             approval_id = self.approvals.add(ops, summary, reason, grants, meta={"origin": origin, "scope": scope, **self._where(scope)},
                                              card=card, ttl=ttl)

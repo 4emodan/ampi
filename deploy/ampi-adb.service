@@ -1,0 +1,56 @@
+[Unit]
+Description=Ampi's phone on the box: adb, the phone's forward and adoption (docs/DEVICE.md)
+After=network.target
+
+[Service]
+Type=simple
+User=ampihub
+Group=ampihub
+# adb's own server listens on a Unix socket in /run/ampi-hub (0700): no other user reaches adb. The phone's app
+# (device.sock, adb's forward) and this service's own socket (hub.sock) are in /run/ampi-device: ampihub:ampitools,
+# 2750 (setgid: the sockets get group ampitools), and UMask lets that group in. Nobody else can open either.
+RuntimeDirectory=ampi-hub
+RuntimeDirectoryMode=0700
+Environment=ADB_SERVER_SOCKET=localfilesystem:/run/ampi-hub/adb.sock
+Environment=HOME=/var/lib/ampi-hub
+StateDirectory=ampi-hub
+StateDirectoryMode=0700
+UMask=0007
+ExecStartPre=+/usr/bin/install -d -o ampihub -g ampitools -m 2750 /run/ampi-device
+ExecStart=/usr/bin/python3 -I /usr/local/lib/ampi-hub/run.py --config /etc/ampi-hub/hub.toml --socket /run/ampi-device/hub.sock --state /var/lib/ampi-hub/phone.json --caller ampitools
+Restart=always
+RestartSec=5
+
+MemoryMax=192M
+TasksMax=32
+LimitCORE=0
+
+# USB: adb talks to the phone through /dev/bus/usb (a udev rule gives the phone's node to group ampihub).
+PrivateDevices=false
+DevicePolicy=closed
+DeviceAllow=char-usb_device rw
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+IPAddressDeny=any
+
+NoNewPrivileges=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictRealtime=true
+RestrictNamespaces=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+
+[Install]
+WantedBy=multi-user.target

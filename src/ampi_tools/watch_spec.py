@@ -153,7 +153,7 @@ NOT_FOR_WATCHERS = frozenset({"telegram.revoke", "telegram.permissions", "info.r
                               "signin.test", "signin.fill", "signin.code", "signin.session",
                               "signin.connect", "signin.connections", "signin.disconnect",
                               # the off switch for the phone: the owner's chat only
-                              "device.stop"}) \
+                              "device.stop", "device.phones", "device.adopt"}) \
     | SOCIAL_SESSION_READS | SOCIAL_SESSION_WRITES
 # Reads a watcher test run never makes for real: it gets stub data (ampi_tools.social_dm) instead.
 TEST_STUB_OPS = frozenset({"igweb.inbox", "igweb.dm"})

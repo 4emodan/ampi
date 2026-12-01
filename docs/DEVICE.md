@@ -9,6 +9,24 @@ locked bootloader, no root.
 
 ## How it is connected
 
+On Ampi's box (all of Ampi on one computer at home, the phone on its USB):
+
+```
+ampi-tools ─► /run/ampi-device/device.sock ─ adb forward ─USB─► phone: Ampi Device (abstract socket "ampi-device")
+           ─► /run/ampi-device/hub.sock    ─ ampi-adb (user ampihub): which phones are plugged in, adopting one
+                                              adb's own server: /run/ampi-hub/adb.sock, only ampihub
+```
+
+- **ampi-adb** (`src/ampi_hub`, `deploy/ampi-adb.service`) is the only process that uses adb. It keeps the adopted
+  phone's forward up (every 15 s; unplugging or restarting drops it) and answers ampi-tools, and only ampi-tools
+  (uid checked), with two requests: `phones` and `adopt`. No shell, no other adb command.
+- adb's server listens on a Unix socket that only ampihub can open (`ADB_SERVER_SOCKET`), not on TCP 5037, and the
+  phone's forward is a Unix socket too, in `/run/ampi-device` (ampihub:ampitools, 2750). Other users on the box (the
+  script sandbox, the browsers, tg-reader) reach neither. Not yet tried on Linux: adb's `localfilesystem:` sockets.
+- `[device] address = "unix:/run/ampi-device/device.sock"` and `hub = "unix:/run/ampi-device/hub.sock"` (the defaults).
+
+### Before the box: the phone at home, Ampi on a server
+
 ```
 server: ampi-tools ─► /run/ampi-device/device.sock ◄─ sshd (user ampidevice: this one socket, nothing else)
                                                           ▲ SSH, started by the home computer (no port open at home)
@@ -70,14 +88,51 @@ guard = ["Ampi", "@your_ampi_bot"]              # how Ampi's bot chat is titled 
   containing the @username, nothing is read or touched and Back is pressed. Without names, Telegram can't be used.
   Still to come: approvals that matter confirmed with a fingerprint on the owner's own phone (device plan, part 6).
 
-## Setting up a phone (or the emulator)
+## Adopting a phone
+
+Android lets only a person do the first steps, on purpose. `device phones` shows them as a checklist when no phone is
+ready:
+
+1. Factory reset the phone. In the setup: Wi-Fi, **skip the Google account**, no screen lock.
+2. Settings → About phone → tap Build number 7 times; Developer options → USB debugging on.
+3. Plug it into Ampi's box; on the phone tick "Always allow from this computer" and tap Allow.
+
+Then Ampi runs `device adopt SERIAL` from the owner's chat. It **always asks the owner**, with the phone's model,
+serial, Android version and security patch on the card. ampi-adb then runs fixed steps, each checked first, so a
+second run carries on where one stopped:
+
+| Step | What | Refuses when |
+|---|---|---|
+| check | serial and model still the approved ones; Android 11+; patch date | accounts on the phone (or they can't be counted), another administrator: **before anything is installed** |
+| install | the Ampi Device build from `hub.toml`, only if its SHA-256 matches | already installed: skipped |
+| owner | `dpm set-device-owner` | Android refuses (accounts, users); its reason is shown |
+| hands | turns on the accessibility service | |
+| forward | the phone's app at `/run/ampi-device/device.sock` | |
+| test | the app answers as administrator, reads the screen, takes a screenshot (up to 90 s: Android keeps a newly installed app's setup off for a while) | |
+
+`device phones` shows each step as it goes. Afterwards the owner signs in to the phone's own Google account by hand:
+Ampi never signs in to Google. Releasing a phone: a factory reset (with a release build, nothing else removes device
+owner).
+
+**Tried on the emulator** (a wiped `ampi_device`): checked, installed, then Android refused device owner because of the
+Google APIs image's quirk (it claims accounts that `dumpsys account` doesn't show; after `adb root`,
+`dpm remove-active-admin`, waiting a little and `dpm set-device-owner` it works). The second run skipped install and
+owner and finished. Not tried: a real phone, and ampi-adb under systemd on Linux.
+
+### Setting up ampi-adb on the box
+
+1. The owner approves adb (Android platform tools) on the box: outside software.
+2. Users `ampihub` (adb) and `ampitools` (exists); a udev rule giving USB phones to group ampihub.
+3. `/usr/local/lib/ampi-hub/`: `src/ampi_hub` and `deploy/ampi-hub-run.py` as `run.py`, root-owned. The Ampi Device
+   build as `ampi-device.apk`; `/etc/ampi-hub/hub.toml` from `deploy/hub.toml.example` with its SHA-256.
+4. `deploy/ampi-adb.service`, then `device phones` from the owner's chat.
+
+### By hand (development, the emulator)
 
 1. Factory reset; skip every account during setup (device owner needs a phone without accounts).
-2. Developer options → USB debugging on; connect it to the home computer.
+2. Developer options → USB debugging on; connect it to the computer.
 3. Build and install: `device\build.ps1`, then `adb install -t -r device\out\ampi-device-debug.apk`.
-4. `adb shell dpm set-device-owner app.ampi.device/.Admin`. (On Google APIs emulator images this can claim there are
-   accounts when there are none; there `adb root`, `dpm remove-active-admin app.ampi.device/.Admin`, run it again, then
-   `adb unroot`.)
+4. `adb shell dpm set-device-owner app.ampi.device/.Admin` (the emulator's quirk: above).
 5. `adb shell settings put secure enabled_accessibility_services app.ampi.device/app.ampi.device.Hands` and
    `adb shell settings put secure accessibility_enabled 1`.
 6. `adb forward tcp:7310 localabstract:ampi-device`, and add `[device]` to the tools' config.toml.
@@ -112,8 +167,9 @@ chat, but every approval still needs the fingerprint. A separate Telegram accoun
 
 ## Known limits
 
-- The hub computer: adb's forward (127.0.0.1:7310) and adb itself (5037) give full control of the phone to anything
-  running there. It should be a single-user machine that runs nothing else.
+- adb gives full control of the phone. On the box only ampihub reaches it (Unix sockets, above). On a separate hub
+  computer with the default TCP ports (the setup before the box), adb (5037) and the forward (127.0.0.1:7310) are open
+  to every program running there: it should run nothing else.
 - On the server, the hub's SSH key can make sockets in world-writable places (/tmp, /dev/shm, /var/tmp) besides
   /run/ampi-device; sticky directories keep it from replacing other users' files.
 - A heads-up notification smaller than the status-bar limit can still show in a screenshot; screen reads leave the

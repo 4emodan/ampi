@@ -44,7 +44,8 @@ OUTSIDE_TOOLS = {"tg-read": ("Bash(tg-read:*)",), "web": ("WebSearch", "WebFetch
 CHANGES = frozenset(ws.WRITE_OPS) - {"checkout.snapshot", "checkout.open", "checkout.click", "checkout.type", "checkout.choose",
                                      "checkout.back", "checkout.close", "info.reveal", "info.collect"} | {
     "phone.notify", "phone.alarm", "phone.timer", "phone.cancel", "info.save_place", "info.revoke", "telegram.revoke",
-    "gmail.download", "signin.fill", "signin.code", "signin.session", "signin.connect", "signin.disconnect", "device.stop"}
+    "gmail.download", "signin.fill", "signin.code", "signin.session", "signin.connect", "signin.disconnect", "device.stop",
+    "device.adopt"}
 # Already confirmed in their own way (a fingerprint on the phone), or their result is for Ampi: no "ask each time" for these.
 NO_ASK = frozenset({"device.stop", "signin.fill", "signin.code", "signin.session", "signin.disconnect", "gmail.download", "telegram.revoke", "info.revoke"})
 MAX_ROLE = 1000

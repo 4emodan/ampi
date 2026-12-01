@@ -20,11 +20,16 @@ device press APP --label "Add to order"   press the only element with exactly th
 device type SCREEN N --text "ramen"       put text into a field (replaces what is there)
 device tap APP X Y [--hold]               touch a point, when there is no element for it
 device swipe APP X Y X2 Y2 [--ms 400]     scroll or swipe
-device key back|home|recents|notifications
+device key back|home
 device install APP                        open its Play Store page; then press Install there
 device remove APP                         remove an app and its data (always asks the owner)
 device stop                               stop yourself on the phone (only the owner starts you again, there)
+device phones                             phones plugged into Ampi's box; what the owner does to get one ready
+device adopt SERIAL                       take over a freshly reset phone (always asks the owner; takes a minute or two)
 ```
+
+Adopting: only when the owner asked for it in their chat. After `device adopt`, check `device phones` every half minute
+until it says done or stopped, and tell the owner each step, what was refused and why, and what they do next.
 
 How to work:
 - **Read, act, read again.** After every action run `device screen` before the next one: screens change, and a press

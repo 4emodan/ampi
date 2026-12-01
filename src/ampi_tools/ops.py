@@ -1255,7 +1255,8 @@ OPS: dict[str, Op] = {op.name: op for op in [
 # Never runnable without approval, whatever the config says.
 ALWAYS_CRITICAL = frozenset({"gmail.send", "gmail.send_draft", "gmail.trash", "todoist.delete", "todoist.comment",
                              "todoist.attach",
-                             "youtube.remove", "youtube.subscribe", "youtube.unsubscribe"})
+                             "youtube.remove", "youtube.subscribe", "youtube.unsubscribe",
+                             "device.adopt"})
 
 
 @dataclass(frozen=True)

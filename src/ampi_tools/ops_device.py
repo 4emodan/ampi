@@ -31,11 +31,12 @@ from .ops import FIELDS, OPS, PRE_RESOLVE, Op, Services, _choice, clean
 from .todoist import ToolError
 
 DEFAULT_ADDRESS = "unix:/run/ampi-device/device.sock"
+DEFAULT_HUB = "unix:/run/ampi-device/hub.sock"  # ampi-adb (src/ampi_hub): which phones are plugged in, adopting one
 MODES = ("off", "read", "ask", "full")
 READS = frozenset({"device.state", "device.apps", "device.screen", "device.screenshot", "device.events"})
 WRITES = frozenset({"device.open", "device.install", "device.tap", "device.press", "device.type", "device.swipe",
                     "device.key", "device.remove"})
-OWNER_ONLY = frozenset({"device.stop"})
+OWNER_ONLY = frozenset({"device.stop", "device.phones", "device.adopt"})
 # Telegram apps: Ampi's own bot chat is off limits in them (an Approve press there would count as the owner's).
 TELEGRAM_APPS = frozenset({"org.telegram.messenger", "org.telegram.messenger.web", "org.thunderdog.challegram",
                            "tw.nekomimi.nekogram", "nekox.messenger", "xyz.nextalone.nagram", "com.exteragram.messenger",
@@ -167,6 +168,7 @@ class DeviceRules:
     """[device] in config.toml (root-owned: Ampi can't change it)."""
 
     address: str = DEFAULT_ADDRESS
+    hub: str = DEFAULT_HUB
     default: str = "ask"
     apps: dict = field(default_factory=dict)
     guard: tuple = ()
@@ -176,11 +178,12 @@ class DeviceRules:
     def parse(raw: Any) -> "DeviceRules | None":
         if raw is None:
             return None
-        if not isinstance(raw, dict) or set(raw) - {"address", "default", "apps", "guard", "confirm_on_phone"}:
-            raise ValueError("[device] takes address, default, apps, guard and confirm_on_phone")
-        address = raw.get("address", DEFAULT_ADDRESS)
-        if not isinstance(address, str) or not re.fullmatch(r"unix:/[\w./-]+|tcp:127\.0\.0\.1:\d{2,5}", address):
-            raise ValueError('[device] address: "unix:/path" or "tcp:127.0.0.1:PORT"')
+        if not isinstance(raw, dict) or set(raw) - {"address", "hub", "default", "apps", "guard", "confirm_on_phone"}:
+            raise ValueError("[device] takes address, hub, default, apps, guard and confirm_on_phone")
+        address, hub = raw.get("address", DEFAULT_ADDRESS), raw.get("hub", DEFAULT_HUB)
+        for name, v in (("address", address), ("hub", hub)):
+            if not isinstance(v, str) or not re.fullmatch(r"unix:/[\w./-]+|tcp:127\.0\.0\.1:\d{2,5}", v):
+                raise ValueError(f'[device] {name}: "unix:/path" or "tcp:127.0.0.1:PORT"')
         default = raw.get("default", "ask")
         if default not in MODES:
             raise ValueError(f"[device] default: one of {', '.join(MODES)}")
@@ -193,7 +196,7 @@ class DeviceRules:
         confirm = raw.get("confirm_on_phone", False)
         if not isinstance(confirm, bool):
             raise ValueError("[device] confirm_on_phone: true or false")
-        return DeviceRules(address, default, dict(apps), tuple(g.strip() for g in guard), confirm)
+        return DeviceRules(address, hub, default, dict(apps), tuple(g.strip() for g in guard), confirm)
 
     def mode(self, app: str) -> str:
         return self.apps.get(app, self.default)
@@ -254,10 +257,44 @@ class DeviceClient:
         return data if isinstance(data, dict) else {}
 
 
+class HubClient:
+    """ampi-adb on the box: one JSON line each way. It only lists phones and adopts one (src/ampi_hub)."""
+
+    def __init__(self, address: str):
+        self.address = address
+
+    async def call(self, req: dict) -> dict:
+        kind, _, where = self.address.partition(":")
+        try:
+            if kind == "unix":
+                rd, wr = await asyncio.wait_for(asyncio.open_unix_connection(where, limit=1024 * 1024), 5)
+            else:
+                host, _, port = where.rpartition(":")
+                rd, wr = await asyncio.wait_for(asyncio.open_connection(host, int(port), limit=1024 * 1024), 5)
+        except (OSError, asyncio.TimeoutError, ValueError):
+            raise ToolError("Ampi's box doesn't answer about phones (ampi-adb isn't running)") from None
+        try:
+            wr.write(json.dumps(req).encode() + b"\n")
+            await wr.drain()
+            line = await asyncio.wait_for(rd.readline(), 90)
+            resp = json.loads(line) if line else None
+        except (asyncio.TimeoutError, OSError, ValueError):
+            resp = None
+        finally:
+            wr.close()
+        if not isinstance(resp, dict):
+            raise ToolError("no answer from ampi-adb")
+        if not resp.get("ok"):
+            raise ToolError(clean(resp.get("error") or "ampi-adb refused", 400))
+        data = resp.get("data")
+        return data if isinstance(data, dict) else {}
+
+
 @dataclass
 class DeviceSide:
     client: Any
     rules: DeviceRules
+    hub: Any = None
     screens: OrderedDict = field(default_factory=OrderedDict)  # snapshot id -> layout (the last few)
     last_act: float = 0.0  # time.time() of the last action on the phone (device.quiet), kept in `state`
     state: Path | None = None
@@ -652,7 +689,7 @@ def check_who(ops: list[dict], origin: str, own: bool = False) -> None:
     approved watchers and the bridge's own trigger checks); one change at a time."""
     for o in ops:
         if o["op"] in OWNER_ONLY and origin != "private":
-            raise ToolError("stopping the phone is for the owner's own chat (or its notification on the phone)")
+            raise ToolError("stopping Ampi's phone, and adopting one, are for the owner's own chat")
         if own and o["op"] in READS:
             continue
         if o["op"] in READS | WRITES and origin != "private" and not origin.startswith("watcher:"):
@@ -769,8 +806,66 @@ async def dev_stop(s: Services, a: dict) -> str:
     return "Ampi is stopped on the phone. Only the owner can let it control again, from its notification there."
 
 
+# --- adopting a phone (src/ampi_hub) ------------------------------------------------------------------------------
+
+def _serial(v: Any) -> str:
+    if not isinstance(v, str) or not re.fullmatch(r"[A-Za-z0-9._:-]{1,64}", v):
+        raise ToolError("a phone's serial, as `device phones` shows it")
+    return v
+
+
+FIELDS["serial"] = _serial
+
+
+def _hub(s: Services) -> HubClient:
+    h = side(s).hub
+    if h is None:
+        raise ToolError("Ampi's box isn't set up to adopt phones ([device] hub)")
+    return h
+
+
+async def dev_phones(s: Services, a: dict) -> str:
+    from ampi_hub.adopt import view_text
+    return view_text(await _hub(s).call({"cmd": "phones"}))
+
+
+async def pre_adopt(s: Services, a: dict) -> dict:
+    """The phone is fixed before the owner approves: this serial, with the model it has now, ready to adopt."""
+    if not a.get("serial"):
+        raise ToolError("which phone? Its serial, from `device phones`")
+    got = await _hub(s).call({"cmd": "phones"})
+    p = next((x for x in got.get("phones") or [] if x.get("serial") == a["serial"]), None)
+    if p is None:
+        raise ToolError("no phone with that serial is plugged in (`device phones`)")
+    if p.get("state") != "device":
+        raise ToolError("that phone hasn't allowed Ampi's box yet, or isn't ready (`device phones` says what to do)")
+    if p.get("owner") not in ("", "app.ampi.device") or (p.get("owner") != "app.ampi.device" and p.get("accounts") != 0):
+        raise ToolError("that phone can't be adopted: only a freshly reset phone without accounts can (`device phones`)")
+    adopted = got.get("adopted") or {}
+    return {"resolved": {"serial": a["serial"], "model": clean(p.get("model"), 60), "maker": clean(p.get("maker"), 40),
+                         "android": clean(p.get("android"), 10), "patch": clean(p.get("patch"), 10),
+                         "replaces": clean(adopted.get("model"), 60) if adopted and adopted.get("serial") != a["serial"] else ""}}
+
+
+PRE_RESOLVE["device.adopt"] = pre_adopt
+
+
+async def dev_adopt(s: Services, a: dict) -> str:
+    r = a["resolved"]
+    await _hub(s).call({"cmd": "adopt", "serial": r["serial"], "model": r["model"]})
+    return (f"Adopting the {r['model']} started; it takes a minute or two. `device phones` shows each step, and what the "
+            "owner does next.")
+
+
 async def describe(s: Services, a: dict, op: str = "") -> str:
     r = a["resolved"]
+    if op == "device.adopt":
+        text = (f"Adopt the phone {r['maker']} {r['model']} (serial {r['serial']}, Android {r['android']}, security patch "
+                f"{r['patch'] or '?'}) as Ampi's phone: install Ampi Device, make it the phone's administrator (only a "
+                "factory reset undoes that), turn on its screen access and connect it to Ampi")
+        if r.get("replaces"):
+            text += f". It replaces {r['replaces']} as Ampi's phone"
+        return text
     if "x" in r and op != "device.swipe":
         what = {"device.tap": "Long-press" if r.get("hold") else "Tap", "device.press": f"Press ({r.get('gesture')})",
                 "device.type": "Type into"}.get(op, "Touch")
@@ -805,6 +900,8 @@ DEVICE_OPS = [
     Op("device.swipe", False, dev_swipe, _describer("device.swipe"), "Swipe on Ampi's phone"),
     Op("device.key", False, dev_key, _describer("device.key"), "Key on Ampi's phone"),
     Op("device.stop", False, dev_stop),
+    Op("device.phones", False, dev_phones),
+    Op("device.adopt", True, dev_adopt, _describer("device.adopt"), "Adopt a phone as Ampi's phone"),
 ]
 OPS.update({op.name: op for op in DEVICE_OPS})
 
@@ -813,5 +910,6 @@ def load(home_config: dict, home: Path | None = None) -> DeviceSide | None:
     rules = DeviceRules.parse(home_config.get("device"))
     if rules is None:
         return None
-    return DeviceSide(DeviceClient(rules.address), rules, state=home / "device-last-act" if home else None)
+    return DeviceSide(DeviceClient(rules.address), rules, hub=HubClient(rules.hub),
+                      state=home / "device-last-act" if home else None)
 

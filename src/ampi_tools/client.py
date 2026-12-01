@@ -1206,16 +1206,20 @@ def device_parser() -> argparse.ArgumentParser:
     for k in ("x", "y", "x2", "y2"):
         sw.add_argument(k, type=int)
     sw.add_argument("--ms", type=int, default=400)
-    sub.add_parser("key", help="back, home, recents, notifications or quick_settings").add_argument(
-        "key", choices=["back", "home", "recents", "notifications", "quick_settings"])
+    sub.add_parser("key", help="back or home").add_argument("key", choices=["back", "home"])
     sub.add_parser("stop", help="stop Ampi on the phone (only the owner can start it again, there)")
+    sub.add_parser("phones", help="phones plugged into Ampi's box, whether one can be adopted, and how an adoption goes")
+    sub.add_parser("adopt", help="take over a freshly reset phone as Ampi's phone (always asks the owner)").add_argument(
+        "serial", help="from `device phones`")
     return p
 
 
 def device_ops(a: argparse.Namespace) -> list[dict]:
     c = a.cmd
-    if c in ("state", "apps", "stop"):
+    if c in ("state", "apps", "stop", "phones"):
         return _op(f"device.{c}")
+    if c == "adopt":
+        return _op("device.adopt", serial=a.serial)
     if c == "screen":
         return _op("device.screen")
     if c == "shot":
