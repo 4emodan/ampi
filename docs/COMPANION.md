@@ -319,11 +319,33 @@ A. Gateway, `phone` command, app with notifications, alarms, timers, pairing (li
 C1. Signing in on a page, one-time codes, sessions from Firefox. C2. Lightpanda engine, prepaid bookings. D. Card payments on Lightpanda, confirmed in the app.
 Each phase: skeptic review of the plan, build, security and correctness reviews, fixes, then the owner deploys.
 
+## App updates
+
+New versions reach the phone through the server, without a cable:
+
+1. At the PC: raise `versionCode` (and `versionName`) in `companion/AndroidManifest.xml`, then
+   `companion\publish.ps1 -Server root@your-server`. It builds a signed release, copies it to the server and runs
+   `ampi-phone update APK --code N --name X` there, which keeps it in `/etc/ampi-phone/update/` (`app.apk`, `app.json`
+   with size and SHA-256; root-owned, readable by the gateway) and tells the gateway.
+2. The gateway offers `{"t":"update",code,name,size,sha256}` to each connected phone whose hello says it can update and
+   is older; phones that connect later are offered it on their hello.
+3. The app fetches it on a connection of its own (`{"t":"update.get","code"}`; the answer is a frame with the same
+   facts, then the file; at most 6 fetches an hour per phone), and keeps it only if the SHA-256 and size match, and
+   Android reads it as this app, exactly the offered version, newer than the one running, and signed with the same key.
+4. Then a notification: "Ampi app X is ready". Install hands it to Android, which asks once more (and the first time,
+   to allow the Ampi app to install apps). The server can offer a file; it can't make the phone take one, and it can't
+   make one the phone would take: the signing key never leaves the PC.
+
+The first version with the updater (0.7) is installed by hand, like any reinstall over a cable or from the file.
+
 ## Release key
 
 `companion/build.ps1 -Release` signs with a key in `%USERPROFILE%\.ampi-companion` (made on first use, password typed by
 the owner). Lose it and the app can only be reinstalled (pair again; saved logins are gone). Someone with that key *and* the unlocked phone on
 a cable could install a changed app: keep a copy offline, and switch USB debugging off when not installing.
+`build.ps1 -Release -SavePassword` asks for the password once and keeps it next to the key, encrypted for your Windows
+account (DPAPI), so `publish.ps1` signs without asking. Anything running as you on that PC can then sign an update
+(the owner still taps Install); delete `password.dpapi` to go back to typing it.
 
 ## Known limits
 

@@ -273,6 +273,8 @@ public final class LinkService extends Service {
                     // Only that a channel is wanted; what for is asked inside it, where the gateway can't (VaultSession).
                     case "vault.open" -> VaultSession.open(this, cfg, m.optString("ch"));
                     // A bot check for the owner to solve: pictures in, their touches out (StreamSession).
+                    // A newer app: fetched on a connection of its own, installed only when the owner taps (Updater).
+                    case "update" -> Updater.offered(this, cfg, m);
                     case "stream.open" -> StreamSession.open(this, cfg, m.optString("ch"), m.optString("site"),
                             m.optString("source"));
                     default -> { }
@@ -319,7 +321,8 @@ public final class LinkService extends Service {
         return new JSONObject().put("t", "hello").put("proto", 1).put("app", Checks.version(this))
                 .put("sdk", Build.VERSION.SDK_INT + "." + Build.getMinorSdkVersion(Build.VERSION.SDK_INT_FULL))
                 .put("model", Build.MANUFACTURER + " " + Build.MODEL).put("zone", java.time.ZoneId.systemDefault().getId())
-                .put("warn", warn).put("vault", cfg.signin().length > 0).put("stream", true);
+                .put("warn", warn).put("vault", cfg.signin().length > 0).put("stream", true)
+                .put("code", Updater.ownCode(this)).put("update", true);
     }
 
     private boolean show() {

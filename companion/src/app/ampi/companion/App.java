@@ -11,7 +11,7 @@ import android.provider.Settings;
 /** Runs before the first unlock too (alarms), so it must not touch the normal (credential-encrypted) storage. */
 public final class App extends Application {
     static final String AMPI = "ampi", CHANGES = "changes", ALARMS = "alarms", BACKUP = "alarms_backup", LINK = "link",
-            SIGNIN = "signin", CONNECT = "connect", CONFIRM = "confirm", HELP = "help";
+            SIGNIN = "signin", CONNECT = "connect", CONFIRM = "confirm", HELP = "help", UPDATES = "updates";
 
     @Override
     public void onCreate() {
@@ -48,6 +48,8 @@ public final class App extends Application {
                 "Requests you approved in Telegram, to confirm with your fingerprint");
         make(nm, HELP, "Checks to solve", NotificationManager.IMPORTANCE_HIGH,
                 "A page Ampi opened stopped at a bot check: you solve it, live, on this phone");
+        make(nm, UPDATES, "App updates", NotificationManager.IMPORTANCE_DEFAULT,
+                "A newer Ampi app, signed with your key, ready to install");
         make(nm, LINK, "Connection", NotificationManager.IMPORTANCE_LOW, "Shows that the app keeps its connection open");
     }
 

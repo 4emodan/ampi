@@ -6,6 +6,7 @@ See docs/COMPANION.md.
     ampi-phone code   < certificate     the code to compare with the phone's screen
     ampi-phone add NAME --code CODE < certificate
     ampi-phone devices | remove NAME | status
+    ampi-phone update APK --code N --name X   offer a new companion app to the phone (companion/publish.ps1)
 """
 
 from __future__ import annotations
@@ -129,6 +130,41 @@ def firewall(conf: Path, opened: bool) -> None:
         pass  # no ufw: the port is open as soon as systemd listens
 
 
+def put_update(conf: Path, apk: Path, code: int, name: str) -> dict:
+    """The new app where the gateway offers it from (readable by its group only), then the phones are told."""
+    data = apk.read_bytes()
+    if not data.startswith(b"PK\x03\x04") or not 0 < len(data) <= 64 * 1024 * 1024:
+        raise ValueError("that isn't an APK")
+    if not 0 < code < 2**31 or not 0 < len(name) <= 20 or not name.isprintable():
+        raise ValueError("--code: the app's versionCode, --name: its versionName")
+    folder = conf / "update"
+    folder.mkdir(mode=0o750, exist_ok=True)
+    if hasattr(os, "chown"):
+        os.chown(folder, 0, conf.stat().st_gid)
+    meta = {"code": code, "name": name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+    for fname, body in (("app.apk", data), ("app.json", json.dumps(meta).encode())):
+        fd, tmp = tempfile.mkstemp(dir=folder, prefix=".new-")
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(body)
+            if hasattr(os, "chown"):
+                os.chown(tmp, 0, conf.stat().st_gid)
+            os.chmod(tmp, 0o640)
+            os.replace(tmp, folder / fname)
+        except BaseException:
+            os.unlink(tmp)
+            raise
+    return meta
+
+
+def tell_gateway() -> dict:
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        s.settimeout(10)
+        s.connect(SOCKET)
+        s.sendall(b'{"cmd": "update"}\n')
+        return json.loads(s.makefile().readline())
+
+
 def status() -> dict:
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
         s.settimeout(10)
@@ -201,6 +237,10 @@ def main(argv: list[str] | None = None, conf: Path = trust.CONF, signin: Path = 
     sub.add_parser("devices")
     sub.add_parser("remove").add_argument("name")
     sub.add_parser("status")
+    u = sub.add_parser("update")
+    u.add_argument("apk", type=Path)
+    u.add_argument("--code", type=int, required=True)
+    u.add_argument("--name", required=True)
     a = p.parse_args(argv)
     if hasattr(os, "geteuid") and os.geteuid() != 0:
         print("run me as root", file=sys.stderr)
@@ -232,6 +272,15 @@ def main(argv: list[str] | None = None, conf: Path = trust.CONF, signin: Path = 
         elif a.cmd == "remove":
             remove(conf, a.name, signin)
             print(f"{a.name} was removed and disconnected")
+        elif a.cmd == "update":
+            meta = put_update(conf, a.apk, a.code, a.name)
+            print(f"app {meta['name']} ({meta['code']}, {meta['size']} bytes, sha256 {meta['sha256'][:16]}…) is offered")
+            try:
+                told = tell_gateway().get("offered") or []
+                print("told now: " + (", ".join(told) if told else "no phone that can update itself is connected; "
+                                      "it is told when it connects"))
+            except (FileNotFoundError, ConnectionRefusedError):
+                print("the gateway isn't running: phones are told when they connect")
         elif a.cmd == "status":
             try:
                 print(json.dumps(status(), indent=2))

@@ -8,6 +8,10 @@ never texts.
 
 For sign-ins it passes bytes between ampi-signin and a second connection the phone opens for that: TLS inside, which it
 can neither read nor make (docs/COMPANION.md).
+
+App updates: root puts a signed APK in the configuration folder (`ampi-phone update`); a phone whose app is older is told,
+and fetches it on a connection of its own. Android installs it only if the owner's key signed it, and only when the owner
+taps Install: the gateway can offer a file, not make one the phone takes.
 """
 
 from __future__ import annotations
@@ -58,6 +62,25 @@ VAULT_PER_MINUTE, VAULT_PER_HOUR, VAULT_DIAL, VAULT_LIFE, VAULT_BYTES = 6, 40, 1
 # Screen channels (a check streamed to the owner, who solves it there): pictures to the phone, the owner's touches back.
 STREAM_PER_HOUR, STREAM_DIAL, STREAM_LIFE = 10, 12.0, 250.0
 STREAM_DOWN, STREAM_UP = 60 * 1024 * 1024, 1024 * 1024  # bytes to the phone, and from it, in one channel
+# App updates: the newest app, from root (/etc/ampi-phone/update/), and how often a phone may fetch it.
+UPDATE_DIR, UPDATE_MAX, FETCHES_PER_HOUR = "update", 64 * 1024 * 1024, 6
+
+
+def update_offer(conf: Path) -> dict | None:
+    """What root put there: {"code", "name", "size", "sha256"} and the file it describes; None: nothing (or broken)."""
+    try:
+        meta = json.loads((conf / UPDATE_DIR / "app.json").read_text(encoding="utf-8"))
+        size = (conf / UPDATE_DIR / "app.apk").stat().st_size
+    except (OSError, ValueError):
+        return None
+    if not isinstance(meta, dict):
+        return None
+    code, name, sha = meta.get("code"), meta.get("name"), meta.get("sha256")
+    if (isinstance(code, bool) or not isinstance(code, int) or not 0 < code < 2**31 or not isinstance(name, str)
+            or not 0 < len(name) <= 20 or not name.isprintable() or not isinstance(sha, str) or len(sha) != 64
+            or any(c not in "0123456789abcdef" for c in sha) or meta.get("size") != size or not 0 < size <= UPDATE_MAX):
+        return None
+    return {"code": code, "name": name, "size": size, "sha256": sha}
 
 
 class Closed(Exception):
@@ -175,7 +198,9 @@ def clean_hello(h: dict) -> dict:
     warn = h.get("warn")
     return {"app": text("app", 20), "sdk": text("sdk", 20), "model": text("model", 60), "zone": text("zone", 60),
             "warn": [w[:40] for w in warn if isinstance(w, str)][:10] if isinstance(warn, list) else [],
-            "vault": h.get("vault") is True, "stream": h.get("stream") is True}
+            "vault": h.get("vault") is True, "stream": h.get("stream") is True,
+            "code": h["code"] if isinstance(h.get("code"), int) and not isinstance(h.get("code"), bool)
+            and 0 < h["code"] < 2**31 else 0, "update": h.get("update") is True}
 
 
 @dataclass
@@ -211,6 +236,7 @@ class Tunnel:
 
 class Gateway:
     def __init__(self, conf: Path = trust.CONF):
+        self.conf = conf
         self.devices = trust.load_devices(conf)
         self.ctx = trust.make_context(self.devices, conf) if self.devices else None
         self.links: dict[str, Link] = {}
@@ -225,6 +251,7 @@ class Gateway:
         self.vault_minute, self.vault_hour = Window(VAULT_PER_MINUTE, 60), Window(VAULT_PER_HOUR, 3600)
         self.stream: Tunnel | None = None
         self.stream_hour = Window(STREAM_PER_HOUR, 3600)
+        self.fetches: dict[str, Window] = {}
 
     # --- phones ------------------------------------------------------------------------------------
 
@@ -295,6 +322,9 @@ class Gateway:
             if hello.get("t") == "stream":
                 await self._vault_joined(device, hello, reader, writer, self.stream)
                 return
+            if hello.get("t") == "update.get":
+                await self._send_update(device, hello, writer)
+                return
             if hello.get("t") != "hello":
                 raise Closed("no hello")
             link.hello = clean_hello(hello)
@@ -305,6 +335,7 @@ class Gateway:
             self._seen(link)
             log.info("%s connected", device)
             pinger = asyncio.create_task(self._ping(link))
+            self._offer(link)
             for (dev, _), (fut, msg) in list(self.pending.items()):
                 if dev == device and not fut.done():
                     link.send(msg)  # asked on the connection before this one; the phone does an id only once
@@ -342,6 +373,46 @@ class Gateway:
         ok, data, error = msg.get("ok") is True, msg.get("data"), msg.get("error")
         waiting[0].set_result({"ok": ok, "data": data if isinstance(data, dict) else {},
                                "error": str(error)[:60] if error is not None else None})
+
+    # --- app updates ----------------------------------------------------------------------------------
+
+    def _offer(self, link: Link, offer: dict | None = None) -> bool:
+        """Tells a phone whose app can update itself (and is older) that there is a newer one."""
+        offer = offer or update_offer(self.conf)
+        h = link.hello or {}
+        if offer is None or not h.get("update") or h.get("code", 0) >= offer["code"]:
+            return False
+        with contextlib.suppress(Closed):
+            link.send({"t": "update", **offer})
+            log.info("%s: app %s offered", link.device, offer["name"])
+            return True
+        return False
+
+    def offer_all(self) -> dict:
+        offer = update_offer(self.conf)
+        if offer is None:
+            return {"ok": False, "error": "no update there (ampi-phone update)"}
+        told = [link.device for link in list(self.links.values()) if self._offer(link, offer)]
+        return {"ok": True, "offered": told, "update": offer}
+
+    async def _send_update(self, device: str, first: dict, writer: asyncio.StreamWriter) -> None:
+        """The phone's connection for fetching the app: a frame that says what comes, then the file's bytes."""
+        offer = update_offer(self.conf)
+        w = self.fetches.setdefault(device, Window(FETCHES_PER_HOUR, 3600))
+        if offer is None or first.get("code") != offer["code"] or w.full():
+            raise Closed("no such update" if offer is None or first.get("code") != offer["code"] else "too many fetches")
+        w.add()
+        writer.write(frame({"t": "apk", **offer}))
+        sent = 0
+        with open(self.conf / UPDATE_DIR / "app.apk", "rb") as f:
+            while sent < offer["size"] and (chunk := f.read(min(65536, offer["size"] - sent))):
+                writer.write(chunk)
+                sent += len(chunk)
+                await writer.drain()
+        log.info("%s fetched app %s", device, offer["name"])
+        writer.close()
+        with contextlib.suppress(OSError, asyncio.TimeoutError):
+            await asyncio.wait_for(writer.wait_closed(), 10)
 
     # --- sign-in channels ----------------------------------------------------------------------------
 
@@ -523,6 +594,8 @@ class Gateway:
             return {"ok": False, "error": "send a JSON object"}
         if req.get("cmd") == "status":
             return self.status()
+        if req.get("cmd") == "update":
+            return self.offer_all()
         if req.get("cmd") == "ask":
             kind, body = req.get("kind"), req.get("body")
             if kind not in KINDS or not isinstance(body, dict):

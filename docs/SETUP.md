@@ -549,7 +549,9 @@ what protects it: [COMPANION.md](COMPANION.md).
    phone opens TCP port 28471 (in `ufw`, if you use it; a Hetzner Cloud firewall needs the same rule), and removing the
    last phone closes it.
 2. Your PC (Android SDK and Android Studio installed): `.\companion\build.ps1 -Release` builds the app and, the first
-   time, makes your signing key in `%USERPROFILE%\.ampi-companion`. Keep a copy of that folder offline.
+   time, makes your signing key in `%USERPROFILE%\.ampi-companion`. Keep a copy of that folder offline. Add
+   `-SavePassword` to keep the key's password there (encrypted for your Windows account); later versions then go to the
+   phone with `.\companion\publish.ps1 -Server root@your-server` (docs/COMPANION.md, App updates).
 3. Phone: Settings → About phone → tap Build number 7 times; Developer options → USB debugging. Connect the cable, then:
 
    ```powershell
