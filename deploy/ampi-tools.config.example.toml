@@ -7,7 +7,9 @@
 #   youtube.remove, youtube.subscribe, youtube.unsubscribe (always ask),
 #   youtube.add to a playlist that isn't private (always asks),
 #   threads.publish, threads.delete, instagram.reply, instagram.delete_comment (always ask),
-#   threads.hide/unhide, instagram.hide/unhide
+#   threads.hide/unhide, instagram.hide/unhide,
+#   calendar.add with attendees, calendar.change, calendar.cancel, calendar.respond (always ask when they email people),
+#   contacts.add, contacts.change, sheets.append, sheets.update, docs.append
 # gmail.send, gmail.send_draft, gmail.trash and todoist.delete always ask, whatever is set here.
 
 # Critical operations to allow without asking, e.g. once you trust its inbox triage:

@@ -52,6 +52,7 @@ class Services:
     instagram_client: Any = None
     telegram_side: Any = None  # ops_telegram.TelegramSide
     maps_client: Any = None  # maps.Maps
+    google_client: Any = None  # google.Google (Calendar, Contacts, Drive, Sheets, Docs)
     wolt_client: Any = None  # wolt.Wolt
     checkout_side: Any = None  # ops_checkout.CheckoutSide
     igweb_client: Any = None  # meta_session.WebClient (the owner's Instagram web session)
@@ -1140,6 +1141,9 @@ YOUTUBE_FAN_OUT = {"youtube.feed", "youtube.ids"}
 # Ops whose target decides whether they need approval: resolved before that decision (ops_telegram adds its
 # own). Each returns the op's new args, normally {"resolved": {...}}.
 PRE_RESOLVE: dict[str, Callable[[Services, dict], Awaitable[dict]]] = {}
+# Ops whose resolved args say whether they reach other people (ops_google: calendar invitations and changes email the
+# guests); those always ask, like a shared Todoist project. op -> check(args).
+REACHES_OTHERS: dict[str, Callable[[dict], bool]] = {}
 
 
 async def pre_resolve(services: Services, ops: list[dict]) -> list[dict]:
@@ -1166,6 +1170,8 @@ async def shares_with_others(services: Services, o: dict) -> bool:
     if o["op"] == "youtube.add":
         r = o["args"].get("resolved")
         return not isinstance(r, dict) or r.get("playlist", {}).get("privacy") != "private"
+    if o["op"] in REACHES_OTHERS:
+        return REACHES_OTHERS[o["op"]](o["args"])
     if o["op"] not in ("todoist.add", "todoist.add_section"):
         return False
     a = o["args"]
@@ -1504,6 +1510,7 @@ from . import ops_social  # noqa: E402,F401
 from . import ops_social_session  # noqa: E402,F401
 from . import ops_telegram  # noqa: E402,F401
 from . import ops_maps  # noqa: E402,F401
+from . import ops_google  # noqa: E402,F401
 from . import ops_wolt  # noqa: E402,F401
 from . import ops_checkout  # noqa: E402,F401
 from . import ops_phone  # noqa: E402,F401

@@ -36,7 +36,7 @@ TRASH_PER_DAY = 50      # emails per watcher
 ITEMS_PER_DAY = 500     # the same, all its Gmail changes together
 TRASH_MAX_AGE = 3 * 24 * 3600
 ADAPTERS = ("todoist", "gmail", "youtube", "threads", "instagram", "igweb", "thweb", "telegram", "maps", "wolt", "info",
-            "checkout", "payment", "phone", "signin", "device")
+            "checkout", "payment", "phone", "signin", "device", "calendar", "contacts", "drive", "sheets", "docs")
 # Not ampi-tools' own: the engine leaves these tools out of a watcher's AI step.
 OUTSIDE_TOOLS = {"tg-read": ("Bash(tg-read:*)",), "web": ("WebSearch", "WebFetch"), "browse": ("Bash(browse:*)",)}
 # "changes.*": what changes something of the owner's or acts in their name. Not: looking around in the checkout browser and

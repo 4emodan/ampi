@@ -13,7 +13,9 @@ Setup: [docs/SETUP.md](docs/SETUP.md). Requirements: [REQUIREMENTS.md](REQUIREME
 
 Done: Telegram chat bridge, profiles, topics as conversations, groups (acts on everything you post or forward, e.g. a Clipboard group), attachments in and out, conversation logs shared across sessions (ask in one chat about another), read-only access to all your Telegram chats and their full history (optional `tg-reader`), Todoist and Gmail with Telegram Approve/Reject buttons for anything critical (optional `ampi-tools`), watchers that act on new email/tasks/messages and scheduled briefings, running scripts and installing packages after you approve in Telegram, per-conversation model, run log, systemd deployment with isolation.
 
-Not yet: Google Calendar and YouTube integrations, voice transcription, streaming replies.
+Also optional: YouTube, Google Maps, Google Calendar, Contacts, Drive, Sheets and Docs (changes to what exists are approved in Telegram).
+
+Not yet: voice transcription, streaming replies.
 
 ## Development
 

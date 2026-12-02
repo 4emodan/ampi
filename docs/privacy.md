@@ -15,7 +15,10 @@ company behind it, and no other users.
 Only what the owner connects, with the owner's explicit consent through each provider's sign-in screen:
 
 - **Google user data (Gmail)**: email messages, labels and drafts of the owner's own Gmail account, through the Gmail
-  API with the `gmail.modify` scope. Optionally YouTube data (playlists, subscriptions) through the YouTube Data API.
+  API with the `gmail.modify` scope. Optionally YouTube data (playlists, subscriptions) through the YouTube Data API, and, through a
+  separate login, Google Calendar events, Google Contacts, Google Drive files (read only, `drive.readonly`), and Google
+  Sheets and Docs the owner can open (read; and with the owner's `--write` login, changed only after the owner approves
+  each change in Telegram, except new events without guests and new files, which only the owner can see).
 - Messages the owner sends to their own Telegram bot, and other services the owner chooses to connect (Todoist,
   Telegram, Google Maps, Wolt, Threads, Instagram).
 
@@ -26,6 +29,8 @@ Google user data is used only to provide features the owner asks for, to the own
 - reading, searching and summarizing the owner's email for them;
 - labelling, archiving and drafting email on the owner's instruction;
 - sending or trashing email only after the owner approves each such action in Telegram;
+- reading the owner's calendar, contacts and files when the owner asks, and changing events, contacts, spreadsheets
+  and documents only after the owner approves each change in Telegram;
 - automations ("watchers") the owner has set up and approved, such as notifying the owner about new email.
 
 ## Where it goes

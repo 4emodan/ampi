@@ -427,6 +427,250 @@ def maps_main(argv: list[str] | None = None) -> int:
     return _main("maps", maps_parser(), maps_ops, argv)
 
 
+# --- Google: calendar, contacts, drive, sheets, docs -------------------------------------------------------------
+
+WHEN_HELP = "YYYY-MM-DD (all day), \"YYYY-MM-DD HH:MM\", today/tomorrow [HH:MM] or HH:MM; the owner's time zone"
+
+
+def _google_parser(prog: str, description: str) -> tuple[argparse.ArgumentParser, argparse._SubParsersAction]:
+    p = argparse.ArgumentParser(prog=prog, description=description)
+    p.add_argument("-m", "--reason", help="why (shown to the owner with approval requests)")
+    return p, p.add_subparsers(dest="cmd", required=True)
+
+
+def _text_arg(a: argparse.Namespace, value: str | None, file_attr: str) -> str | None:
+    path = getattr(a, file_attr, None)
+    return workspace_file(path) if path else value
+
+
+def calendar_parser() -> argparse.ArgumentParser:
+    p, sub = _google_parser("calendar", "The owner's Google Calendar.")
+    sub.add_parser("calendars", help="the owner's calendars and their ids")
+    s = sub.add_parser("agenda", help="events in a period (default: today and the next 6 days)")
+    s.add_argument("--from", dest="start", help=WHEN_HELP)
+    s.add_argument("--to", dest="end", help="a date counts as the whole day")
+    s.add_argument("--calendar", help="calendar id (default: the main calendar)")
+    s.add_argument("-n", "--limit", type=int, default=50)
+    s = sub.add_parser("search", help="events matching words (default: half a year back and ahead)")
+    s.add_argument("query")
+    s.add_argument("--from", dest="start")
+    s.add_argument("--to", dest="end")
+    s.add_argument("--calendar")
+    s.add_argument("-n", "--limit", type=int, default=25)
+    s = sub.add_parser("event", help="one event in full (id or Google Calendar link)")
+    s.add_argument("event")
+    s.add_argument("--calendar")
+    s = sub.add_parser("free", help="busy and free times in a period")
+    s.add_argument("--from", dest="start", required=True)
+    s.add_argument("--to", dest="end", required=True)
+    s.add_argument("--calendar")
+    for name, help_text in (("add", "add an event (asks the owner if it has guests: they get invitations)"),
+                            ("change", "change an event (needs approval)")):
+        s = sub.add_parser(name, help=help_text)
+        if name == "add":
+            s.add_argument("title")
+            s.add_argument("--start", required=True, help=WHEN_HELP)
+        else:
+            s.add_argument("event", help="event id or link")
+            s.add_argument("--title")
+            s.add_argument("--start", help=WHEN_HELP + " (alone: the event keeps its length)")
+        s.add_argument("--end", help="the same forms; HH:MM = the start's day; a date for all-day events (inclusive)")
+        s.add_argument("--location")
+        s.add_argument("--description")
+        s.add_argument("--description-file", help="read the description from this workspace file")
+        s.add_argument("--attendee", action="append", dest="attendees", help="guest email (repeat)" +
+                       ("" if name == "add" else "; the list replaces the current guests"))
+        if name == "change":
+            s.add_argument("--no-attendees", action="store_true", help="remove all guests")
+        s.add_argument("--calendar")
+    s = sub.add_parser("cancel", help="delete an event (needs approval; guests get a cancellation)")
+    s.add_argument("event")
+    s.add_argument("--calendar")
+    s = sub.add_parser("respond", help="answer an invitation (needs approval)")
+    s.add_argument("event")
+    s.add_argument("response", choices=["yes", "no", "maybe"])
+    s.add_argument("--calendar")
+    sub.add_parser("approvals", help="recent approval requests and their outcome")
+    return p
+
+
+def calendar_ops(a: argparse.Namespace) -> list[dict]:
+    c = a.cmd
+    if c == "calendars":
+        return _op("calendar.calendars")
+    if c in ("agenda", "search"):
+        return _op(f"calendar.{c}", query=getattr(a, "query", None), start=a.start, end=a.end, calendar=a.calendar,
+                   limit=a.limit)
+    if c == "event":
+        return _op("calendar.event", event=a.event, calendar=a.calendar)
+    if c == "free":
+        return _op("calendar.free", start=a.start, end=a.end, calendar=a.calendar)
+    if c in ("add", "change"):
+        args = {"start": a.start, "end": a.end, "location": a.location, "calendar": a.calendar, "title": a.title,
+                "description": _text_arg(a, a.description, "description_file"), "attendees": a.attendees}
+        if c == "change":
+            args["event"] = a.event
+            if a.no_attendees:
+                args["attendees"] = []
+        return [{"op": f"calendar.{c}", "args": {k: v for k, v in args.items() if v is not None}}]
+    if c in ("cancel", "respond"):
+        return _op(f"calendar.{c}", event=a.event, response=getattr(a, "response", None), calendar=a.calendar)
+    raise SystemExit(f"unknown command {c}")
+
+
+def contacts_parser() -> argparse.ArgumentParser:
+    p, sub = _google_parser("contacts", "The owner's Google Contacts.")
+    s = sub.add_parser("search", help="find contacts by name, email, phone or company")
+    s.add_argument("query")
+    s.add_argument("-n", "--limit", type=int, default=20)
+    sub.add_parser("show", help="one contact in full").add_argument("contact")
+    for name in ("add", "change"):
+        s = sub.add_parser(name, help="needs approval")
+        if name == "add":
+            s.add_argument("name")
+        else:
+            s.add_argument("contact")
+            s.add_argument("--name")
+        s.add_argument("--email", action="append", dest="emails", help="repeat; on change: replaces all emails")
+        s.add_argument("--phone", action="append", dest="phones", help="repeat; on change: replaces all numbers")
+        s.add_argument("--notes")
+        if name == "change":
+            s.add_argument("--no-emails", action="store_true")
+            s.add_argument("--no-phones", action="store_true")
+    sub.add_parser("approvals", help="recent approval requests and their outcome")
+    return p
+
+
+def contacts_ops(a: argparse.Namespace) -> list[dict]:
+    c = a.cmd
+    if c == "search":
+        return _op("contacts.search", query=a.query, limit=a.limit)
+    if c == "show":
+        return _op("contacts.show", contact=a.contact)
+    if c in ("add", "change"):
+        args = {"name": a.name, "emails": a.emails, "phones": a.phones, "notes": a.notes}
+        if c == "change":
+            args["contact"] = a.contact
+            if a.no_emails:
+                args["emails"] = []
+            if a.no_phones:
+                args["phones"] = []
+        return [{"op": f"contacts.{c}", "args": {k: v for k, v in args.items() if v is not None}}]
+    raise SystemExit(f"unknown command {c}")
+
+
+def drive_parser() -> argparse.ArgumentParser:
+    p, sub = _google_parser("drive", "The owner's Google Drive (read only).")
+    s = sub.add_parser("search", help="files whose name or text contains the words")
+    s.add_argument("query")
+    s.add_argument("-n", "--limit", type=int, default=20)
+    s = sub.add_parser("list", help="what is in a folder (default: My Drive)")
+    s.add_argument("folder", nargs="?", help="folder id or link")
+    s.add_argument("-n", "--limit", type=int, default=50)
+    sub.add_parser("info", help="details of a file").add_argument("file")
+    sub.add_parser("read", help="the text of a Doc, Sheet (CSV), Slides or text file (200 KB at most)").add_argument("file")
+    return p
+
+
+def drive_ops(a: argparse.Namespace) -> list[dict]:
+    c = a.cmd
+    if c == "search":
+        return _op("drive.search", query=a.query, limit=a.limit)
+    if c == "list":
+        return _op("drive.list", folder=a.folder, limit=a.limit)
+    if c in ("info", "read"):
+        return _op(f"drive.{c}", file=a.file)
+    raise SystemExit(f"unknown command {c}")
+
+
+def _rows_arg(a: argparse.Namespace) -> list:
+    text = workspace_file(a.file) if a.file else a.rows
+    if not text:
+        raise SystemExit("sheets: give the rows as JSON, or --file rows.json")
+    try:
+        return json.loads(text)
+    except ValueError as e:
+        raise SystemExit(f"sheets: the rows aren't valid JSON ({e})")
+
+
+def sheets_parser() -> argparse.ArgumentParser:
+    p, sub = _google_parser("sheets", "The owner's Google Sheets.")
+    s = sub.add_parser("read", help="cells of a spreadsheet (default: its first tab)")
+    s.add_argument("spreadsheet", help="id or link")
+    s.add_argument("range", nargs="?", help="e.g. A1:D20, Sheet1!A:C, 'My tab'!A1:B9")
+    s.add_argument("-n", "--limit", type=int, default=200, help="rows (at most 1000)")
+    for name, help_text in (("append", "add rows below the table in RANGE (needs approval)"),
+                            ("update", "overwrite cells starting at RANGE's first cell (needs approval)")):
+        s = sub.add_parser(name, help=help_text)
+        s.add_argument("spreadsheet")
+        s.add_argument("range")
+        s.add_argument("rows", nargs="?", help='JSON rows, e.g. \'[["2026-12-01", "Coffee", 3.5]]\'')
+        s.add_argument("--file", help="read the JSON rows from this workspace file")
+    sub.add_parser("create", help="a new, empty spreadsheet only the owner can see").add_argument("title")
+    sub.add_parser("approvals", help="recent approval requests and their outcome")
+    return p
+
+
+def sheets_ops(a: argparse.Namespace) -> list[dict]:
+    c = a.cmd
+    if c == "read":
+        return _op("sheets.read", spreadsheet=a.spreadsheet, range=a.range, limit=a.limit)
+    if c in ("append", "update"):
+        return [{"op": f"sheets.{c}", "args": {"spreadsheet": a.spreadsheet, "range": a.range, "rows": _rows_arg(a)}}]
+    if c == "create":
+        return _op("sheets.create", title=a.title)
+    raise SystemExit(f"unknown command {c}")
+
+
+def docs_parser() -> argparse.ArgumentParser:
+    p, sub = _google_parser("docs", "The owner's Google Docs.")
+    sub.add_parser("read", help="the text of a document (id or link)").add_argument("doc")
+    s = sub.add_parser("create", help="a new document only the owner can see")
+    s.add_argument("title")
+    s.add_argument("--text")
+    s.add_argument("--text-file", help="read the text from this workspace file")
+    s = sub.add_parser("append", help="add text at the end of a document (needs approval)")
+    s.add_argument("doc")
+    s.add_argument("text", nargs="?")
+    s.add_argument("--text-file")
+    sub.add_parser("approvals", help="recent approval requests and their outcome")
+    return p
+
+
+def docs_ops(a: argparse.Namespace) -> list[dict]:
+    c = a.cmd
+    if c == "read":
+        return _op("docs.read", doc=a.doc)
+    if c == "create":
+        return _op("docs.create", title=a.title, text=_text_arg(a, a.text, "text_file"))
+    if c == "append":
+        text = _text_arg(a, a.text, "text_file")
+        if not text:
+            raise SystemExit("docs append: give the text, or --text-file")
+        return _op("docs.append", doc=a.doc, text=text)
+    raise SystemExit(f"unknown command {c}")
+
+
+def calendar_main(argv: list[str] | None = None) -> int:
+    return _main("calendar", calendar_parser(), calendar_ops, argv)
+
+
+def contacts_main(argv: list[str] | None = None) -> int:
+    return _main("contacts", contacts_parser(), contacts_ops, argv)
+
+
+def drive_main(argv: list[str] | None = None) -> int:
+    return _main("drive", drive_parser(), drive_ops, argv)
+
+
+def sheets_main(argv: list[str] | None = None) -> int:
+    return _main("sheets", sheets_parser(), sheets_ops, argv)
+
+
+def docs_main(argv: list[str] | None = None) -> int:
+    return _main("docs", docs_parser(), docs_ops, argv)
+
+
 # --- wolt ------------------------------------------------------------------------------------
 
 

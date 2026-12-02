@@ -52,7 +52,7 @@ src/tg_reader/          optional read-only access to the owner's Telegram accoun
   reader.py             the only allowed requests: list chats, read a chat, search (never send/delete)
   client.py             `tg-read`: stdlib-only client the assistant runs (skill: templates/skills/telegram)
 src/ampi_tools/         optional Todoist, Gmail, YouTube, Threads, Instagram with owner approval for critical actions
-  server.py             `ampi-tools serve|gmail-login|youtube-login|check`: daemon as user `ampitools`, holds the tokens
+  server.py             `ampi-tools serve|gmail-login|youtube-login|google-login|check`: daemon as user `ampitools`, holds the tokens
   ops.py                every operation, which ones are critical, the approvals queue
   todoist.py, gmail.py  API clients (httpx; Todoist API v1, Gmail REST with gmail.modify)
   youtube.py            YouTube Data API v3 + public RSS/oEmbed (no transcripts: blocked from the server);
@@ -65,6 +65,8 @@ src/ampi_tools/         optional Todoist, Gmail, YouTube, Threads, Instagram wit
                         conversations (origin forwarded:social), DMs only for the DM watcher, every write approved
   maps.py, ops_maps.py  Google Maps via Google's agent API (mapstools.googleapis.com, MAPS_API_KEY): places,
                         routes, weather, link resolving; local daily/monthly budget; answers carry source links
+  google.py, ops_google.py Google Calendar, Contacts (People), Drive, Sheets, Docs: one login (google-token.json,
+                        `google-login [--write]`; never the full drive scope); writes re-checked (etag, cells) after approval
   wolt.py, ops_wolt.py  Wolt via wolt.com's own (unofficial) web API, owner's choice: venues, menus, orders,
                         filling the basket; never places/pays an order; polite limiter, pause on any block
   ops_wolt_app.py       Wolt's app channel on Ampi's phone: reads the app's checkout; Place order only as approved,
@@ -90,7 +92,8 @@ src/ampi_tools/         optional Todoist, Gmail, YouTube, Threads, Instagram wit
                         `ampicheckout`) over CDP; elements tracked in isolated worlds; never returns input values
                         (and, per session, the second engine: Lightpanda, user `ampicheckoutlp`, install-lightpanda.sh)
   checkout_net.py       root: nft table for the engines' egress and the loopback control ports
-  client.py             `todoist` / `gmail` / `youtube` / `threads` / `instagram` / `maps` / `wolt` / `browse` /
+  client.py             `todoist` / `gmail` / `youtube` / `threads` / `instagram` / `maps` / `calendar` / `contacts` / `drive` /
+                        `sheets` / `docs` / `wolt` / `browse` /
                         `info` / `checkout` / `payment` / `phone` / `signin` commands the assistant runs (skills: templates/skills/)
   browser.py            stdlib-only; one sandboxed `ampi-browser@` instance per page (socket-activated, user
                         `ampibrowser`) running the Obscura engine read-only; not part of the ampi-tools daemon

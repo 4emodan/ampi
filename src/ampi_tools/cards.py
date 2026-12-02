@@ -50,12 +50,24 @@ NOTES = {
     "wolt.basket": "Fills a Wolt basket; nothing is ordered",
     "wolt.basket_replace": "Replaces your Wolt basket; nothing is ordered",
     "wolt.app_order": "Places a Wolt order on Ampi's phone: your card is charged",
+    "calendar.add": "Adds an event to your calendar; guests get an email invitation from you",
+    "calendar.change": "Changes an event; its guests are told by email",
+    "calendar.cancel": "Deletes an event (in the calendar's trash for 30 days); guests get a cancellation email",
+    "calendar.respond": "Answers an invitation as you; the organizer is told",
+    "contacts.add": "Adds a contact to your Google Contacts; can be undone there",
+    "contacts.change": "Changes a contact; the old values are gone (Google Contacts can undo changes for 30 days)",
+    "sheets.append": "Adds rows to a spreadsheet; whoever shares it sees them",
+    "sheets.update": "Overwrites cells; the old values stay in the sheet's version history",
+    "sheets.create": "Creates a spreadsheet only you can see",
+    "docs.create": "Creates a document only you can see",
+    "docs.append": "Adds text to a document; whoever shares it sees it (version history can undo it)",
 }
 LABELS = {
     "gmail.label": "Change email labels", "gmail.archive": "Archive email", "gmail.mark_read": "Mark email as read",
     "gmail.mark_unread": "Mark email as unread", "gmail.star": "Star email", "gmail.unstar": "Unstar email",
     "gmail.untrash": "Restore email from trash", "gmail.draft": "Save email draft",
     "todoist.add_project": "Add project", "todoist.add_label": "Add label", "youtube.new_playlist": "New playlist",
+    "sheets.create": "New spreadsheet", "docs.create": "New document",
 }
 _ORDER = ("low", "medium", "high")
 

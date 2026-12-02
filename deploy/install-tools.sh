@@ -50,15 +50,15 @@ if getent group tgwrite >/dev/null; then
   usermod -aG tgwrite "$TOOLS_USER"
 fi
 
-echo "==> todoist, gmail, youtube, threads, instagram, telegram, maps, wolt, info, checkout, payment, phone, signin and device commands for $APP_USER"
+echo "==> todoist, gmail, youtube, threads, instagram, telegram, maps, calendar, contacts, drive, sheets, docs, wolt, info, checkout, payment, phone, signin and device commands for $APP_USER"
 install -d -o "$APP_USER" -g "$APP_USER" "$APP_HOME/.local/bin"
-for cmd in todoist gmail youtube threads instagram telegram maps wolt info checkout payment phone signin watchers device; do
+for cmd in todoist gmail youtube threads instagram telegram maps calendar contacts drive sheets docs wolt info checkout payment phone signin watchers device; do
   ln -sfn "$APP_HOME/app/.venv/bin/$cmd" "$APP_HOME/.local/bin/$cmd"
 done
 
 echo "==> Skills and watcher instructions in each profile workspace"
 for ws in "$APP_HOME"/profiles/*/; do
-  for skill in todoist gmail telegram youtube threads instagram maps wolt personal-info payment web-actions phone signin watchers device; do
+  for skill in todoist gmail telegram youtube threads instagram maps calendar contacts drive sheets docs wolt personal-info payment web-actions phone signin watchers device; do
     install -d -m 755 "$ws.claude/skills/$skill"
     install -m 644 "$SRC_DIR/templates/skills/$skill/SKILL.md" "$ws.claude/skills/$skill/SKILL.md"
   done
@@ -99,7 +99,10 @@ Done. To connect your accounts (see docs/SETUP.md, section 8):
   4. Check:  sudo -u $TOOLS_USER -H bash -c 'set -a; . ~/env; ~/app/.venv/bin/ampi-tools check'
   5. YouTube (optional, docs/SETUP.md 8b): YOUTUBE_API_KEY in $TOOLS_HOME/env, and/or
      sudo -u $TOOLS_USER -H bash -c 'set -a; . ~/env; ~/app/.venv/bin/ampi-tools youtube-login'
-  6. In $APP_HOME/config.toml: [tools] approvals = true, and add "Bash(todoist:*)", "Bash(gmail:*)",
-     "Bash(youtube:*)", "Bash(maps:*)", "Bash(wolt:*)" (8b-2, 8b-3) (and "Bash(telegram:*)" to write in Telegram as you, docs/SETUP.md 7b) to
+  6. Google Calendar, Contacts, Drive, Sheets, Docs (optional, docs/SETUP.md 8b-4): enable the APIs, then
+     sudo -u $TOOLS_USER -H bash -c 'set -a; . ~/env; ~/app/.venv/bin/ampi-tools google-login'   (add --write for changes)
+  7. In $APP_HOME/config.toml: [tools] approvals = true, and add "Bash(todoist:*)", "Bash(gmail:*)",
+     "Bash(youtube:*)", "Bash(maps:*)", "Bash(wolt:*)" (8b-2, 8b-3),
+     "Bash(calendar:*)", "Bash(contacts:*)", "Bash(drive:*)", "Bash(sheets:*)", "Bash(docs:*)" (8b-4) (and "Bash(telegram:*)" to write in Telegram as you, docs/SETUP.md 7b) to
      allowed_tools; then systemctl restart claude-assistant
 EOF

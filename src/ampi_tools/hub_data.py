@@ -17,7 +17,8 @@ ADAPTER_NAMES = {"todoist": "Todoist", "gmail": "Gmail", "youtube": "YouTube", "
                  "igweb": "Instagram (your session)", "thweb": "Threads (your session)", "telegram": "Telegram as you", "device": "Ampi's phone",
                  "maps": "Google Maps", "wolt": "Wolt", "info": "Personal info", "checkout": "Checkout browser",
                  "payment": "Payments", "phone": "Your phone", "signin": "Logins and accounts", "tg-read": "Reading your Telegram",
-                 "web": "Web search", "browse": "Web browser"}
+                 "web": "Web search", "browse": "Web browser", "calendar": "Google Calendar",
+                 "contacts": "Google Contacts", "drive": "Google Drive", "sheets": "Google Sheets", "docs": "Google Docs"}
 
 
 def critical_ops(d: Any) -> set[str]:
@@ -227,6 +228,9 @@ def overview(d: Any) -> dict:
         row("Todoist", on(s.todoist_client), "server: /home/ampitools/env"),
         row("Gmail", on(s.gmail_client and s.gmail_client.auth.configured()), "server: ampi-tools gmail-login"),
         row("YouTube", s.youtube_client.status() if s.youtube_client else "off", "server: ampi-tools youtube-login"),
+        row("Google Calendar, Contacts, Drive, Sheets, Docs",
+            s.google_client.status() if getattr(s, "google_client", None) else "off",
+            "server: ampi-tools google-login [--write]"),
         row("Instagram session", on(s.igweb_client and s.igweb_client.configured()), "server: ampi-tools instagram-session"),
         row("Threads session", on(s.thweb_client and s.thweb_client.configured()), "server: ampi-tools threads-session"),
         row("Phone and saved logins", "see the app", "the companion app; server: ampi-phone"),

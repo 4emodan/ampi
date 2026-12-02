@@ -3,10 +3,11 @@
     ampi-tools serve         run by systemd
     ampi-tools gmail-login   once, interactively: connect your Gmail account
     ampi-tools youtube-login [--write]   connect your YouTube account (read-only unless --write)
+    ampi-tools google-login [--write]    connect Google Calendar, Contacts, Drive, Sheets, Docs (read-only unless --write)
     ampi-tools check         show what is configured and working
 
 Environment (/home/ampitools/env): TODOIST_TOKEN, GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET (also used for
-YouTube; GOOGLE_CLIENT_ID/SECRET work too), YOUTUBE_API_KEY, MAPS_API_KEY (+ MAPS_LANGUAGE, MAPS_REGION,
+YouTube and google-login; GOOGLE_CLIENT_ID/SECRET work too), YOUTUBE_API_KEY, MAPS_API_KEY (+ MAPS_LANGUAGE, MAPS_REGION,
 MAPS_NEAR "lat,lng", MAPS_TIMEZONE).
 Policy (/home/ampitools/config.toml, optional):
     auto_approve = ["todoist.move"]          # critical ops to allow without asking
@@ -37,6 +38,7 @@ from typing import Any
 import httpx
 
 from .gmail import Gmail, GmailAuth, GoogleAuth
+from .google import READ_SCOPES as GOOGLE_READ, WRITE_SCOPES as GOOGLE_WRITE, Google
 from .ops import (
     MAX_PENDING, MAX_SUMMARY, OPS, Approvals, Policy, Services, clean, clean_block, execute, id_list, pre_resolve,
     prepare, shares_with_others, summarize, validate,
@@ -626,17 +628,23 @@ class Daemon:
         return {}
 
     def _refresh_timezone(self) -> None:
-        """Route times use home's timezone as it is now (the owner may change it in the hub without a restart)."""
+        """Route and calendar times use home's timezone as it is now (the owner may change it in the hub without a
+        restart)."""
         maps, side = getattr(self.services, "maps_client", None), self.services.checkout_side
-        if maps is None or side is None:
+        google = getattr(self.services, "google_client", None)
+        if (maps is None and google is None) or side is None:
             return
         try:
-            tz = side.vault.home().get("timezone") or getattr(self.services, "env_tz", "UTC")
-            maps.tz = zone(tz)
+            tz = zone(side.vault.home().get("timezone") or getattr(self.services, "env_tz", "UTC"))
         except (ToolError, ValueError):
-            pass
+            return
+        for client in (maps, google):
+            if client is not None:
+                client.tz = tz
 
     def _add_places(self, ops: list[dict], origin: str) -> None:
+        if any(o["op"].startswith("calendar.") for o in ops):
+            self._refresh_timezone()
         if not any(o["op"].startswith(("maps.", "wolt.")) for o in ops):
             return
         self._refresh_timezone()
@@ -1778,6 +1786,15 @@ def youtube_auth(client: httpx.AsyncClient, home: Path, scope: str = SCOPE_READ)
                       login_command="youtube-login")
 
 
+def google_auth(client: httpx.AsyncClient, home: Path, write: bool = False) -> GoogleAuth | None:
+    """One login for Calendar, Contacts, Drive, Sheets and Docs (google-token.json); `write` only matters for the login."""
+    cid, secret = google_client()
+    if not (cid and secret):
+        return None
+    return GoogleAuth(cid, secret, home / "google-token.json", client, scope=" ".join(GOOGLE_WRITE if write else GOOGLE_READ),
+                      service="Google", login_command="google-login")
+
+
 def meta_auth(service: MetaService, client: httpx.AsyncClient, home: Path) -> MetaAuth | None:
     prefix = service.name.upper()
     app_id = os.environ.get(f"{prefix}_APP_ID", "").strip()
@@ -1861,6 +1878,8 @@ def build_services(client: httpx.AsyncClient, home: Path) -> Services:
     tz = vault_home.get("timezone") or os.environ.get("MAPS_TIMEZONE", "").strip() or "UTC"
     services.maps_client = Maps(client, maps_key, home, language=os.environ.get("MAPS_LANGUAGE", "en").strip(),
                                 region=os.environ.get("MAPS_REGION", "").strip(), near=maps_near, tz=tz)
+    # Calendar times are in the same time zone as Maps (personal info's, else MAPS_TIMEZONE).
+    services.google_client = Google(google_auth(client, home), client, tz=zone(tz))
     wolt_near = env_latlng("WOLT_NEAR") or maps_near
     near = latlng(wolt_near) if wolt_near else None
     # No built-in home: each request gets the place it may use (see Daemon.places_for).
@@ -1876,9 +1895,9 @@ async def _serve(home: Path) -> None:
     policy, unit = load_policy(home / "config.toml")
     async with httpx.AsyncClient() as client:
         services = build_services(client, home)
-        log.info("todoist: %s, gmail: %s, youtube: %s", "on" if services.todoist_client else "off",
+        log.info("todoist: %s, gmail: %s, youtube: %s, google: %s", "on" if services.todoist_client else "off",
                  "on" if services.gmail_client and services.gmail_client.auth.configured() else "off",
-                 services.youtube.status())
+                 services.youtube.status(), services.google_client.status())
         store = TelegramStore(home / "telegram.sqlite3")
         services.telegram_side = TelegramSide(TgWriterClient(store), store, load_telegram_rules(home / "config.toml"))
         for web in (services.igweb_client, services.thweb_client):
@@ -2035,6 +2054,7 @@ async def _check(home: Path) -> None:
             except ToolError as e:
                 maps_line += f", API failed: {e}"
         print(f"Google Maps: {maps_line}; {m.budget.summary()}")
+        print(f"Google (Calendar, Contacts, Drive, Sheets, Docs): {await _google_check(services.google_client)}")
         print(f"Wolt: {services.wolt_client.status()} (not contacted by check)")
         for name, c in (("Threads", services.threads_client), ("Instagram", services.instagram_client)):
             if c is None:
@@ -2047,6 +2067,56 @@ async def _check(home: Path) -> None:
                 print(f"{name}: {redact(e)}")
         for web in (services.igweb_client, services.thweb_client):
             print(web.auth.status() + " (not contacted by check)")  # a check request is one more request Meta sees
+
+
+async def _google_check(g: Google) -> str:
+    """The login's permissions, and one small read per API it allows (which also shows an API that isn't enabled)."""
+    line = g.status()
+    if not g.connected:
+        return line
+    probes = (("calendar", "Calendar", lambda: g.calendars()),
+              ("contacts", "Contacts", lambda: g.call("GET", "https://people.googleapis.com/v1/people/me/connections",
+                                                       params={"pageSize": 1, "personFields": "names"})),
+              ("drive", "Drive", lambda: g.files("trashed = false", 1)))
+    results = []
+    for service, name, probe in probes:
+        if not g.can(service):
+            continue
+        try:
+            await probe()
+            results.append(f"{name} OK")
+        except ToolError as e:
+            results.append(f"{name} failed: {e}")
+    return line + ("; " + ", ".join(results) if results else "")
+
+
+async def _google_login(home: Path, write: bool) -> None:
+    async with httpx.AsyncClient() as client:
+        auth = google_auth(client, home, write)
+        if auth is None:
+            sys.exit("Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET (or the GMAIL_ ones) in ~/env first (docs/SETUP.md 8b-4).")
+        if auth.configured():
+            print(f"This replaces the current Google login ({Google(auth, client).status()}).\n")
+        url, state, verifier = auth.login_url()
+        what = ("read Calendar, Contacts and Drive; change calendar events, contacts, Google Sheets and Docs (each change "
+                "to something that exists is approved by you in Telegram)" if write
+                else "read-only: Calendar, Contacts and Drive (with Docs and Sheets)")
+        print(f"1. Open this link in a browser where you're signed in to Google, and allow access ({what}):\n")
+        print(url)
+        print("\n2. The browser then goes to a localhost page that doesn't load. That's expected.")
+        print("   Copy the whole address from the address bar and paste it here.\n")
+        redirected = input("Address: ")
+        try:
+            await auth.finish_login(redirected, state, verifier)
+        except ToolError as e:
+            sys.exit(f"Failed: {e}")
+        g = Google(auth, client)
+        missing = [name for name, scopes in (("reading", GOOGLE_READ), ("changes", GOOGLE_WRITE if write else ()))
+                   if not set(scopes) <= g.granted()]
+        if missing:
+            print("Note: Google granted less than asked (a permission was unticked); " + " and ".join(missing)
+                  + " won't fully work.")
+        print(f"Connected: {g.status()}. Now: systemctl restart ampi-tools")
 
 
 async def _wolt_login(home: Path) -> None:
@@ -2152,14 +2222,15 @@ def _geocode(address: str) -> str:
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="ampi-tools", description="Todoist, Gmail and YouTube for the assistant")
-    parser.add_argument("command", choices=["serve", "gmail-login", "youtube-login", "threads-login",
+    parser.add_argument("command", choices=["serve", "gmail-login", "youtube-login", "google-login", "threads-login",
                                             "instagram-login", "wolt-login", "vault-set", "vault-show",
                                             "vault-clear", "check", "info-show", "info-set", "info-delete",
                                             "info-default-card", "info-search", "info-reveal", "hub", "permissions-set",
                                             "instagram-session", "threads-session"])
     parser.add_argument("what", nargs="*", help="vault-set/vault-clear: card, profile or home; info-*: NAME [FIELD|on|off]")
     parser.add_argument("--write", action="store_true", help="youtube-login: also allow changes (playlists, "
-                        "subscriptions), each critical one still approved by you in Telegram")
+                        "subscriptions); google-login: calendar events, contacts, Sheets and Docs; each critical one "
+                        "still approved by you in Telegram")
     parser.add_argument("--resume", action="store_true", help="instagram-session/threads-session: use the session "
                         "again after confirming it's you in the app")
     parser.add_argument("--forget", action="store_true", help="instagram-session/threads-session: delete the saved "
@@ -2217,6 +2288,9 @@ def main(argv: list[str] | None = None) -> None:
         return
     if args.command == "youtube-login":
         asyncio.run(_youtube_login(home, args.write))
+        return
+    if args.command == "google-login":
+        asyncio.run(_google_login(home, args.write))
         return
     runner = {"serve": _serve, "gmail-login": _gmail_login, "wolt-login": _wolt_login, "check": _check}[args.command]
     asyncio.run(runner(home))

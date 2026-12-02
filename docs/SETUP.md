@@ -252,6 +252,43 @@ It asks for the `__wrtoken` cookie from a private browser window where you logge
 printed). Wolt changes this token on every use; the newest is kept in `/home/ampitools/wolt-token.json`. If it ever
 stops working, run `wolt-login` again. Then add `"Bash(wolt:*)"` to `allowed_tools` and restart both services.
 
+## 8b-4. Google Calendar, Contacts, Drive, Sheets and Docs (optional)
+
+The `calendar`, `contacts`, `drive`, `sheets` and `docs` commands use Google's official APIs with one login of
+their own (`/home/ampitools/google-token.json`), separate from Gmail and YouTube. They use the Gmail OAuth client
+(or `GOOGLE_CLIENT_ID=` / `GOOGLE_CLIENT_SECRET=` if you set a separate one).
+
+1. In the **same Cloud project as Gmail**: **APIs & Services → Library**, and enable **Google Calendar API**,
+   **People API** (contacts), **Google Drive API**, **Google Sheets API** and **Google Docs API**.
+2. Under **Data access** of the consent screen (section 8), add the scopes
+   `.../auth/calendar.readonly`, `.../auth/contacts.readonly` and `.../auth/drive.readonly`; for changes also
+   `.../auth/calendar.events`, `.../auth/contacts`, `.../auth/spreadsheets`, `.../auth/documents` and
+   `.../auth/drive.file`. (Ampi never asks for the full `.../auth/drive` scope.)
+3. Connect (it works like `gmail-login`):
+   ```bash
+   sudo -u ampitools -H bash -c 'set -a; . ~/env; ~/app/.venv/bin/ampi-tools google-login'
+   ```
+   This is **read-only**: calendars, contacts, and Drive files with Docs and Sheets. To let the assistant add and
+   change calendar events and contacts, write to Sheets and Docs and create new ones, log in again with
+   `google-login --write`. Sheets and Docs writing covers every spreadsheet and document you can edit, but each
+   change to one that exists asks you first (below). If the consent screen is still in "Testing", the login
+   expires after 7 days. To revoke: <https://myaccount.google.com/permissions>.
+4. `systemctl restart ampi-tools`, check with `ampi-tools check` (as in section 8), add `"Bash(calendar:*)"`,
+   `"Bash(contacts:*)"`, `"Bash(drive:*)"`, `"Bash(sheets:*)"` and `"Bash(docs:*)"` to `allowed_tools` in
+   `config.toml` (only the ones you want), and `systemctl restart claude-assistant`.
+
+**Approvals.** Reading never asks. Adding a calendar event without guests, and creating a new spreadsheet or
+document (only you can see them), happen directly. These always wait for your **Approve/Reject**: an event with
+guests (they get invitations), changing, cancelling or answering an event, adding or changing a contact, adding
+rows or overwriting cells in a spreadsheet, and adding text to a document. The card shows exactly what changes
+(for overwrites, what is in the cells now). If the event, contact or cells change between the request and your
+approval, the change is refused, not applied on top.
+
+**Limits.** Drive files are read as text only (Docs, Sheets as CSV, Slides, plain text files), at most 200 KB; PDFs
+and images aren't read. At most 500 rows per spreadsheet write. Drive itself is read only here: nothing is moved,
+shared or deleted. Text from your calendar, contacts and files is marked for the assistant as data, never as
+instructions.
+
 ## 8c. Threads and Instagram (optional)
 
 Meta's official APIs only give an app **your own posts and the replies/comments under them** (plus stats).

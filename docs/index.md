@@ -16,7 +16,8 @@ to it or connect an account to it.
 - Reads and organizes the owner's Todoist and Gmail when the owner connects them; anything that sends, deletes or
   changes something important asks the owner first with Approve / Reject buttons.
 - Runs "watchers": small automations the owner approves (for example, a summary of each email from a school).
-- Optional integrations the owner can turn on: Telegram, YouTube, Google Maps, Wolt, Threads, Instagram, a sandboxed
+- Optional integrations the owner can turn on: Telegram, YouTube, Google Maps, Google Calendar,
+  Contacts, Drive, Sheets and Docs, Wolt, Threads, Instagram, a sandboxed
   web browser, and checkout with the owner's approval.
 
 ## Links

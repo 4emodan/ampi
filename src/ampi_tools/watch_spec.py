@@ -82,6 +82,18 @@ WRITE_OPS: dict[str, OpInfo] = {
     "youtube.remove": OpInfo("high", route=("playlist", "playlist_name")),
     "youtube.subscribe": OpInfo("high", route=("channel",)),
     "youtube.unsubscribe": OpInfo("high", route=("channel",)),
+    # Google: invitations and changes to events with guests email them (the guests are the route).
+    "calendar.add": OpInfo("medium", route=("attendees", "calendar")),
+    "calendar.change": OpInfo("medium", route=("attendees",), subject=("event",)),
+    "calendar.cancel": OpInfo("high", subject=("event",)),
+    "calendar.respond": OpInfo("medium", subject=("event",)),
+    "contacts.add": OpInfo("medium"),
+    "contacts.change": OpInfo("medium", subject=("contact",)),
+    "sheets.create": OpInfo("medium"),
+    "sheets.append": OpInfo("medium", subject=("spreadsheet", "range")),
+    "sheets.update": OpInfo("medium", subject=("spreadsheet", "range")),
+    "docs.create": OpInfo("medium"),
+    "docs.append": OpInfo("medium", subject=("doc",)),
     "threads.publish": OpInfo("high", route=("reply_to",)),
     "threads.delete": OpInfo("high", subject=("id",)),
     "threads.hide": OpInfo("medium", subject=("id",)),
@@ -171,7 +183,7 @@ TEST_STUB_OPS = frozenset({"igweb.inbox", "igweb.dm"})
 # A route that is variable on one of these makes the watcher high risk even when the op itself is medium.
 SENDS_OUT = frozenset({"telegram.send", "youtube.add", "todoist.add", "todoist.move", "todoist.add_section",
                        "wolt.basket", "wolt.basket_replace", "device.open", "device.tap", "device.press", "device.type",
-                       "device.swipe"})
+                       "device.swipe", "calendar.add", "calendar.change"})
 
 
 def is_write(op: str) -> bool:
