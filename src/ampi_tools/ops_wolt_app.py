@@ -4,11 +4,13 @@ Search, menus and filling a basket go through wolt.com's API (ops_wolt.py). The 
 on Ampi's phone, signed in to the owner's account:
 
 - `wolt.app_checkout`: opens the venue in the app, its saved cart, then checkout, and reads what Wolt shows there
-  (items, delivery address, card, fees, total). It only opens screens: it never changes the cart, the address or the
-  payment, and never presses Place order.
-- `wolt.app_order`: presses **Place order**. Always asks the owner, with the checkout as it was read; right before the
-  press it goes to checkout again and reads it, and presses only if items, address, card and total are exactly what
-  the owner approved. One press; whatever Wolt shows next is reported, never answered.
+  (items, delivery or pickup, address, time, payment, fees, total). Asked to, it first picks there: delivery or
+  pickup, one of the owner's saved addresses, a scheduled time, one of their saved payment methods, and one of Wolt's
+  tip buttons. It never changes the cart, never adds an address or a card, and never presses Place/Schedule order.
+- `wolt.app_order`: presses **Place order** (**Schedule order** for a scheduled time). Always asks the owner, with the
+  checkout as it was read; right before the press it goes to checkout again, makes the same picks, reads it, and
+  presses only if items, address, time, payment and total are exactly what the owner approved. One press; whatever
+  Wolt shows next is reported, never answered.
 
 Both are for the owner's own chat only, and follow the owner's [device] mode for the Wolt app: off or read refuses
 them. Screens are recognised by the app's element ids and texts (Wolt 26.47, English); anything else stops the
@@ -23,7 +25,7 @@ import time
 from typing import Any
 
 from . import ops_device as dev
-from .ops import OPS, PRE_RESOLVE, Op, Result, Services, need
+from .ops import FIELDS, OPS, PRE_RESOLVE, Op, Result, Services, _choice, _text, need
 from .todoist import ToolError
 from .wolt import money, one_line, share_url, slug
 
@@ -32,7 +34,18 @@ OPS_HERE = ("wolt.app_checkout", "wolt.app_order")
 STEPS_WAIT = 25  # seconds for the app to get from the venue link to checkout
 SCROLLS = 8  # at most this many swipes to read a cart or a checkout
 PLACE = "Place order"
+SCHEDULE_ORDER = "Schedule order"  # the same button, when a time is scheduled
+ORDER_BUTTONS = (PLACE, SCHEDULE_ORDER)
+NO_ADDRESS = "Please add a delivery address"
+BOTTOM = ORDER_BUTTONS + ("Continue", NO_ADDRESS)  # the bar at the bottom of checkout: nothing under it is pressed
+MORE_ADDRESSES = "Choose another address"  # (the "Location" sheet, from the address at checkout)
+DELIVERY_MARKS = ("Leave order at the door", "Send as a gift", NO_ADDRESS)
 STOP_AFTER_ADDRESS = ("Leave order at the door", "Send as a gift", "When?", "Add a message for the courier")
+TIP_RE = re.compile(r"^(?:(\d{1,2})\s?%|€?\s?(\d{1,2})(?:[.,](\d{1,2}))?\s?€?)$")
+WHEN_RE = re.compile(r"^(?:(today|tomorrow)\s+)?([01]?\d|2[0-3])[:.]([0-5]\d)$", re.I)
+HHMM_RE = re.compile(r"^\d\d:\d\d$")
+CORPORATE = ("corporate", "company", "work", "business", "employer")  # a company's budget, under its company's name
+NOT_COMPANY = ("Credit and debit cards", "Other methods")
 MONEY_RE = re.compile(r"(?<![\d.,])(\d{1,5}(?:[.,]\d{3})*)[.,](\d{2})(?![\d])")
 CARD_RE = re.compile(r"\*{4}\s?(\d{4})")
 CHARGED_RE = re.compile(r"^Will be charged for (.+)$")
@@ -55,9 +68,21 @@ def _label(n: dict) -> str:
 
 
 def wolt_nodes(layout: dict) -> list[dict]:
-    """Wolt's own elements, in the order the screen lists them (nothing of other windows)."""
+    """Wolt's own elements, in the order the screen lists them (nothing of other windows, nor Wolt's in-app
+    notifications sliding over the top, "The staff has seen your order", nor the bubble it floats for an order on its
+    way, "13:00": they are never read as the screen's, nor pressed)."""
     wins = {w.get("i") for w in layout.get("windows") or [] if w.get("app") == WOLT}
-    return [n for n in layout.get("nodes") or [] if n.get("w") in wins]
+    nodes, bubble = [], set()
+    for n in layout.get("nodes") or []:
+        if n.get("w") not in wins:
+            continue
+        if _rid(n) == "bubblesLayout" or n.get("p") in bubble:  # the bubble Wolt floats for an order on its way
+            bubble.add(n.get("i"))
+            continue
+        nodes.append(n)
+    notes = [n["b"] for n in nodes if _rid(n) == "InAppNotification" and n.get("b")]
+    inside = (lambda n, b: b[0] <= n["b"][0] and n["b"][2] <= b[2] and b[1] <= n["b"][1] and n["b"][3] <= b[3])
+    return [n for n in nodes if not any(inside(n, b) for b in notes)]
 
 
 def _with(nodes: list[dict], text: str) -> list[dict]:
@@ -145,46 +170,66 @@ def checkout_part(layout: dict, acc: dict) -> None:
     width = max([(w.get("b") or [0, 0, 1080, 0])[2] for w in layout.get("windows") or []] + [1080])
     acc.setdefault("venue", title(layout))
     texts = [(str(n.get("text") or "").strip(), n) for n in nodes if _visible(n)]
-    if "address" not in acc:
-        after = next((i for i, (t, _) in enumerate(texts) if t == "Pickup"), None)
-        if after is not None:
-            addr = []
-            for t, _ in texts[after + 1:]:
-                if t in STOP_AFTER_ADDRESS:
-                    break
-                if t:
-                    addr.append(one_line(t, 120))
-            if addr:
-                acc["address"] = addr[:4]
-    for t, _ in texts:
+    if "Pickup" in [t for t, _ in texts] and "method" not in acc:  # the top of checkout: Delivery | Pickup
+        acc["method"] = "delivery" if {t for t, _ in texts} & set(DELIVERY_MARKS) else "pickup"
+        if address_lines(layout):
+            acc["address"] = address_lines(layout)
+    for i, (t, _) in enumerate(texts):
         m = CARD_RE.search(t)
         if m and "card" not in acc:
             acc["card"] = m.group(1)
         m = CHARGED_RE.match(t)
         if m and "charged" not in acc:
             acc["charged"] = cents(m.group(1))
+            if i:
+                acc["payment"] = one_line(texts[i - 1][0], 120)  # the payment method's line, right above
+        if t == "Schedule" and i + 1 < len(texts) and "when" not in acc:
+            nxt = texts[i + 1][0]
+            acc["when"] = "as soon as possible" if nxt.startswith("Choose a") else one_line(nxt, 40)
     for k, v in rows(nodes, width).items():
         acc.setdefault("rows", {}).setdefault(k, v)
-    buttons = [t for t, _ in texts if t in (PLACE, "Continue")]
+    buttons = [t for t, _ in texts if t in BOTTOM]
     if buttons:
-        acc["button"] = PLACE if PLACE in buttons else buttons[0]
+        acc["button"] = next((b for b in ORDER_BUTTONS if b in buttons), buttons[-1])
+
+
+def address_lines(layout: dict) -> list[str]:
+    """The delivery address checkout shows under Delivery | Pickup ("Work • Street 1", details…); [] when none."""
+    texts = [str(n.get("text") or "").strip() for n in wolt_nodes(layout) if _visible(n)]
+    if "Pickup" not in texts:
+        return []
+    addr = []
+    for t in texts[texts.index("Pickup") + 1:]:
+        if t in STOP_AFTER_ADDRESS or t == NO_ADDRESS:
+            break
+        if t:
+            addr.append(one_line(t, 120))
+    return addr[:4]
 
 
 def fingerprint(r: dict) -> dict:
     """What must not change between the owner's approval and the press."""
     return {"venue": r.get("venue"), "lines": [(ln["count"], ln["name"], ln["options"], ln["price"]) for ln in r["lines"]],
-            "address": r.get("address"), "card": r.get("card"), "total": r.get("total")}
+            "method": r.get("method"), "address": r.get("address"), "when": r.get("when"), "payment": r.get("payment"),
+            "card": r.get("card"), "total": r.get("total"), "button": r.get("button")}
 
 
 def summary_text(r: dict) -> str:
     out = [f"Wolt order at {r['venue']} (Ampi's phone, the owner's account):"]
     out += [f"  {ln['count']}× {ln['name']}" + (f" ({ln['options']})" if ln["options"] else "") +
             (f": {money(ln['price'])}" if ln["price"] is not None else "") for ln in r["lines"]]
-    out.append("  Deliver to: " + (" / ".join(r["address"]) if r.get("address") else "(pickup or not shown)"))
+    if r.get("method") == "pickup":
+        out.append("  Pickup at the venue")
+    else:
+        out.append("  Deliver to: " + (" / ".join(r["address"]) if r.get("address") else "(not shown)"))
+    if r.get("when"):
+        out.append(f"  When: {r['when']}")
     for k, v in (r.get("rows") or {}).items():
         if k != "Total":
             out.append(f"  {k}: {money(v)}")
-    out.append(f"  TOTAL: {money(r['total'])}" + (f", charged to the card ending {r['card']}" if r.get("card") else ""))
+    paid = (f", charged to the card ending {r['card']}" if r.get("card") else
+            f", paid with {r['payment']}" if r.get("payment") else "")
+    out.append(f"  TOTAL: {money(r['total'])}{paid}")
     return "\n".join(out)
 
 
@@ -201,6 +246,10 @@ class Moving(ToolError):
 
 
 async def screen(s: Services) -> dict:
+    # The phone's screen turns off 30 s after the last touch, and Ampi Device's presses don't count as touches: a
+    # checkout with picks takes longer. So every read wakes it first (nothing happens when it is on); a press made
+    # just as it went off is refused by the phone (it isn't Wolt there) and read again.
+    await dev.side(s).client.call({"cmd": "wake"})
     return await dev._guard(s, acts=True, reading=True)
 
 
@@ -211,23 +260,68 @@ async def press(s: Services, layout: dict, text: str, lowest: bool = False) -> N
         raise ToolError(f"“{text}” isn't on Wolt's screen now; " + what_is_there(layout))
     if len(hits) > 1 and not lowest:
         raise ToolError(f"{len(hits)} elements say “{text}” on Wolt's screen; nothing was pressed")
-    n = max(hits, key=lambda n: n["b"][1])
-    x, y = dev._center(n)
+    await press_node(s, max(hits, key=lambda n: n["b"][1]), layout)
+
+
+def _named_at(layout: dict, w: Any, x: int, y: int) -> dict | None:
+    """What the phone names at a point: the smallest labelled element there (as Ampi Device's `at`). Wolt keeps
+    checkout's elements under its sheets, so under a sheet's row that can be checkout's text, not the row."""
+    best: dict | None = None
+    for n in layout.get("nodes") or []:
+        b = n.get("b") or [0, 0, 0, 0]
+        if n.get("w") == w and _label(n) and b[0] <= x < b[2] and b[1] <= y < b[3]:
+            if best is None or (b[2] - b[0]) * (b[3] - b[1]) < (best["b"][2] - best["b"][0]) * (best["b"][3] - best["b"][1]):
+                best = n
+    return best
+
+
+def aim(layout: dict | None, n: dict) -> tuple[int, int]:
+    """A point of `n` where the phone names `n` itself (its middle when nothing smaller covers it)."""
+    if layout is None:
+        return dev._center(n)
+    b = n["b"]
+    pts = [dev._center(n)] + [(b[0] + (b[2] - b[0]) * (2 * i + 1) // 20, b[1] + (b[3] - b[1]) * (2 * j + 1) // 10)
+                              for j in range(5) for i in range(10)]
+    for x, y in pts:
+        if _named_at(layout, n.get("w"), x, y) is n:
+            return x, y
+    raise Moving(f"“{_label(n)}” is covered on Wolt's screen; nothing was pressed")
+
+
+async def press_node(s: Services, n: dict, layout: dict | None = None) -> None:
+    """Presses that element of Wolt's, after checking on the phone that it is still what is at that point."""
+    text = _label(n)
+    x, y = aim(layout, n)
     at = await dev._at(s, x, y)
-    if at.get("app") != WOLT or at.get("label") != text:
+    if at.get("app") != WOLT or str(at.get("label") or "").strip() != text:
         raise Moving("Wolt's screen changed while it was read; nothing was pressed")
     await dev._act(s, {"app": WOLT}, {"cmd": "tap", "x": x, "y": y, "expect": text, "long": False})
 
 
-async def scroll(s: Services, layout: dict) -> None:
-    """One swipe up in the middle of Wolt's screen (never at the edges: those are the system's gestures)."""
+async def scroll(s: Services, layout: dict, up: bool = False) -> None:
+    """One swipe in the middle of Wolt's screen (never at the edges: those are the system's gestures); `up` goes back
+    towards the top."""
     h = dev._height(layout)
-    x, y = 540, int(h * 0.68)
+    x, y, y2 = 540, int(h * 0.68), int(h * 0.3)
+    if up:
+        y, y2 = y2, y
     at = await dev._at(s, x, y)
     if at.get("app") != WOLT:
         raise ToolError("something other than Wolt is on the phone's screen now; stopped")
-    await dev._act(s, {"app": WOLT}, {"cmd": "swipe", "x": x, "y": y, "x2": x, "y2": int(h * 0.3), "ms": 450})
+    await dev._act(s, {"app": WOLT}, {"cmd": "swipe", "x": x, "y": y, "x2": x, "y2": y2, "ms": 450})
     await asyncio.sleep(0.8)
+
+
+async def settle(s: Services, ok, what: str) -> dict:
+    """Reads the screen until `ok(layout)` (a sheet sliding in or out, a choice being saved)."""
+    deadline = time.monotonic() + STEPS_WAIT
+    while True:
+        await asyncio.sleep(1.0)
+        layout = await screen(s)
+        if ok(layout):
+            return layout
+        if time.monotonic() >= deadline:
+            raise ToolError(f"Wolt didn't show {what}; " + what_is_there(layout))
 
 
 async def venue_link(s: Services, venue: str) -> tuple[str, str]:
@@ -247,9 +341,10 @@ def same_name(a: str, b: str) -> bool:
     return bool(a and b) and (norm(a) == norm(b) or norm(a).startswith(norm(b)) or norm(b).startswith(norm(a)))
 
 
-async def to_checkout(s: Services, venue: str) -> dict:
-    """From the venue's link to its checkout, through the cart saved in the owner's account. Returns what was read:
-    venue, lines (from the cart), address, card, rows, total, button."""
+async def to_checkout(s: Services, venue: str, picks: dict | None = None) -> dict:
+    """From the venue's link to its checkout, through the cart saved in the owner's account; makes the `picks` there
+    (see choices()). Returns what was read: venue, lines (from the cart), method, address, when, payment, card, rows,
+    total, button."""
     url, name = await venue_link(s, venue)
     woke = await dev.side(s).client.call({"cmd": "wake"})  # (the screen turns off after a while: nothing to read then)
     if not woke.get("screen_on", True):
@@ -258,14 +353,15 @@ async def to_checkout(s: Services, venue: str) -> dict:
     lines: list[dict] | None = None
     deadline = time.monotonic() + STEPS_WAIT
     pressed: set[str] = set()
+    dialogs = 0
     while True:
         await asyncio.sleep(1.0)
         layout = await screen(s)
         k = kind(layout)
         try:
-            if k == "dialog" and "dialog" not in pressed:  # "You've got a cart saved for this venue": continue it
-                await press(s, layout, "Continue order")
-                pressed.add("dialog")
+            if k == "dialog" and dialogs < 3:  # "You've got a cart saved for this venue": continue it
+                await press(s, layout, "Continue order")  # (again if a press landed while it was still opening)
+                dialogs += 1
                 continue
             if k == "venue" and "View order" in {_label(n) for n in wolt_nodes(layout)} and "view" not in pressed:
                 if not same_name(title(layout), name):
@@ -294,7 +390,8 @@ async def to_checkout(s: Services, venue: str) -> dict:
                 raise ToolError("Wolt went to checkout before its cart could be read; stopped")
             if not same_name(title(layout), name):
                 raise ToolError(f"the checkout open in Wolt is {title(layout) or '?'}'s, not {name}; stopped")
-            return {**await read_checkout(s, layout), "lines": lines, "venue": name}
+            layout = await pick(s, layout, picks or {})
+            return {**await read_checkout(s, await top(s, layout)), "lines": lines, "venue": name}
         elif k == "signin":
             raise ToolError("the Wolt app on Ampi's phone isn't signed in; the owner signs it in (email link)")
         elif time.monotonic() >= deadline:
@@ -330,12 +427,387 @@ async def read_checkout(s: Services, layout: dict) -> dict:
         if kind(layout) != "checkout":
             raise ToolError("Wolt left checkout while it was read; " + what_is_there(layout))
     rows_ = acc.get("rows") or {}
-    if "Total" not in rows_ or acc.get("button") != PLACE:
+    if acc.get("method") == "delivery" and not acc.get("address"):
+        raise ToolError("Wolt's checkout has no delivery address chosen; pick a saved one (--address) or pickup")
+    if "Total" not in rows_ or acc.get("button") not in ORDER_BUTTONS:
         raise ToolError("couldn't read Wolt's checkout to its end (total and Place order); check it on the phone")
     total = rows_["Total"]
     if acc.get("charged") is not None and acc["charged"] != total:
         raise ToolError(f"Wolt shows two totals ({money(total)} and {money(acc['charged'])}); check it on the phone")
-    return {"address": acc.get("address"), "card": acc.get("card"), "rows": rows_, "total": total, "venue": acc.get("venue")}
+    return {"method": acc.get("method"), "address": acc.get("address"), "when": acc.get("when"),
+            "payment": acc.get("payment"), "card": acc.get("card"), "rows": rows_, "total": total,
+            "button": acc["button"], "venue": acc.get("venue")}
+
+
+# --- picks at checkout -------------------------------------------------------------------------------------------
+
+def choices(a: dict) -> dict:
+    """The picks asked for: method (delivery/pickup), address (words of a saved address or its label: "work"),
+    when ([day, "HH:MM"]), pay (words of a saved payment method), tip (cents or "N%": one of Wolt's buttons)."""
+    out: dict[str, Any] = {}
+    m = a.get("method")
+    if m:
+        if m not in ("delivery", "pickup"):
+            raise ToolError("method is delivery or pickup")
+        out["method"] = m
+    if a.get("address"):
+        if out.get("method") == "pickup":
+            raise ToolError("an address is for delivery, not pickup")
+        out["address"] = one_line(a["address"], 80)
+    if a.get("when"):
+        w = WHEN_RE.match(str(a["when"]).strip())
+        if not w:
+            raise ToolError("--at takes HH:MM, today or `tomorrow HH:MM`")
+        out["when"] = [(w.group(1) or "today").capitalize(), f"{int(w.group(2)):02d}:{w.group(3)}"]
+    if a.get("pay"):
+        out["pay"] = one_line(a["pay"], 80)
+    if a.get("tip") not in (None, ""):
+        m_ = TIP_RE.match(str(a["tip"]).strip())
+        if not m_:
+            raise ToolError("the tip is one of Wolt's tip buttons, as an amount (0, 1, 1.50) or a percentage (10%)")
+        out["tip"] = f"{int(m_.group(1))}%" if m_.group(1) else \
+            int(m_.group(2)) * 100 + int((m_.group(3) or "0").ljust(2, "0"))
+    return out
+
+
+def _words(q: str, text: str) -> bool:
+    return bool(re.search(r"(?<!\w)" + re.escape(q.strip()) + r"(?!\w)", text, re.I))
+
+
+def _texts(layout: dict) -> set[str]:
+    return {_label(n) for n in wolt_nodes(layout) if _visible(n)}
+
+
+def _bar_top(layout: dict) -> int:
+    ys = [n["b"][1] for n in wolt_nodes(layout) if _label(n) in BOTTOM and _visible(n)]
+    return min(ys) - 60 if ys else int(dev._height(layout) * 0.88)
+
+
+def _pressable(layout: dict, n: dict | None) -> bool:
+    """On screen, below Wolt's header and above the bottom bar (a press there would hit the bar)."""
+    return bool(n) and _visible(n) and n["b"][1] > 280 and n["b"][3] < _bar_top(layout)
+
+
+def sheet(layout: dict) -> list[dict]:
+    """The elements of a sheet over checkout (Wolt lists them before checkout's own, which start at its Back)."""
+    nodes = wolt_nodes(layout)
+    cut = next((i for i, n in enumerate(nodes) if _rid(n) == "startIconWidget"), len(nodes))
+    return nodes[:cut]
+
+
+def _picked(nodes: list[dict], n: dict) -> bool:
+    """A choice is picked when the clickable box around its text is checked (Wolt's tip, day and time buttons)."""
+    x, y = dev._center(n)
+    return any("X" in (b.get("f") or "") and b["b"][0] <= x < b["b"][2] and b["b"][1] <= y < b["b"][3]
+               for b in nodes if b is not n)
+
+
+def _row(nodes: list[dict], n: dict) -> dict | None:
+    """The full-width clickable row holding `n` (a saved address, a payment method): its texts start at the left
+    (not, say, the time badge Wolt floats at the right for an order on its way)."""
+    if n["b"][0] > 400:
+        return None
+    x, y = dev._center(n)
+    rows = [b for b in nodes if "c" in (b.get("f") or "") and b["b"][2] - b["b"][0] >= 900
+            and b["b"][0] <= x < b["b"][2] and b["b"][1] <= y < b["b"][3]]
+    return min(rows, key=lambda b: b["b"][3] - b["b"][1]) if rows else None
+
+
+async def top(s: Services, layout: dict) -> dict:
+    """Back to the top of checkout (Delivery | Pickup in view)."""
+    for _ in range(SCROLLS):
+        if "Pickup" in _texts(layout):
+            return layout
+        await scroll(s, layout, up=True)
+        layout = await screen(s)
+        if kind(layout) != "checkout":
+            raise ToolError("Wolt left checkout; " + what_is_there(layout))
+    raise ToolError("couldn't get back to the top of Wolt's checkout")
+
+
+async def reach(s: Services, layout: dict, find, what: str) -> tuple[dict, dict]:
+    """Scrolls checkout down from its top until find(layout) gives an element that can be pressed."""
+    layout = await top(s, layout)
+    for _ in range(SCROLLS + 1):
+        n = find(layout)
+        if _pressable(layout, n):
+            return layout, n
+        if "Total" in _texts(layout) and n is None:
+            break
+        await scroll(s, layout)
+        layout = await screen(s)
+        if kind(layout) != "checkout":
+            raise ToolError("Wolt left checkout; " + what_is_there(layout))
+    raise ToolError(f"{what} isn't on Wolt's checkout; " + what_is_there(layout))
+
+
+def _labelled(text: str):
+    return lambda layout: next((n for n in wolt_nodes(layout) if _label(n) == text and _visible(n)), None)
+
+
+def _in_sheet(text: str):
+    return lambda layout: next((n for n in sheet(layout) if _label(n) == text and _visible(n)), None)
+
+
+def _same(n: dict):
+    """That element again, in a later read of a screen that doesn't scroll (its text, at the same height)."""
+    return lambda layout: next((x for x in wolt_nodes(layout) if _label(x) == _label(n) and _visible(x)
+                                and abs(x["b"][1] - n["b"][1]) < 8), None)
+
+
+def _can_press(find):
+    return lambda layout: (lambda n: n if _pressable(layout, n) else None)(find(layout))
+
+
+async def tap(s: Services, find, what: str) -> None:
+    """Presses what find(layout) gives, reading the screen again while it is still moving (a sheet sliding in, a
+    list settling); nothing is pressed while it moves."""
+    deadline = time.monotonic() + STEPS_WAIT
+    while True:
+        layout = await screen(s)
+        n = find(layout)
+        if n is not None:
+            try:
+                await press_node(s, n, layout)
+                return
+            except Moving:
+                if time.monotonic() >= deadline:
+                    raise
+        elif time.monotonic() >= deadline:
+            raise ToolError(f"{what} isn't on Wolt's screen; " + what_is_there(layout))
+        await asyncio.sleep(0.7)
+
+
+async def pick(s: Services, layout: dict, picks: dict) -> dict:
+    """Makes the picks at checkout, top to bottom; each is checked on screen after it's made, and skipped when
+    checkout already shows it."""
+    if picks.get("method"):
+        layout = await pick_method(s, layout, picks["method"])
+    if picks.get("address"):
+        layout = await pick_address(s, layout, picks["address"])
+    if picks.get("when"):
+        layout = await pick_when(s, layout, *picks["when"])
+    if picks.get("pay"):
+        layout = await pick_payment(s, layout, picks["pay"])
+    if picks.get("tip") is not None:
+        layout = await pick_tip(s, layout, picks["tip"])
+    return layout
+
+
+def _method(layout: dict) -> str:
+    return "delivery" if _texts(layout) & set(DELIVERY_MARKS) else "pickup"
+
+
+async def pick_method(s: Services, layout: dict, method: str) -> dict:
+    layout = await top(s, layout)
+    if _method(layout) == method:
+        return layout
+    tab = "Delivery" if method == "delivery" else "Pickup"
+    await tap(s, _labelled(tab), tab)
+    return await settle(s, lambda l: kind(l) == "checkout" and "Pickup" in _texts(l) and _method(l) == method,
+                        f"{method} picked")
+
+
+async def pick_address(s: Services, layout: dict, q: str) -> dict:
+    """One of the owner's saved addresses: the one whose lines have those words, as Wolt's address list or checkout
+    shows them (a label like Work shows only at checkout, so each saved address may be tried in turn)."""
+    layout = await top(s, layout)
+    tried: set[tuple] = set()
+    for _ in range(SCROLLS):
+        lines = address_lines(layout)
+        if lines and _words(q, " / ".join(lines)):
+            return layout
+        def opener(l):
+            first = address_lines(l)
+            return _labelled(first[0] if first else NO_ADDRESS)(l)
+
+        await tap(s, opener, "The checkout's address")
+        listing = await settle(s, lambda l: {"Saved addresses", MORE_ADDRESSES} & _texts(l), "the saved addresses")
+        if "Saved addresses" not in _texts(listing):  # a short "Location" sheet of recent ones first
+            await tap(s, _labelled(MORE_ADDRESSES), MORE_ADDRESSES)
+            listing = await settle(s, lambda l: "Saved addresses" in _texts(l), "the saved addresses")
+        nodes = wolt_nodes(listing)
+        saved: list[tuple[tuple, dict]] = []
+        for n in nodes:
+            row = _row(nodes, n)
+            if row is None or not str(n.get("text") or "").strip() or _label(n) == "Add new address":
+                continue
+            words = tuple(_label(t) for t in nodes if str(t.get("text") or "").strip() and _row(nodes, t) is row)
+            if not any(k == words for k, _ in saved):
+                saved.append((words, n))
+        named = [x for x in saved if _words(q, " / ".join(x[0]))]
+        left = [x for x in (named or saved) if x[0] not in tried]
+        if not left:
+            await dev._act(s, {"app": WOLT}, {"cmd": "key", "key": "back"})
+            raise ToolError(f"none of the owner's saved addresses in Wolt is “{q}” (they are: "
+                            + "; ".join(" / ".join(k) for k, _ in saved) + "); nothing new is added")
+        words, n = left[0]
+        tried.add(words)
+        await tap(s, _same(n), " / ".join(words))
+        layout = await settle(s, lambda l: kind(l) == "checkout" and "Pickup" in _texts(l), "checkout again")
+    raise ToolError(f"couldn't pick the address “{q}” in Wolt")
+
+
+async def pick_when(s: Services, layout: dict, day: str, hhmm: str) -> dict:
+    """Schedule: that day (Today/Tomorrow) and time, from Wolt's list of times (tapping a time moves the list)."""
+    def shown(l):
+        t = [str(n.get("text") or "").strip() for n in wolt_nodes(l) if _visible(n)]
+        i = t.index("Schedule") if "Schedule" in t else -1
+        return t[i + 1] if 0 <= i < len(t) - 1 else ""
+
+    def done(l):
+        return day.casefold() in shown(l).casefold() and hhmm in shown(l)
+
+    layout, n = await reach(s, layout, _labelled("Schedule"), "Schedule")
+    if done(layout):
+        return layout
+    await tap(s, _can_press(_labelled("Schedule")), "Schedule")
+    sh = await settle(s, lambda l: "Confirm" in {_label(x) for x in sheet(l)}, "the schedule")
+    d = next((x for x in sheet(sh) if _label(x) == day and _visible(x)), None)
+    if d is None:
+        raise ToolError(f"Wolt doesn't offer {day.lower()} for this order")
+    if not _picked(sheet(sh), d):
+        await tap(s, _in_sheet(day), day)
+        sh = await settle(s, lambda l: "Confirm" in {_label(x) for x in sheet(l)}, "the schedule")
+    for _ in range(60):
+        nodes = sheet(sh)
+        times = [x for x in nodes if HHMM_RE.match(_label(x)) and _visible(x) and x["b"][0] >= 500]
+        if not times:
+            raise ToolError("Wolt's schedule shows no times; " + what_is_there(sh))
+        hit = next((x for x in times if _label(x) == hhmm), None)
+        if hit is not None and _picked(nodes, hit):
+            break
+        labels = sorted(_label(x) for x in times)
+        if hit is None and labels[0] < hhmm < labels[-1]:
+            raise ToolError(f"Wolt has no {hhmm} {day.lower()} (it shows {', '.join(labels)})")
+        step = hit or next(x for x in times if _label(x) == (labels[-1] if hhmm > labels[-1] else labels[0]))
+        if hit is None and _picked(nodes, step):
+            raise ToolError(f"Wolt's times {day.lower()} end at {_label(step)}; {hhmm} isn't offered")
+        await tap(s, _in_sheet(_label(step)), _label(step))
+        sh = await settle(s, lambda l: "Confirm" in {_label(x) for x in sheet(l)}, "the schedule")
+    else:
+        raise ToolError(f"couldn't reach {hhmm} in Wolt's schedule")
+    await tap(s, _in_sheet("Confirm"), "Confirm")
+    layout = await settle(s, lambda l: "Confirm" not in {_label(x) for x in sheet(l)} and kind(l) == "checkout",
+                          "checkout again")
+    layout, _ = await reach(s, layout, _labelled("Schedule"), "Schedule")
+    if not done(layout):
+        raise ToolError(f"Wolt's checkout shows “{shown(layout)}”, not {day} {hhmm}; nothing is ordered")
+    return layout
+
+
+def _payment_line(layout: dict) -> dict | None:
+    nodes = [n for n in wolt_nodes(layout) if _visible(n) and str(n.get("text") or "").strip()]
+    i = next((i for i, n in enumerate(nodes) if CHARGED_RE.match(str(n["text"]).strip())), 0)
+    return nodes[i - 1] if i else None
+
+
+def payment_rows(nodes: list[dict]) -> list[dict]:
+    """Wolt's payment methods sheet: each method's texts, its first text's element, and the heading it is under
+    (Credit and debit cards, a company's name, Other methods)."""
+    out: list[dict] = []
+    by_row: dict[int, dict] = {}
+    heading = ""
+    for x in nodes:
+        t = _label(x) if str(x.get("text") or "").strip() else ""
+        if not t:
+            continue
+        r = _row(nodes, x)
+        if r is None:
+            if t != "Payment methods":
+                heading = t
+            continue
+        if id(r) not in by_row:
+            by_row[id(r)] = {"node": x, "texts": [], "heading": heading}
+            out.append(by_row[id(r)])
+        by_row[id(r)]["texts"].append(t)
+    return [r for r in out if "Add new card" not in r["texts"]]
+
+
+def _pays_with(q: str, r: dict) -> bool:
+    if q.strip().casefold() in CORPORATE:
+        return bool(r["heading"]) and r["heading"] not in NOT_COMPANY
+    return _words(q, " ".join([r["heading"], *r["texts"]]))
+
+
+async def pick_payment(s: Services, layout: dict, q: str) -> dict:
+    """One of the owner's saved payment methods, by words of its name or its company's ("corporate": the one
+    under a company's name). Never adds one."""
+    layout, n = await reach(s, layout, _payment_line, "The payment method")
+    if q.strip().casefold() not in CORPORATE and _words(q, _label(n)):
+        return layout
+    await tap(s, _can_press(_payment_line), "The payment method")
+    sh = await settle(s, lambda l: "Payment methods" in {_label(x) for x in sheet(l)}, "the payment methods")
+    methods = payment_rows(sheet(sh))
+    hits = [r for r in methods if _pays_with(q, r)]
+    if len(hits) != 1:
+        if "Close" in {_label(x) for x in sheet(sh)}:
+            await tap(s, _in_sheet("Close"), "Close")
+        raise ToolError(("several" if hits else "none") + f" of the owner's payment methods in Wolt match “{q}” ("
+                        + "; ".join(" ".join(r["texts"][:2]) for r in methods) + "); nothing was picked")
+    await tap(s, _in_sheet(_label(hits[0]["node"])), _label(hits[0]["node"]))
+    layout = await settle(s, lambda l: "Payment methods" not in {_label(x) for x in sheet(l)}
+                          and kind(l) == "checkout", "checkout again")
+    layout, n = await reach(s, layout, _payment_line, "The payment method")
+    name = _label(hits[0]["node"])
+    if name.casefold() not in _label(n).casefold() and not _words(q, _label(n)):
+        raise ToolError(f"Wolt's checkout shows “{_label(n)}” as payment, not {name}; nothing is ordered")
+    return layout
+
+
+def _tip_amount(t: str) -> int | None:
+    c = cents(t)
+    m = re.fullmatch(r"€\s?(\d{1,3})", t.strip())
+    return c if c is not None else int(m.group(1)) * 100 if m else None
+
+
+def tip_buttons(layout: dict) -> list[dict]:
+    """Wolt's tip buttons under "Add courier tip": fixed amounts ("€1", "€1,50") at some venues, percentages of the
+    order ("5%" over "1,70 €") at others. Each: its texts, the amount, the percentage, a text to press. Its custom
+    tip and "Save for future orders" aren't buttons here."""
+    nodes = wolt_nodes(layout)
+    labels = [_label(n) for n in nodes]
+    if "Add courier tip" not in labels:
+        return []
+    top = nodes[labels.index("Add courier tip")]["b"][3]
+    out = []
+    for box in nodes:
+        b = box["b"]
+        if "c" not in (box.get("f") or "") or b[1] < top or b[2] - b[0] > 400 or _rid(box) == "customTipButton":
+            continue
+        inner = [n for n in nodes if n is not box and str(n.get("text") or "").strip() and _visible(n)
+                 and b[0] <= dev._center(n)[0] < b[2] and b[1] <= dev._center(n)[1] < b[3]]
+        if not inner:
+            continue
+        texts = [_label(n) for n in inner]
+        pct = next((x for x in texts if re.fullmatch(r"\d{1,2}%", x)), None)
+        amount = next((a for a in (_tip_amount(x) for x in texts) if a is not None), None)
+        out.append({"texts": texts, "pct": pct, "amount": amount, "node": inner[0]})
+    return out
+
+
+def _tip_is(button: dict, tip: int | str) -> bool:
+    return button["pct"] == tip if isinstance(tip, str) else button["amount"] == tip
+
+
+async def pick_tip(s: Services, layout: dict, tip: int | str) -> dict:
+    """One of Wolt's tip buttons, by amount or percentage (never a custom tip, never "Save for future orders")."""
+    shown = (tip if isinstance(tip, str) else money(tip))
+
+    def find(l):
+        buttons = tip_buttons(l)
+        hit = next((b["node"] for b in buttons if _tip_is(b, tip)), None)
+        if hit is None and buttons and all(_pressable(l, b["node"]) for b in buttons):
+            raise ToolError(f"Wolt has no {shown} tip button here (it has: "
+                            + ", ".join(" ".join(b["texts"]) for b in buttons) + "); a custom tip isn't supported")
+        return hit
+
+    layout, n = await reach(s, layout, find, f"The {shown} tip")
+    if _picked(wolt_nodes(layout), n):
+        return layout
+    await tap(s, _can_press(find), shown)
+    return await settle(s, lambda l: (lambda m: m is not None and _picked(wolt_nodes(l), m))(find(l)),
+                        f"the {shown} tip picked")
 
 
 # --- the operations ---------------------------------------------------------------------------------------------
@@ -353,19 +825,36 @@ def check(s: Services, ops: list[dict], origin: str) -> None:
     allowed(s)
 
 
+def _again(venue: str, picks: dict) -> str:
+    out = ["wolt app-order", slug(venue)]
+    if picks.get("method"):
+        out.append("--" + picks["method"])
+    if picks.get("address"):
+        out.append(f"--address '{picks['address']}'")
+    if picks.get("when"):
+        out.append("--at '" + ("tomorrow " if picks["when"][0] == "Tomorrow" else "") + picks["when"][1] + "'")
+    if picks.get("pay"):
+        out.append(f"--pay '{picks['pay']}'")
+    if picks.get("tip") is not None:
+        out.append("--tip " + (picks["tip"] if isinstance(picks["tip"], str) else f"{picks['tip'] / 100:g}"))
+    return " ".join(out)
+
+
 async def app_checkout(s: Services, a: dict) -> Result:
     (venue,) = need(a, "venue")
+    picks = choices(a)
     allowed(s)
-    r = await to_checkout(s, venue)
+    r = await to_checkout(s, venue, picks)
     return (summary_text(r) + "\nThis is Wolt's checkout on Ampi's phone, read just now; nothing was ordered. To order it "
-            "exactly like this: `wolt app-order " + slug(venue) + "` (asks the owner).")
+            f"exactly like this: `{_again(venue, picks)}` (asks the owner).")
 
 
 async def resolve_order(s: Services, a: dict) -> dict:
     (venue,) = need(a, "venue")
+    picks = choices(a)
     allowed(s)
-    r = await to_checkout(s, venue)
-    return {"resolved": {**r, "slug": slug(venue)}}
+    r = await to_checkout(s, venue, picks)
+    return {"resolved": {**r, "slug": slug(venue), "picks": picks}}
 
 
 async def app_order(s: Services, a: dict) -> Result:
@@ -373,14 +862,15 @@ async def app_order(s: Services, a: dict) -> Result:
     if not isinstance(want, dict):
         raise ToolError("internal: the checkout wasn't read first")
     allowed(s)  # again: the owner may have made Wolt stricter since approving
-    now = await to_checkout(s, want["slug"])
+    now = await to_checkout(s, want["slug"], want.get("picks") or {})
     if fingerprint(now) != fingerprint(want):
         raise ToolError("Wolt's checkout changed since the owner approved; nothing was ordered. It now shows:\n"
                         + summary_text(now))
+    button = want["button"]
     layout = await screen(s)
-    if kind(layout) != "checkout" or PLACE not in {_label(n) for n in wolt_nodes(layout)}:
-        raise ToolError("Place order isn't on Wolt's screen now; nothing was ordered (" + what_is_there(layout) + ")")
-    await press(s, layout, PLACE)
+    if kind(layout) != "checkout" or button not in {_label(n) for n in wolt_nodes(layout)}:
+        raise ToolError(f"{button} isn't on Wolt's screen now; nothing was ordered (" + what_is_there(layout) + ")")
+    await press(s, layout, button)
     deadline = time.monotonic() + STEPS_WAIT
     while True:
         await asyncio.sleep(1.5)
@@ -389,20 +879,22 @@ async def app_order(s: Services, a: dict) -> Result:
         except ToolError:
             layout = {}
         if layout and kind(layout) != "checkout":
-            return (f"Pressed Place order for {money(want['total'])} at {want['venue']}. Wolt now shows "
+            return (f"Pressed {button} for {money(want['total'])} at {want['venue']}. Wolt now shows "
                     + what_is_there(layout) + "\nIf that isn't the order's tracking screen, the owner checks Ampi's "
                     "phone: nothing more is pressed there.")
         if time.monotonic() >= deadline:
-            return (f"Pressed Place order for {money(want['total'])} at {want['venue']}, but Wolt still shows checkout "
+            return (f"Pressed {button} for {money(want['total'])} at {want['venue']}, but Wolt still shows checkout "
                     "after 25 s. The owner checks Ampi's phone (it isn't pressed again).")
 
 
 async def describe_order(s: Services, a: dict) -> str:
     r = a.get("resolved") or {}
-    return (summary_text(r) + "\nAmpi presses Place order in the Wolt app on her phone: the card is charged. Right "
-            "before, checkout is read again; if anything differs, nothing is ordered.")
+    return (summary_text(r) + f"\nAmpi presses {r.get('button') or PLACE} in the Wolt app on her phone: that payment "
+            "is charged. Right before, checkout is read again; if anything differs, nothing is ordered.")
 
 
+FIELDS.update({"method": _choice("delivery", "pickup"), "address": _text(80, True), "when": _text(20, True),
+               "pay": _text(80, True), "tip": lambda v: str(v)[:8]})
 OPS.update({
     "wolt.app_checkout": Op("wolt.app_checkout", False, app_checkout),
     "wolt.app_order": Op("wolt.app_order", True, app_order, describe_order, "PLACE WOLT ORDER"),

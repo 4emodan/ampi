@@ -186,21 +186,43 @@ The Wolt adapter mixes channels per feature: search, menus and filling a basket 
 (`ops_wolt.py`); checkout and ordering go through the official Wolt app on Ampi's phone, signed in to the owner's
 account (an email link, opened on that phone).
 
-- `wolt app-checkout SLUG` (`wolt.app_checkout`): opens the venue's wolt.com link in the app, continues the cart saved
-  there ("Continue order?", **View order**, **Continue**), and reads checkout to its end: the order lines (from the
-  cart), delivery address, card, each fee and the total. It only opens screens: it never changes the cart, the
-  address, tip or payment, and never presses **Place order**. No approval.
-- `wolt app-order SLUG` (`wolt.app_order`): always asks (even with Wolt on *full*; `ALWAYS_CRITICAL`), showing the
-  checkout as just read. After approval it goes to checkout again, reads it, and presses **Place order** once, only
-  if the lines, address, card and total are exactly what was approved; otherwise nothing is ordered and the new
-  checkout is shown. Whatever Wolt shows next (tracking, a card check) is reported, never answered.
+- `wolt app-checkout SLUG [picks]` (`wolt.app_checkout`): opens the venue's wolt.com link in the app, continues the
+  cart saved there ("Continue order?", **View order**, **Continue**), makes the picks asked for, and reads checkout to
+  its end: the order lines (from the cart), delivery or pickup, address, time, payment, each fee and the total. Never
+  presses **Place order** / **Schedule order**. No approval: picks change only what this checkout would order with.
+- Picks (each one checked on screen after it's made, and skipped when checkout already shows it):
+  - `--delivery` / `--pickup`: the Delivery | Pickup tabs at the top.
+  - `--address WORDS`: one of the owner's saved addresses (the address line at checkout opens a short "Location"
+    sheet; **Choose another address** opens them all). A label (Work, Home) shows only at checkout ("Work • …"),
+    not in the list, so when no saved address has those words each is tried in turn until checkout shows them.
+  - `--at HH:MM` / `--at 'tomorrow HH:MM'`: **Schedule**, the day, then the time: Wolt's list of times moves when a
+    time is tapped, so the last (or first) one shown is tapped until the time is there. Checkout then shows
+    "Today, 13:00" and its button becomes **Schedule order**.
+  - `--pay WORDS`: one of the saved payment methods (the line above "Will be charged for…" opens them). `corporate`
+    (company, work, business, employer) picks the one under a company's name, e.g. a company's lunch budget.
+  - `--tip 1.50` / `--tip 10%`: one of Wolt's tip buttons, which are fixed amounts at some venues (€0, €1, €1,50,
+    €2,50) and percentages of the order at others (0%, 5%, 10%, 15%). Never a custom tip, never "Save for future
+    orders".
+- `wolt app-order SLUG [picks]` (`wolt.app_order`): always asks (even with Wolt on *full*; `ALWAYS_CRITICAL`),
+  showing the checkout as just read. After approval it opens checkout again and makes the same picks (Wolt forgets a
+  scheduled time whenever checkout is reopened), reads it, and presses **Place order** (**Schedule order**) once,
+  only if the lines, delivery or pickup, address, time, payment, total and button are exactly what was approved;
+  otherwise nothing is ordered and the new checkout is shown. Whatever Wolt shows next is reported, never answered.
 - Both: the owner's own chat only (not watchers, groups or forwarded messages), one per request, and refused while the
-  Wolt app is *off* or *read* in `[device]`. The phone is woken first (its screen turns off after 30 s).
+  Wolt app is *off* or *read* in `[device]`.
 - Screens are recognised by Wolt's element ids and English texts (Wolt 26.47 on Android 17, mapped 2 Dec 2026).
   An unknown screen (an upsell sheet, a new layout) stops the step and says what is there; after a Wolt update, map
   it again with `device screen` and adjust `kind()` and the texts in `ops_wolt_app.py`.
-- Not covered: picking the address, delivery time, tip or card in the app (checkout is read as the owner left it),
-  group orders, and the card check some payments ask for after Place order.
+- What the phone does that the code allows for:
+  - Its screen turns off 30 s after the last touch, and Ampi Device's presses don't count as touches, so every read
+    wakes it first; a press made just as it went off is refused by the phone and read again.
+  - Wolt keeps checkout's elements under its sheets (schedule, payment, Location) in the same window, and Ampi
+    Device names the smallest labelled element at a point, so a press aims at a spot of its target that nothing
+    smaller covers (`aim()`); a press that lands while a sheet or dialog is still sliding in is retried.
+  - Wolt's in-app notifications ("The staff has seen your order") and the bubble it floats for an order on its way
+    (`bubblesLayout`, "13:00") are left out of every reading: never taken for the venue, a time or a row.
+- Not covered: adding a new address or card, a custom tip, the courier note, group orders, and the card check some
+  payments ask for after Place order.
 
 Ampi Device clears Android's node cache before each read and each check before acting (Android 14+): its service
 subscribes to window changes only, so without it a bar that slid in (Wolt's **View order**) could stay unseen.

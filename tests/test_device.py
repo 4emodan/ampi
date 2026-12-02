@@ -97,7 +97,7 @@ class FakePhone:
             here = self._at(req["x"], req["y"])
             if here["app"] != req["app"]:
                 raise ToolError(dev.REFUSALS["app_changed"])
-            if "expect" in req and req["expect"] != here["label"]:
+            if "expect" in req and req["expect"].strip() != here["label"].strip():  # (as the phone compares)
                 raise ToolError(dev.REFUSALS["changed"])
         return {"done": True}
 

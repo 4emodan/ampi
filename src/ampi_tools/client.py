@@ -457,12 +457,14 @@ def wolt_parser() -> argparse.ArgumentParser:
     s.add_argument("item")
     sub.add_parser("orders", help="the owner's recent orders").add_argument("-n", "--limit", type=int, default=10)
     sub.add_parser("order", help="status of one order").add_argument("order_id")
-    s = sub.add_parser("app-checkout", help="on Ampi's phone: open the venue's cart in the Wolt app, go to checkout and "
-                                            "read it (address, card, fees, total); orders nothing")
-    s.add_argument("venue", help="slug or wolt.com link")
-    s = sub.add_parser("app-order", help="on Ampi's phone: press Place order at that venue's checkout in the Wolt app "
-                                         "(always asks the owner, with the checkout as read; the card is charged)")
-    s.add_argument("venue", help="slug or wolt.com link")
+    s = sub.add_parser("app-checkout", help="on Ampi's phone: open the venue's cart in the Wolt app, go to checkout, "
+                                            "make the picks given and read it (address, time, payment, fees, total); "
+                                            "orders nothing")
+    _wolt_picks(s)
+    s = sub.add_parser("app-order", help="on Ampi's phone: press Place order (Schedule order) at that venue's checkout "
+                                         "in the Wolt app, with the same picks (always asks the owner, with the "
+                                         "checkout as read; that payment is charged)")
+    _wolt_picks(s)
     s = sub.add_parser("basket", help="put items into the owner's Wolt basket (they check out in the app)")
     s.add_argument("venue")
     s.add_argument("-f", "--file", required=True, help='JSON list: [{"id": ITEM_ID, "count": 1, "options": {...}}]')
@@ -503,10 +505,9 @@ def wolt_ops(a: argparse.Namespace) -> list[dict]:
                    place=at)
     if c == "status":
         return _op("wolt.status")
-    if c == "app-checkout":
-        return _op("wolt.app_checkout", venue=a.venue)
-    if c == "app-order":
-        return _op("wolt.app_order", venue=a.venue)
+    if c in ("app-checkout", "app-order"):
+        return _op("wolt.app_checkout" if c == "app-checkout" else "wolt.app_order", venue=a.venue, method=a.method,
+                   address=a.address, when=a.at, pay=a.pay, tip=a.tip)
     raise SystemExit(f"unknown command {c}")
 
 
@@ -793,6 +794,17 @@ def _text(args: argparse.Namespace) -> str | None:
     if getattr(args, "text_file", None):
         return workspace_file(args.text_file, 20_000)
     return getattr(args, "text", None)
+
+
+def _wolt_picks(s: argparse.ArgumentParser) -> None:
+    s.add_argument("venue", help="slug or wolt.com link")
+    m = s.add_mutually_exclusive_group()
+    m.add_argument("--delivery", dest="method", action="store_const", const="delivery")
+    m.add_argument("--pickup", dest="method", action="store_const", const="pickup")
+    s.add_argument("--address", help="a saved address: its label (work, home) or words of it")
+    s.add_argument("--at", help="schedule: HH:MM today, or 'tomorrow HH:MM'")
+    s.add_argument("--pay", help="a saved payment method: words of its name (a company budget, a card's last 4)")
+    s.add_argument("--tip", help="one of Wolt's tip buttons: 0, 1, 1.50, 2.50")
 
 
 def _op(name: str, **args: object) -> list[dict]:
