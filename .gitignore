@@ -11,3 +11,5 @@ profiles/
 companion/out/
 companion/firefox/out/
 device/out/
+hands/out/
+.worktrees/

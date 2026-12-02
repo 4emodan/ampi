@@ -110,3 +110,5 @@ docs/SETUP.md           server setup steps
 ```
 
 Run tests with `uv run pytest`.
+
+Rules for every coding agent (branches, worktrees): @AGENTS.md
