@@ -457,6 +457,12 @@ def wolt_parser() -> argparse.ArgumentParser:
     s.add_argument("item")
     sub.add_parser("orders", help="the owner's recent orders").add_argument("-n", "--limit", type=int, default=10)
     sub.add_parser("order", help="status of one order").add_argument("order_id")
+    s = sub.add_parser("app-checkout", help="on Ampi's phone: open the venue's cart in the Wolt app, go to checkout and "
+                                            "read it (address, card, fees, total); orders nothing")
+    s.add_argument("venue", help="slug or wolt.com link")
+    s = sub.add_parser("app-order", help="on Ampi's phone: press Place order at that venue's checkout in the Wolt app "
+                                         "(always asks the owner, with the checkout as read; the card is charged)")
+    s.add_argument("venue", help="slug or wolt.com link")
     s = sub.add_parser("basket", help="put items into the owner's Wolt basket (they check out in the app)")
     s.add_argument("venue")
     s.add_argument("-f", "--file", required=True, help='JSON list: [{"id": ITEM_ID, "count": 1, "options": {...}}]')
@@ -497,6 +503,10 @@ def wolt_ops(a: argparse.Namespace) -> list[dict]:
                    place=at)
     if c == "status":
         return _op("wolt.status")
+    if c == "app-checkout":
+        return _op("wolt.app_checkout", venue=a.venue)
+    if c == "app-order":
+        return _op("wolt.app_order", venue=a.venue)
     raise SystemExit(f"unknown command {c}")
 
 

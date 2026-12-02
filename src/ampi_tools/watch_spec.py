@@ -108,6 +108,7 @@ WRITE_OPS: dict[str, OpInfo] = {
     "device.clear": OpInfo("high", route=("app",)),
     "device.permission": OpInfo("high", route=("app", "perm")),
     "wolt.basket_replace": OpInfo("medium", route=("venue",)),
+    "wolt.app_order": OpInfo("high", route=("venue",)),  # pays: the owner's chat only (NOT_FOR_WATCHERS)
     "info.reveal": OpInfo("high"),
     "info.collect": OpInfo("high"),
     # Checkout: "site" is the https origin of the checkout session's page, checked by the keeper (it is not an
@@ -158,7 +159,9 @@ NOT_FOR_WATCHERS = frozenset({"telegram.revoke", "telegram.permissions", "info.r
                               # the off switch for the phone: the owner's chat only
                               "device.stop", "device.phones", "device.adopt",
                               # wiping an app or changing what it may use: the owner's chat only
-                              "device.clear", "device.permission"}) \
+                              "device.clear", "device.permission",
+                              # the Wolt app on Ampi's phone: checkout and ordering, the owner's chat only
+                              "wolt.app_checkout", "wolt.app_order"}) \
     | SOCIAL_SESSION_READS | SOCIAL_SESSION_WRITES
 # Reads a watcher test run never makes for real: it gets stub data (ampi_tools.social_dm) instead.
 TEST_STUB_OPS = frozenset({"igweb.inbox", "igweb.dm"})

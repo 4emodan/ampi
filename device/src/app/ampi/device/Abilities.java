@@ -153,6 +153,10 @@ final class Abilities {
     }
 
     private List<AccessibilityWindowInfo> windowsTopFirst() {
+        // Android keeps the nodes it gave this service and updates them only on the events it subscribes to (window
+        // changes, not every content change): without this, a bar that slid in or a list that refreshed could be read
+        // as it was before. Every read and every check before acting starts here, from the app's current screen.
+        if (android.os.Build.VERSION.SDK_INT >= 34) s.clearCache();
         List<AccessibilityWindowInfo> ws = new ArrayList<>(s.getWindows());
         ws.sort(Comparator.comparingInt(AccessibilityWindowInfo::getLayer).reversed());
         return ws;

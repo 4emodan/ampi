@@ -180,6 +180,34 @@ What is left: a message Ampi writes as the owner still reaches the bot when it a
 action on the phone (for example a page in a browser that sends it later). Such a message has the owner's rights in
 chat, but every approval still needs the fingerprint. A separate Telegram account on the phone avoids all of this.
 
+## Wolt in the app (ops_wolt_app.py)
+
+The Wolt adapter mixes channels per feature: search, menus and filling a basket go through wolt.com's API
+(`ops_wolt.py`); checkout and ordering go through the official Wolt app on Ampi's phone, signed in to the owner's
+account (an email link, opened on that phone).
+
+- `wolt app-checkout SLUG` (`wolt.app_checkout`): opens the venue's wolt.com link in the app, continues the cart saved
+  there ("Continue order?", **View order**, **Continue**), and reads checkout to its end: the order lines (from the
+  cart), delivery address, card, each fee and the total. It only opens screens: it never changes the cart, the
+  address, tip or payment, and never presses **Place order**. No approval.
+- `wolt app-order SLUG` (`wolt.app_order`): always asks (even with Wolt on *full*; `ALWAYS_CRITICAL`), showing the
+  checkout as just read. After approval it goes to checkout again, reads it, and presses **Place order** once, only
+  if the lines, address, card and total are exactly what was approved; otherwise nothing is ordered and the new
+  checkout is shown. Whatever Wolt shows next (tracking, a card check) is reported, never answered.
+- Both: the owner's own chat only (not watchers, groups or forwarded messages), one per request, and refused while the
+  Wolt app is *off* or *read* in `[device]`. The phone is woken first (its screen turns off after 30 s).
+- Screens are recognised by Wolt's element ids and English texts (Wolt 26.47 on Android 17, mapped 2 Dec 2026).
+  An unknown screen (an upsell sheet, a new layout) stops the step and says what is there; after a Wolt update, map
+  it again with `device screen` and adjust `kind()` and the texts in `ops_wolt_app.py`.
+- Not covered: picking the address, delivery time, tip or card in the app (checkout is read as the owner left it),
+  group orders, and the card check some payments ask for after Place order.
+
+Ampi Device clears Android's node cache before each read and each check before acting (Android 14+): its service
+subscribes to window changes only, so without it a bar that slid in (Wolt's **View order**) could stay unseen.
+
+Don't run `uiautomator dump` on Ampi's phone: UiAutomation suspends the other accessibility services, and Ampi
+Device's hands stop answering until its accessibility setting is turned off and on again.
+
 ## Known limits
 
 - adb gives full control of the phone. On the box only ampihub reaches it (Unix sockets, above). On a separate hub

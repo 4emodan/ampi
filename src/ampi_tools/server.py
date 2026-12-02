@@ -56,7 +56,7 @@ from .maps import LATLNG_RE, Maps, latlng, zone
 from .ops_wolt import BASKET_OPS as WOLT_BASKET_OPS
 from .ops_checkout import PRIVATE_ONLY as CHECKOUT_PRIVATE, CheckoutClient, CheckoutSide, PaymentRules
 from . import ops_phone
-from . import ops_attach, ops_connect, ops_device, ops_flow, ops_signin
+from . import ops_attach, ops_connect, ops_device, ops_flow, ops_signin, ops_wolt_app
 from .vault import Vault, mask_cards, mask_coords, mask_text
 from .wolt import Wolt, WoltAuth
 from .meta import INSTAGRAM, THREADS, MetaAuth, MetaClient, MetaService, RedactingFormatter, redact, register_secret
@@ -370,6 +370,7 @@ class Daemon:
                 self.permissions.refuse_lost(ops)
         ops_phone.check_phone(ops, origin)
         ops_device.check_who(ops, origin, own and all(o["op"] == "device.events" for o in ops))
+        ops_wolt_app.check(self.services, ops, origin)
         ops_signin.check(ops, origin)
         ops_attach.check(ops, origin)
         if any(o["op"].startswith(("checkout.", "signin.")) and o["op"] not in ops_connect.BROWSERLESS for o in ops):

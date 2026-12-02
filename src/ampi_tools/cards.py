@@ -49,6 +49,7 @@ NOTES = {
     "signin.connect": "Ampi's commands can use that account until you disconnect it",
     "wolt.basket": "Fills a Wolt basket; nothing is ordered",
     "wolt.basket_replace": "Replaces your Wolt basket; nothing is ordered",
+    "wolt.app_order": "Places a Wolt order on Ampi's phone: your card is charged",
 }
 LABELS = {
     "gmail.label": "Change email labels", "gmail.archive": "Archive email", "gmail.mark_read": "Mark email as read",

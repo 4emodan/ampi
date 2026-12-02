@@ -71,7 +71,7 @@ def test_every_operation_is_either_a_change_or_known_not_to_be():
                                    "menu", "item", "dishes", "order", "orders", "log", "permissions", "fields", "reveal", "collect",
                                    "fill", "open", "click", "type", "choose", "back", "close", "snapshot", "flows", "alarms", "test", "connections",
                                    "state", "apps", "screen", "screenshot", "events", "phones",
-                                       "info", "find", "wait", "wake"}, o
+                                       "info", "find", "wait", "wake", "app_checkout"}, o
 
 
 def test_an_approval_keeps_its_topic(topic):

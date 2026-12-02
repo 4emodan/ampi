@@ -1256,7 +1256,7 @@ OPS: dict[str, Op] = {op.name: op for op in [
 ALWAYS_CRITICAL = frozenset({"gmail.send", "gmail.send_draft", "gmail.trash", "todoist.delete", "todoist.comment",
                              "todoist.attach",
                              "youtube.remove", "youtube.subscribe", "youtube.unsubscribe",
-                             "device.adopt"})
+                             "device.adopt", "wolt.app_order"})
 
 
 @dataclass(frozen=True)
@@ -1511,3 +1511,4 @@ from . import ops_signin  # noqa: E402,F401
 from . import ops_flow  # noqa: E402,F401
 from . import ops_attach  # noqa: E402,F401
 from . import ops_connect  # noqa: E402,F401
+from . import ops_wolt_app  # noqa: E402,F401
