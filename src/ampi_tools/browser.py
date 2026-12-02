@@ -76,8 +76,9 @@ def _check_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> None:
         raise Refused("that address is private or local; the browser only opens public sites")
 
 
-def check_host(host: str) -> str:
-    """Returns the host as it goes into the URL (IPv6 in brackets) or raises Refused."""
+def check_host(host: str, services: bool = True) -> str:
+    """Returns the host as it goes into the URL (IPv6 in brackets) or raises Refused. `services`: also refuse the
+    sites that have their own commands (YouTube, Wolt, Google Maps), as the server's browser does."""
     host = host.strip().lower()
     if host.startswith("[") and host.endswith("]"):
         host = host[1:-1]
@@ -113,6 +114,8 @@ def check_host(host: str) -> str:
         raise Refused("that is a local name; the browser only opens public sites")
     if not re.fullmatch(r"[a-z0-9.-]+", ascii_host) or any(not p or len(p) > 63 for p in ascii_host.split(".")):
         raise Refused("that site name isn't valid")
+    if not services:
+        return ascii_host
     if any(ascii_host == h or ascii_host.endswith("." + h) for h in YOUTUBE_HOSTS) \
             or YOUTUBE_COUNTRY.fullmatch(ascii_host):
         raise Refused("YouTube pages aren't opened in the browser; use the youtube command")
@@ -123,7 +126,7 @@ def check_host(host: str) -> str:
     return ascii_host
 
 
-def check_url(url: str) -> str:
+def check_url(url: str, services: bool = True) -> str:
     """Returns the URL to open (ASCII) or raises Refused."""
     if not isinstance(url, str) or not url.strip():
         raise Refused("give a link (https://…)")
@@ -145,8 +148,8 @@ def check_url(url: str) -> str:
         raise Refused("that link has an invalid port") from None
     if port not in (None, 80, 443):
         raise Refused("only the normal web ports (80 and 443) are opened")
-    host = check_host(parts.hostname or "")
-    if GOOGLE_SITE.fullmatch(host) or host == "goo.gl":
+    host = check_host(parts.hostname or "", services)
+    if services and GOOGLE_SITE.fullmatch(host) or host == "goo.gl":
         # The path as the engine will see it: percent-decoded, dot segments collapsed (/./maps, /x/../maps).
         seen = posixpath.normpath(re.sub(r"/+", "/", "/" + urllib.parse.unquote(parts.path))).lower()
         if seen == "/maps" or seen.startswith("/maps/") or seen.startswith("/maps?"):

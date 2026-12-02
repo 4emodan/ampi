@@ -218,17 +218,23 @@ final class Abilities {
             if (!b.contains(x, y)) continue;
             AccessibilityNodeInfo root = w.getRoot();
             h.app = app(root);
-            find(root, x, y, h, new long[] {Long.MAX_VALUE, Long.MAX_VALUE});
+            find(root, x, y, h, new long[] {Long.MAX_VALUE, Long.MAX_VALUE}, 0);
             return h;
         }
         return h;
     }
 
-    private static void find(AccessibilityNodeInfo n, int x, int y, Hit h, long[] best) {
-        if (n == null) return;
+    /** Like `walk`, it goes on through an element that isn't visible itself (a web page's zero-size wrapper around a
+     * box fixed over the page): what `layout` lists at a point can be named here. */
+    private static void find(AccessibilityNodeInfo n, int x, int y, Hit h, long[] best, int depth) {
+        if (n == null || depth > 80) return;
+        if (!n.isVisibleToUser()) {
+            for (int i = 0; i < n.getChildCount(); i++) find(n.getChild(i), x, y, h, best, depth + 1);
+            return;
+        }
         Rect b = new Rect();
         n.getBoundsInScreen(b);
-        if (!b.contains(x, y) || !n.isVisibleToUser()) return;
+        if (!b.contains(x, y)) return;
         long area = (long) b.width() * b.height();
         String l = label(n);
         if (!l.isEmpty() && area < best[0]) {
@@ -239,7 +245,7 @@ final class Abilities {
             best[1] = area;
             h.node = n;
         }
-        for (int i = 0; i < n.getChildCount(); i++) find(n.getChild(i), x, y, h, best);
+        for (int i = 0; i < n.getChildCount(); i++) find(n.getChild(i), x, y, h, best, depth + 1);
     }
 
     private JSONObject at(int x, int y) throws JSONException {

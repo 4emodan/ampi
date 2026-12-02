@@ -1252,11 +1252,40 @@ def device_parser() -> argparse.ArgumentParser:
     sub.add_parser("phones", help="phones plugged into Ampi's box, whether one can be adopted, and how an adoption goes")
     sub.add_parser("adopt", help="take over a freshly reset phone as Ampi's phone (always asks the owner)").add_argument(
         "serial", help="from `device phones`")
+    ff = sub.add_parser("firefox", help="browse in Firefox on the phone: open, search, read, follow, back, decline")
+    fsub = ff.add_subparsers(dest="fcmd", required=True)
+    screens = {"type": int, "help": "how many screens to read (1-8, default 3)"}
+    fo = fsub.add_parser("open", help="open a public http(s) page in Firefox and read its first screens")
+    fo.add_argument("url")
+    fo.add_argument("--screens", **screens)
+    fs = fsub.add_parser("search", help="search DuckDuckGo in Firefox and read the results")
+    fs.add_argument("words", nargs="+")
+    fs.add_argument("--screens", **screens)
+    fr = fsub.add_parser("read", help="read the page open in Firefox, from where it is (links numbered [#N])")
+    fr.add_argument("--screens", **screens)
+    fr.add_argument("--top", action="store_true", help="from the page's top")
+    fl = fsub.add_parser("follow", help="press link N of a reading (links only, never buttons)")
+    fl.add_argument("reading", help="the id after `device firefox follow` in the reading")
+    fl.add_argument("n", type=int)
+    fl.add_argument("--screens", **screens)
+    fsub.add_parser("back", help="Firefox's Back, then read the page")
+    fsub.add_parser("decline", help="press a cookie box's free Reject all / Only necessary (nothing else)")
     return p
 
 
 def device_ops(a: argparse.Namespace) -> list[dict]:
     c = a.cmd
+    if c == "firefox":
+        f, n = a.fcmd, getattr(a, "screens", None)
+        if f == "open":
+            return _op("firefox.open", link=a.url, screens=n)
+        if f == "search":
+            return _op("firefox.search", query=" ".join(a.words), screens=n)
+        if f == "read":
+            return _op("firefox.read", screens=n, top=a.top or None)
+        if f == "follow":
+            return _op("firefox.follow", snapshot=a.reading, node=a.n, screens=n)
+        return _op(f"firefox.{f}")
     if c in ("state", "apps", "stop", "phones", "info", "wake"):
         return _op(f"device.{c}")
     if c == "find":
@@ -1313,7 +1342,8 @@ def device_main(argv: list[str] | None = None) -> int:
         with os.fdopen(os.open(name, flags, 0o644), "wb") as f:
             f.write(base64.b64decode(response["jpeg"]))
         text += f"\nSaved to {name}: look at it with the Read tool."
-    print(deliver(text, getattr(args, "out", None), f"device-{args.cmd}", save_dir=Path("device")))
+    name = f"firefox-{args.fcmd}" if args.cmd == "firefox" else f"device-{args.cmd}"
+    print(deliver(text, getattr(args, "out", None), name, save_dir=Path("device")))
     return 0
 
 

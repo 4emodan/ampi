@@ -230,6 +230,40 @@ subscribes to window changes only, so without it a bar that slid in (Wolt's **Vi
 Don't run `uiautomator dump` on Ampi's phone: UiAutomation suspends the other accessibility services, and Ampi
 Device's hands stop answering until its accessibility setting is turned off and on again.
 
+## Firefox (ops_firefox.py)
+
+The web through the Firefox app on Ampi's phone (from the Play Store, not signed in anywhere): `device firefox open
+URL`, `search WORDS`, `read [--top]`, `follow READING N`, `back`, `decline` (`firefox.*`). The server's own
+browser (`browse`, browser.py) stays the default for reading pages; this one is a real phone browser.
+
+- Reading: Firefox exposes a page as a WebView with the page's elements under it, at screen positions, and only
+  those near the screen. A reading takes the innermost elements with text (text runs, image descriptions, buttons),
+  scrolls down with slow swipes (a fast one flings past) and gathers each piece once by its position on the page
+  (screen position minus the page's top, which is the top of the WebView's first element). Pieces stay in the page's
+  own order; a piece at the same point of the screen after a scroll is fixed (a header, a box) and kept once. A
+  `Dialog` in the page (a cookie box) is read first as "A box over the page". Links (an element with a name and a
+  click, around the text) are numbered; the reading is kept like a `device screen` snapshot, so `follow` scrolls the
+  link back into view, presses it where the phone names it, and checks the new address.
+- `firefox.read` goes on past the screen the last reading of the same page ended on; `--top` scrolls up first.
+- Addresses: `open` takes public http(s) links only (browser.py's checks, but YouTube, Wolt and Google Maps are
+  allowed: they are their own sites in a real browser; Telegram links never). After `open`, `follow` and `back`, the
+  host in Firefox's address bar is checked the same way, and Firefox goes Back from a private or local one. That
+  sees only the name: a public name resolving to a private address on the phone's network isn't caught.
+- `follow` presses links, never buttons, and refuses names that read like actions (buy, pay, subscribe, sign in,
+  send, accept, ...). `decline` presses only a cookie box's free choice, by its exact name (Reject all, Only
+  necessary, and a few languages); "Reject all and subscribe" and every Accept are left.
+- Each `open` is a new Firefox tab (the link arrives as an intent); Back on a tab's first page closes it.
+- Modes: Firefox's mode in `[device]` (`org.mozilla.firefox`): off refuses all, read allows `firefox.read` only, ask
+  and full allow browsing without an approval per page (pages are read, not changed). The owner's chat only; not for
+  watchers.
+- Firefox's tip bubbles ("Pop-Up Window", `cfr.dismiss`) are dismissed before a reading. The screen can sleep
+  between two commands: every read wakes it, and right after waking the phone shows nothing for a moment, so it is
+  read again.
+- Ampi Device's check at a point (`at`, and the check before a press) goes on through elements that aren't visible
+  themselves, as its screen reading does: a cookie box fixed over a page sits under such a wrapper, and before
+  (until the 2 Dec 2026 build) its buttons were listed but couldn't be pressed.
+- Mapped on Firefox 160.0.1 (Android 17, 2 Dec 2026) with Wikipedia, DuckDuckGo, the Guardian and Stack Overflow.
+
 ## Known limits
 
 - adb gives full control of the phone. On the box only ampihub reaches it (Unix sockets, above). On a separate hub
