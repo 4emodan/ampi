@@ -41,7 +41,7 @@ the result. Then take a `checkout snapshot` to read the confirmation.
 
 ## Stop and tell the owner when
 
-- a captcha or bot check shows (never try to get around it), the shop needs an account/login, or the page doesn't work
+- a captcha or bot check shows (never try to get around it; the owner solves checks, and from the server's browser they can't be shown to them yet), the shop needs an account/login, or the page doesn't work
 - the total is higher than expected, there are extra fees, or it's a subscription/recurring payment
 - a payment step says "may have gone through" or times out: **never pay again** before checking the confirmation,
   the shop's email (gmail) and asking the owner

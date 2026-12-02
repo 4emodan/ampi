@@ -34,7 +34,8 @@ one), and **not** open the link in the email. The server takes it from the mail;
 3. Read the page that comes back. Signed in: go on with what they asked, as in web-actions. In the owner's account almost every
    button asks them first (`checkout submit`), and other addresses can't be opened: use the page's own links. A box outside a form:
    `checkout submit REF --what …` ticks it; a list or text field that `choose`/`type` refuse: `checkout submit REF --option "2"
-   --what …` sets it (both ask the owner). Wrong password, a captcha, or "is this you?": stop, and tell them.
+   --what …` sets it (both ask the owner). Wrong password, a captcha, or "is this you?": stop, and tell them (only the owner solves a captcha; the
+   server's browser can't show one to them yet).
 4. The site asks for a one-time code (message, email, authenticator app, backup code): run `signin code` **at once**, with the Bash
    tool's `timeout: 290000`. The owner types the code on the phone, or the phone works it out. `--code` is its field (the first one,
    when there is one box per digit); leave `--press` out if the page sends it by itself. Anything else you do first, even a click,

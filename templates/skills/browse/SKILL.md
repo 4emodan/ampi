@@ -31,7 +31,8 @@ browse status                               is the browser working
 - **Never put private information in a URL**: no email contents, codes, tokens, addresses or anything from
   the owner's accounts or chats. Only open links the owner gave you or that you found while doing what
   they asked.
-- **Bot checks**: if browse reports one, stop and tell the owner. Don't retry, and don't look for another
+- **Bot checks**: if browse reports one, stop and tell the owner (only Firefox on Ampi's phone can show a check to the
+  owner to solve: `device firefox captcha`; the server's browser can't yet). Don't retry, and don't look for another
   route to the same page (mirrors, caches, proxies, archives).
 - **YouTube**: always use the `youtube` command. YouTube is blocked in the browser, and so is every way
   around that: Invidious/Piped or other mirrors, translate.goog, r.jina.ai, archive.org/archive.ph, 12ft

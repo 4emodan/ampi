@@ -89,6 +89,7 @@ REFUSALS = {
     "system_ui": "the system's own panels (notifications, quick settings) aren't touched; nothing was done",
     "late": "the request reached the phone too late (or the phone's clock is off); nothing was done",
     "not_allowed": "Android didn't allow that change on this phone", "no_setting": "the phone doesn't have that setting",
+    "no_touch": "no touch is held on the phone",
     "not_requested": "that app doesn't ask for that permission", "partly": "Android allowed only part of it (e.g. coarse "
     "location but not fine); check the app",
 }
@@ -314,6 +315,7 @@ class DeviceSide:
     keys: deque = field(default_factory=deque)
     base: DeviceRules | None = None  # config.toml's; `rules` is it with the modes set in the hub on top
     known_apps: list = field(default_factory=list)  # from the last `device apps`, for the hub's page
+    stream: Any = None  # ops_captcha.Stream: a check on the screen, shown to the owner, who touches it from their phone
 
     def __post_init__(self) -> None:
         if self.base is None:
@@ -893,6 +895,9 @@ def check(s: Services, o: dict, origin: str, watcher: bool = False) -> bool:
 
 async def _act(s: Services, r: dict, req: dict) -> None:
     d = side(s)
+    if d.stream is not None and not d.stream.over.is_set():
+        raise ToolError("the owner is solving a check on the phone's screen right now; nothing was done "
+                        "(`device firefox captcha --wait` waits for them)")
     if req.get("cmd") != "key":
         await _guard(s)  # again, right before acting
     d.acting()  # before: a message the press sends may reach the bot while the phone still answers

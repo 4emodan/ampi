@@ -55,6 +55,9 @@ VAULT_SOCKET = "ampi-phone-vault.socket"
 RELAY_SOCKET, RELAYED = "ampi-phone-relay.socket", "relay"
 # Sign-in channels: how many, how long the phone has to open its connection, how long and how much one may carry.
 VAULT_PER_MINUTE, VAULT_PER_HOUR, VAULT_DIAL, VAULT_LIFE, VAULT_BYTES = 6, 40, 12.0, 175.0, 64 * 1024
+# Screen channels (a check streamed to the owner, who solves it there): pictures to the phone, the owner's touches back.
+STREAM_PER_HOUR, STREAM_DIAL, STREAM_LIFE = 10, 12.0, 250.0
+STREAM_DOWN, STREAM_UP = 60 * 1024 * 1024, 1024 * 1024  # bytes to the phone, and from it, in one channel
 
 
 class Closed(Exception):
@@ -172,7 +175,7 @@ def clean_hello(h: dict) -> dict:
     warn = h.get("warn")
     return {"app": text("app", 20), "sdk": text("sdk", 20), "model": text("model", 60), "zone": text("zone", 60),
             "warn": [w[:40] for w in warn if isinstance(w, str)][:10] if isinstance(warn, list) else [],
-            "vault": h.get("vault") is True}
+            "vault": h.get("vault") is True, "stream": h.get("stream") is True}
 
 
 @dataclass
@@ -199,7 +202,7 @@ class Link:
 
 @dataclass
 class Tunnel:
-    """One sign-in channel: waiting for the phone's connection, or carrying bytes."""
+    """One sign-in or screen channel: waiting for the phone's connection, or carrying bytes."""
     device: str
     ch: str
     phone: asyncio.Future  # (reader, writer) of the connection the phone opens for it
@@ -220,6 +223,8 @@ class Gateway:
         self._controls = self._vault_calls = 0
         self.tunnel: Tunnel | None = None
         self.vault_minute, self.vault_hour = Window(VAULT_PER_MINUTE, 60), Window(VAULT_PER_HOUR, 3600)
+        self.stream: Tunnel | None = None
+        self.stream_hour = Window(STREAM_PER_HOUR, 3600)
 
     # --- phones ------------------------------------------------------------------------------------
 
@@ -287,6 +292,9 @@ class Gateway:
             if hello.get("t") == "vault":
                 await self._vault_joined(device, hello, reader, writer)
                 return
+            if hello.get("t") == "stream":
+                await self._vault_joined(device, hello, reader, writer, self.stream)
+                return
             if hello.get("t") != "hello":
                 raise Closed("no hello")
             link.hello = clean_hello(hello)
@@ -338,11 +346,12 @@ class Gateway:
     # --- sign-in channels ----------------------------------------------------------------------------
 
     async def _vault_joined(self, device: str, first: dict, reader: asyncio.StreamReader,
-                            writer: asyncio.StreamWriter) -> None:
-        """The phone's second connection, made because it was asked for one."""
-        t = self.tunnel
+                            writer: asyncio.StreamWriter, t: "Tunnel | None | bool" = False) -> None:
+        """The phone's second connection, made because it was asked for one (a sign-in channel, or with `t` a screen
+        channel)."""
+        t = self.tunnel if t is False else t
         if t is None or t.device != device or first.get("ch") != t.ch or t.phone.done():
-            raise Closed("no such sign-in channel")
+            raise Closed("no such channel")
         t.phone.set_result((reader, writer))
         await t.over.wait()
         writer.close()  # not abort(): the last bytes still go out
@@ -406,17 +415,66 @@ class Gateway:
             self.tunnel = None
 
     @staticmethod
-    async def _pump(rd: asyncio.StreamReader, wr: asyncio.StreamWriter, first: asyncio.Task | None = None) -> None:
-        total = 0
+    async def _pump(rd: asyncio.StreamReader, wr: asyncio.StreamWriter, first: asyncio.Task | None = None,
+                    most: int = 0) -> None:
+        most, total = most or VAULT_BYTES, 0
         with contextlib.suppress(OSError):
-            while data := await (first or rd.read(8192)):
+            while data := await (first or rd.read(65536 if most > VAULT_BYTES else 8192)):
                 first = None
                 total += len(data)
-                if total > VAULT_BYTES:
-                    log.warning("sign-in channel: too much data")
+                if total > most:
+                    log.warning("channel: too much data")
                     return
                 wr.write(data)
                 await wr.drain()
+
+    # --- screen channels -------------------------------------------------------------------------------
+
+    async def screen(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, req: dict) -> str:
+        """ampi-tools streams a screen to the owner's phone (a check they solve there) and gets their touches back: the
+        phone is told only that one is wanted and for which site; then this pumps bytes both ways, for a while. Why there
+        is no channel; "" after one was there."""
+        site = req.get("site")
+        if not isinstance(site, str) or not 0 < len(site) <= 253 or not all(c.isalnum() or c in ".-" for c in site):
+            return "bad_request"
+        source = req.get("source") if req.get("source") in ("phone", "headless") else "phone"
+        link = max((x for x in self.links.values() if x.hello and x.hello.get("stream")), key=lambda x: x.since,
+                   default=None)
+        if link is None:
+            return "no_stream" if self.links else "offline"
+        if self.stream is not None:
+            return "busy"
+        if self.stream_hour.full():
+            return "limit"
+        self.stream_hour.add()
+        t = self.stream = Tunnel(link.device, secrets.token_hex(16), asyncio.get_running_loop().create_future())
+        first = asyncio.create_task(reader.read(65536))  # nothing comes before the phone is there, but leaving
+        try:
+            with contextlib.suppress(Closed):
+                link.send({"t": "stream.open", "ch": t.ch, "site": site.lower(), "source": source, "now": time.time()})
+                await asyncio.wait({t.phone, first}, timeout=STREAM_DIAL, return_when=asyncio.FIRST_COMPLETED)
+            if not t.phone.done() or first.done():
+                log.info("screen channel: %s", "not wanted any more" if first.done() else f"no answer from {link.device}")
+                return "no_answer"
+            rd, wr = t.phone.result()
+            writer.write(b'{"ok": true}\n')
+            await writer.drain()
+            log.info("screen channel to %s for %s", link.device, site)
+            pumps = [asyncio.create_task(self._pump(reader, wr, first, STREAM_DOWN)),
+                     asyncio.create_task(self._pump(rd, writer, None, STREAM_UP))]
+            try:
+                await asyncio.wait(pumps, timeout=STREAM_LIFE, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                for p in pumps:
+                    p.cancel()
+                await asyncio.gather(*pumps, return_exceptions=True)
+            log.info("screen channel closed")
+            return ""
+        finally:
+            first.cancel()
+            t.phone.cancel()
+            t.over.set()
+            self.stream = None
 
     # --- ampi-tools --------------------------------------------------------------------------------
 
@@ -485,6 +543,12 @@ class Gateway:
                 req = json.loads(line)
             except (ValueError, RecursionError):
                 req = None
+            if isinstance(req, dict) and req.get("cmd") == "stream":  # this connection becomes the channel
+                code = await self.screen(reader, writer, req)
+                if code:
+                    writer.write(json.dumps({"ok": False, "code": code}).encode() + b"\n")
+                    await writer.drain()
+                return
             try:
                 resp = await self.control(req)
             except Exception:

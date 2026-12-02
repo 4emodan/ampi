@@ -368,7 +368,7 @@ def test_a_paired_phones_address_is_remembered(conf, certs):
 
 def test_hello_is_cut_to_a_known_shape():
     h = gateway.clean_hello({"app": 5, "model": "x" * 500 + "\x00", "warn": "no", "evil": 1})
-    assert h == {"app": "", "sdk": "", "model": "x" * 60, "zone": "", "warn": [], "vault": False}
+    assert h == {"app": "", "sdk": "", "model": "x" * 60, "zone": "", "warn": [], "vault": False, "stream": False}
 
 
 # --- pairing ------------------------------------------------------------------------------------

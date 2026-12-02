@@ -36,7 +36,8 @@ from .ops import FIELDS, OPS, Op, Result, Services, _bool, _int, clean, need
 from .todoist import ToolError
 
 FF = "org.mozilla.firefox"
-OPS_HERE = ("firefox.open", "firefox.search", "firefox.read", "firefox.follow", "firefox.back", "firefox.decline")
+OPS_HERE = ("firefox.open", "firefox.search", "firefox.read", "firefox.follow", "firefox.back", "firefox.decline",
+            "firefox.captcha")
 READS_HERE = frozenset({"firefox.read"})
 SCREENS = 3  # a reading: this many screens unless asked for more
 SCREENS_MAX = 8
@@ -46,6 +47,10 @@ MAX_TEXT = 15_000  # characters of page text per reading
 SEARCH_URL = "https://duckduckgo.com/?q="
 URL_BOX = "ADDRESSBAR_URL_BOX"
 ADDRESS_TAIL = re.compile(r"\.?\s*Search or enter address\s*$", re.I)
+CHECK_WORDS = re.compile(
+    r"captcha|turnstile|verify (?:that )?you(?:'re| are) (?:a )?human|are you (?:a )?(?:robot|human|bot)|not a robot|"
+    r"press and hold|slide to (?:verify|complete)|drag the slider|security check|checking your browser|"
+    r"unusual traffic|bot check|human verification", re.I)
 TALL = 150  # a piece taller than this (an image, a block) is a line of its own
 # A cookie box's free choice, by its exact name (case and punctuation aside): nothing that accepts, nothing that pays.
 REJECT = frozenset({
@@ -280,7 +285,11 @@ def check(s: Services, ops: list[dict], origin: str) -> None:
         raise ToolError("Firefox on Ampi's phone is only for the owner's own chat")
     if len(ops) > 1:
         raise ToolError("one Firefox action per request")
-    dev.side(s)
+    d = dev.side(s)
+    st = getattr(d, "stream", None)
+    if st is not None and not st.over.is_set() and mine[0]["op"] != "firefox.captcha":
+        raise ToolError("the owner is solving a check on Firefox's screen right now; `device firefox captcha --wait` "
+                        "waits for them, `--stop` ends it")
     for o in mine:
         allowed(s, o["op"] not in READS_HERE)
 
@@ -498,6 +507,9 @@ async def read_page(s: Services, screens: int = SCREENS, from_top: bool = False,
     tail = []
     if links:
         tail.append(f"Links: `device firefox follow {sid} N` (N as in [#N]).")
+    if CHECK_WORDS.search(first["title"] + "\n" + body[:3000]):
+        tail.append("This looks like a bot check: Ampi never solves one. `device firefox captcha` shows it live to "
+                    "the owner on their phone, to solve there.")
     if pct < 100 or cut:
         tail.append("More of the page: `device firefox read` (goes on from here).")
     else:

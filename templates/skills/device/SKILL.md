@@ -63,6 +63,7 @@ device firefox read [--screens N] [--top] read on from where the page is (--top:
 device firefox follow READING N           press link [#N] of that reading, then read the new page
 device firefox back                       Firefox's Back, then read the page
 device firefox decline                    press a cookie box's free "Reject all" / "Only necessary" (nothing else)
+device firefox captcha [--wait | --stop]  show the bot check on Firefox's screen live to the owner on their phone
 ```
 
 - A reading is the page's text in order, image descriptions as [image: …], buttons as [button: …], and links with
@@ -72,6 +73,11 @@ device firefox decline                    press a cookie box's free "Reject all"
   send, accept…). Firefox there is signed in nowhere and you don't type into pages.
 - A cookie box: `device firefox decline`. If it has no free choice ("Reject and subscribe"), read the page under it
   anyway; never press Accept.
-- Bot checks and CAPTCHAs: stop and tell the owner; never solve one. Don't use Firefox to get around a page that
-  `browse` was refused or blocked on, and use the youtube, wolt and maps commands for those sites unless the owner
-  asks for them in Firefox.
+- Bot checks and CAPTCHAs: you never solve one, try to get around one, or use any solving service. The owner solves
+  it: `device firefox captcha` shows the screen live on their phone (a notification from the Ampi app), they tap and
+  drag there, and their touches happen on Ampi's phone. It waits up to 95 s and then says how it went; "Still on the
+  owner's phone": `device firefox captcha --wait` (4 minutes in all). Done: it reads the page again. Gave up, ran
+  out, or the app is too old: tell the owner here, and don't show the same check again unless they ask. A reading
+  that looks like a check says so. Meanwhile nothing else touches the phone.
+- Don't use Firefox to get around a page that `browse` was refused or blocked on, and use the youtube, wolt and maps
+  commands for those sites unless the owner asks for them in Firefox.

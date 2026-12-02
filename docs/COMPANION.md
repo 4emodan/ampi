@@ -196,6 +196,24 @@ Inside the channel (4-byte length + JSON, 8 KB): `{"v":1,"op":"get","purpose":"t
 then `{"ok":true}` (fill: with `user`, `secret` and the login's `hosts`) or `{"ok":false,"error":CODE}`; with `"code":true` also `code`.
 `{"v":1,"op":"code","host","wait"}` -> `{"ok":true,"code","hosts"}`. Anything else is answered `unsupported`.
 
+### Checks to solve (app 0.7)
+
+A page Ampi opened on its own phone stopped at a bot check: only the owner solves it, here (docs/DEVICE.md).
+
+- The gateway's control socket takes `{"cmd":"stream","site","source"}` from ampi-tools (uid checked), tells the phone
+  `{"t":"stream.open","ch","site","source"}` (only phones whose hello says `"stream": true`), and the phone opens a second
+  connection with `{"t":"stream","ch"}`, as for a sign-in channel. Then the gateway passes bytes both ways: 60 MB to the
+  phone, 1 MB back, 250 s, one at a time, 10 an hour. No end-to-end key here: what goes through is pictures of Ampi's
+  own screen and the owner's touches, nothing of the owner's.
+- Inside (4-byte length + JSON): to the phone `{"t":"hello","site","title","source":"phone"|"headless","until"}`,
+  `{"t":"frame","w","h","jpg"}` (base64 JPEG, `w`×`h` the source's own pixels; at most 2 MB a frame), `{"t":"note","text"}`
+  and `{"t":"end","why"}`; from the phone `{"t":"watching"}` / `{"t":"away"}`, `{"t":"down","x","y"}`,
+  `{"t":"move","p":[[x,y,ms],...]}`, `{"t":"up"}`, `{"t":"done"}` and `{"t":"give_up"}`.
+- The app (`StreamSession`, `StreamActivity`): a high-priority notification ("Checks to solve") without anything of the
+  page; the screen shows the site, the page's title, the time left and the picture, fitted in; one finger only, moves in
+  batches of 50 ms. No screenshots of it and no other app's windows over it; the screen stays on. Pictures come only while
+  it is open. Its own limit of 10 an hour; unpairing ends it.
+
 ### Signing in on a page
 
 Ampi finds the fields and says which is which (`signin fill --user f0:3 --password f0:4 --press f0:5`); everything else happens

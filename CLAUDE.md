@@ -69,6 +69,7 @@ src/ampi_tools/         optional Todoist, Gmail, YouTube, Threads, Instagram wit
                         filling the basket; never places/pays an order; polite limiter, pause on any block
   ops_wolt_app.py       Wolt's app channel on Ampi's phone: reads the app's checkout; Place order only as approved,
                         after reading checkout again (docs/DEVICE.md)
+  ops_captcha.py        a bot check on Firefox's screen, streamed live to the owner's phone to solve there (never by Ampi)
   ops_firefox.py        Firefox on Ampi's phone (`device firefox`): open, search, read pages from the screen, follow
                         links, Back, a cookie box's free Reject (docs/DEVICE.md)
   ops_connect.py        connecting an adapter's account (docs/CONNECT.md): the site's sign-in email, taken from Gmail once; its page opens in the phone app

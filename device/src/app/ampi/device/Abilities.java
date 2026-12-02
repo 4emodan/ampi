@@ -105,7 +105,8 @@ final class Abilities {
                 case "layout": return ok(layout());
                 case "events": return ok(Events.since(r.optLong("after", 0), r.optString("boot", "")));
                 case "at": return ok(at(r.getInt("x"), r.getInt("y")));
-                case "screenshot": return ok(screenshot());
+                case "screenshot": return ok(screenshot(r.optInt("width", SHOT_WIDTH), r.optInt("quality", 70)));
+                case "touch": return ok(touch(r));
                 case "tap": return ok(tap(r));
                 case "swipe": return ok(swipe(r));
                 case "act": return ok(act(r));
@@ -253,7 +254,7 @@ final class Abilities {
         return new JSONObject().put("app", h.app).put("label", h.label);
     }
 
-    private JSONObject screenshot() throws JSONException, No {
+    private JSONObject screenshot(int width, int quality) throws JSONException, No {
         CountDownLatch done = new CountDownLatch(1);
         AtomicReference<Bitmap> shot = new AtomicReference<>();
         AtomicReference<String> failed = new AtomicReference<>();
@@ -278,10 +279,10 @@ final class Abilities {
         if (failed.get() != null) throw new No(failed.get());
         Bitmap b = shot.get();
         if (b == null) throw new No("failed");
-        int w = Math.min(SHOT_WIDTH, b.getWidth());
+        int w = Math.max(240, Math.min(Math.min(width, SHOT_WIDTH), b.getWidth()));
         Bitmap small = Bitmap.createScaledBitmap(b, w, Math.round(b.getHeight() * (w / (float) b.getWidth())), true);
         ByteArrayOutputStream jpeg = new ByteArrayOutputStream();
-        small.compress(Bitmap.CompressFormat.JPEG, 70, jpeg);
+        small.compress(Bitmap.CompressFormat.JPEG, Math.max(30, Math.min(quality, 90)), jpeg);
         return new JSONObject().put("jpeg", Base64.encodeToString(jpeg.toByteArray(), Base64.NO_WRAP))
                 .put("width", small.getWidth()).put("height", small.getHeight()).put("scale", b.getWidth() / (double) w);
     }
@@ -317,6 +318,100 @@ final class Abilities {
         p.lineTo(r.getInt("x2"), r.getInt("y2"));
         gesture(new GestureDescription.StrokeDescription(p, 0, Math.max(100, Math.min(r.optInt("ms", 400), 3000))));
         return new JSONObject().put("done", true);
+    }
+
+    // A touch held down while the owner draws it on their own phone (a check streamed to them): down, moves, up. Each part
+    // is a stroke that continues the last one, so the finger stays down in between. A part is sent off without waiting
+    // for it: the next one waits only for it to end, so the time on the way overlaps the finger's moving (a still finger
+    // between parts would be a long press). Guarded by `this` (one request at a time).
+    private GestureDescription.StrokeDescription held;
+    private float heldX, heldY;
+    private CountDownLatch heldDone;
+    private AtomicBoolean heldOk;
+
+    private JSONObject touch(JSONObject r) throws JSONException, No {
+        String phase = r.getString("phase");
+        int ms = Math.max(10, Math.min(r.optInt("ms", 50), 1000));
+        if (phase.equals("down")) {
+            int x = r.getInt("x"), y = r.getInt("y");
+            check(r, x, y);  // the app asked for, at the point the finger goes down (no label: the owner sees it)
+            held = null;  // an older touch is over: a new gesture cancels it
+            Path p = new Path();
+            p.moveTo(x, y);
+            heldX = x;
+            heldY = y;
+            boolean moves = points(r, p);
+            GestureDescription.StrokeDescription s0 = new GestureDescription.StrokeDescription(p, 0, moves ? ms : 20, true);
+            send(s0);
+            held = s0;
+            return new JSONObject().put("done", true);
+        }
+        if (held == null) throw new No("no_touch");
+        Path p = new Path();
+        p.moveTo(heldX, heldY);
+        boolean more = phase.equals("move");
+        if (more) {
+            if (!points(r, p)) throw new No("bad_request");
+        } else if (!phase.equals("up")) {
+            throw new No("bad_request");
+        }
+        GestureDescription.StrokeDescription last = held;
+        held = null;  // (if this part fails, the touch is over)
+        waitHeld();  // the part before has to end first, or this one would cut it off
+        GestureDescription.StrokeDescription next = last.continueStroke(p, 0, more ? ms : 10, more);
+        send(next);
+        if (more) {
+            held = next;
+        } else {
+            waitHeld();  // lifted: done when it is done
+        }
+        return new JSONObject().put("done", true);
+    }
+
+    /** The points of a move (1-100 [x, y]) as lines from where the finger is; false: none given. */
+    private boolean points(JSONObject r, Path p) throws JSONException, No {
+        JSONArray pts = r.optJSONArray("pts");
+        if (pts == null) return false;
+        if (pts.length() == 0 || pts.length() > 100) throw new No("bad_request");
+        for (int i = 0; i < pts.length(); i++) {
+            JSONArray pt = pts.getJSONArray(i);
+            heldX = (float) pt.getDouble(0);
+            heldY = (float) pt.getDouble(1);
+            p.lineTo(heldX, heldY);
+        }
+        return true;
+    }
+
+    private void send(GestureDescription.StrokeDescription stroke) throws No {
+        CountDownLatch done = new CountDownLatch(1);
+        AtomicBoolean ok = new AtomicBoolean();
+        heldDone = done;
+        heldOk = ok;
+        boolean sent = s.dispatchGesture(new GestureDescription.Builder().addStroke(stroke).build(),
+                new AccessibilityService.GestureResultCallback() {
+                    @Override
+                    public void onCompleted(GestureDescription g) {
+                        ok.set(true);
+                        done.countDown();
+                    }
+
+                    @Override
+                    public void onCancelled(GestureDescription g) {
+                        done.countDown();
+                    }
+                }, null);
+        if (!sent) {
+            heldDone = null;
+            throw new No("failed");
+        }
+    }
+
+    private void waitHeld() throws No {
+        CountDownLatch done = heldDone;
+        if (done == null) return;
+        heldDone = null;
+        await(done, 3);
+        if (!heldOk.get()) throw new No("cancelled");
     }
 
     private void gesture(GestureDescription.StrokeDescription stroke) throws No {

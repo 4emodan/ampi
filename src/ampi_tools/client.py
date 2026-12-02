@@ -1270,6 +1270,10 @@ def device_parser() -> argparse.ArgumentParser:
     fl.add_argument("--screens", **screens)
     fsub.add_parser("back", help="Firefox's Back, then read the page")
     fsub.add_parser("decline", help="press a cookie box's free Reject all / Only necessary (nothing else)")
+    fc = fsub.add_parser("captcha", help="show the bot check on Firefox's screen live to the owner on their phone, who "
+                         "solves it there (Ampi never does); waits up to 95 s")
+    fc.add_argument("--wait", action="store_true", help="wait on for the owner (a check shown before)")
+    fc.add_argument("--stop", action="store_true", help="end the stream")
     return p
 
 
@@ -1285,6 +1289,8 @@ def device_ops(a: argparse.Namespace) -> list[dict]:
             return _op("firefox.read", screens=n, top=a.top or None)
         if f == "follow":
             return _op("firefox.follow", snapshot=a.reading, node=a.n, screens=n)
+        if f == "captcha":
+            return _op("firefox.captcha", wait=a.wait or None, stop=a.stop or None)
         return _op(f"firefox.{f}")
     if c in ("state", "apps", "stop", "phones", "info", "wake"):
         return _op(f"device.{c}")

@@ -165,6 +165,7 @@ public final class MainActivity extends Activity {
         Unlock.interrupt();
         Handover.clear();
         VaultSession.closeCurrent();
+        StreamSession.closeCurrent();
         Notes.clear(this);
         refresh();
     }

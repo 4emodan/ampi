@@ -1513,3 +1513,4 @@ from . import ops_attach  # noqa: E402,F401
 from . import ops_connect  # noqa: E402,F401
 from . import ops_wolt_app  # noqa: E402,F401
 from . import ops_firefox  # noqa: E402,F401
+from . import ops_captcha  # noqa: E402,F401

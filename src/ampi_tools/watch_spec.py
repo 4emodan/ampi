@@ -164,7 +164,7 @@ NOT_FOR_WATCHERS = frozenset({"telegram.revoke", "telegram.permissions", "info.r
                               "wolt.app_checkout", "wolt.app_order",
                               # Firefox on Ampi's phone: browsing there, the owner's chat only
                               "firefox.open", "firefox.search", "firefox.read", "firefox.follow", "firefox.back",
-                              "firefox.decline"}) \
+                              "firefox.decline", "firefox.captcha"}) \
     | SOCIAL_SESSION_READS | SOCIAL_SESSION_WRITES
 # Reads a watcher test run never makes for real: it gets stub data (ampi_tools.social_dm) instead.
 TEST_STUB_OPS = frozenset({"igweb.inbox", "igweb.dm"})

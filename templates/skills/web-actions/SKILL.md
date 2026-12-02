@@ -36,7 +36,7 @@ and `checkout close` before the script.
 
 If it needs the owner's account there, use the signin skill (a login they saved on their phone, unlocked by fingerprint).
 
-Stop and tell the owner when: a captcha or bot check shows (never try to get around it), it needs a login that isn't
+Stop and tell the owner when: a captcha or bot check shows (never try to get around it; the owner solves checks, and from the server's browser they can't be shown to them yet), it needs a login that isn't
 saved or a new account, card payment is needed (payment skill), or the page doesn't work here (an empty calendar or "Loading…" that
 never ends) in either engine: first close and try once with `--engine lightpanda` (no card payments there;
 sign in there only on sites for booking or membership, never mail or social ones). Then give the direct link, and offer to draft an email or message.

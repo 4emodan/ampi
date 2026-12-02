@@ -264,6 +264,31 @@ browser (`browse`, browser.py) stays the default for reading pages; this one is 
   (until the 2 Dec 2026 build) its buttons were listed but couldn't be pressed.
 - Mapped on Firefox 160.0.1 (Android 17, 2 Dec 2026) with Wikipedia, DuckDuckGo, the Guardian and Stack Overflow.
 
+### Bot checks, solved by the owner (ops_captcha.py)
+
+Ampi never solves a check (a slider to drag, pictures to pick, a box to press and hold) and never sends one to a
+solving service. `device firefox captcha` (`firefox.captcha`) shows the screen with the check live on the owner's own
+phone, and what they do there happens on Ampi's phone:
+
+- ampi-tools opens a screen channel on the phone gateway (`{"cmd":"stream","site","source":"phone"}` on its control
+  socket; docs/COMPANION.md, Checks to solve). The companion app (0.7 or later) shows a notification; tapping it opens
+  the picture with Done and Give up.
+- Pictures: Ampi Device's screenshots, 480 px wide at JPEG quality 50 (about 50-80 KB), about two a second while the
+  owner's screen shows them, none while a finger moves.
+- Touches: the owner's taps, drags and holds, in Ampi's phone's own pixels, become one held gesture (`touch`
+  down/move/up: strokes that continue each other, so the finger stays down in between). The touch-down is checked like
+  any press (Firefox at that point, not the system's panels); never within 3% of the sides, 4% of the top or 5% of the
+  bottom (the system's own gestures). Each part is sent off without waiting for the one before, which ends first; a
+  part on its way overlaps the finger's moving, so a drag goes on smoothly with about a second's delay. A finger that
+  stays down stays pressed (checked for 4 s).
+- It ends when the owner says Done or gives up, after 4 minutes, or when something else than Firefox shows (or a
+  guarded screen, a system panel, an address Ampi doesn't open): checked every 2 s. Ten an hour, one at a time.
+  Meanwhile every other action on the phone is refused.
+- `firefox.captcha` waits up to 95 s (the Bash time limit), then says the stream is still on; `--wait` waits on,
+  `--stop` ends it. After Done it reads the page again.
+- A source is either Ampi's phone or (later) the server's headless browser; the stream says which, and the app shows
+  it. Until then, flows, checkout and sign-in on the server's browser still stop at a check and tell the owner.
+
 ## Known limits
 
 - adb gives full control of the phone. On the box only ampihub reaches it (Unix sockets, above). On a separate hub
