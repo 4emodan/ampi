@@ -804,7 +804,7 @@ def _wolt_picks(s: argparse.ArgumentParser) -> None:
     s.add_argument("--address", help="a saved address: its label (work, home) or words of it")
     s.add_argument("--at", help="schedule: HH:MM today, or 'tomorrow HH:MM'")
     s.add_argument("--pay", help="a saved payment method: words of its name (a company budget, a card's last 4)")
-    s.add_argument("--tip", help="one of Wolt's tip buttons: 0, 1, 1.50, 2.50")
+    s.add_argument("--tip", help="one of Wolt's tip buttons: an amount (0, 1, 1.50) or a percentage (10%%)")
 
 
 def _op(name: str, **args: object) -> list[dict]:
