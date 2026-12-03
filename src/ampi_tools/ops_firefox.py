@@ -319,14 +319,8 @@ def _parents(layout: dict) -> dict:
 
 
 def _named_at(layout: dict, w: Any, x: int, y: int) -> dict | None:
-    """What the phone names at a point: the smallest labelled element there (as Ampi Device's `at`)."""
-    best = None
-    for n in layout.get("nodes") or []:
-        b = n.get("b") or [0, 0, 0, 0]
-        if n.get("w") == w and _label(n) and b[0] <= x < b[2] and b[1] <= y < b[3]:
-            if best is None or (b[2] - b[0]) * (b[3] - b[1]) < (best["b"][2] - best["b"][0]) * (best["b"][3] - best["b"][1]):
-                best = n
-    return best
+    """What the phone names at a point (Ampi Device's `at`)."""
+    return dev.named_at(layout, w, x, y)
 
 
 def aim(layout: dict, n: dict) -> tuple[int, int, str]:

@@ -59,12 +59,13 @@ class FakePhone:
         self.stopped = False
 
     def _at(self, x, y):
-        wins = {w["i"]: w for w in self.screen["windows"]}
-        hits = [n for n in self.screen["nodes"] if n["b"][0] <= x < n["b"][2] and n["b"][1] <= y < n["b"][3]]
-        if not hits:
-            return {"app": self.screen["app"], "label": ""}
-        n = min(hits, key=lambda n: (n["b"][2] - n["b"][0]) * (n["b"][3] - n["b"][1]))
-        return {"app": wins[n["w"]]["app"], "label": n["text"] or n["desc"]}
+        # As Ampi Device: the top window there (windows are listed top first), and what it names at the point.
+        for w in self.screen["windows"]:
+            b = w["b"]
+            if b[0] <= x < b[2] and b[1] <= y < b[3]:
+                n = dev.named_at(self.screen, w["i"], x, y)
+                return {"app": w["app"], "label": (n["text"] or n["desc"]).strip() if n else ""}
+        return {"app": "", "label": ""}
 
     async def call(self, req, acts=False):
         self.calls.append(req)
@@ -483,6 +484,52 @@ def test_a_label_covered_by_something_else_is_refused(phone):
     p.screen["nodes"].append(node(8, 1, "Delete account", [300, 2020, 800, 2080]))  # on top of “Add to order”
     out = ask(d, "device.press", app=WOLT, label="Add to order")
     assert not out["ok"] and "screen changed" in out["error"]
+
+
+def dialog_over_page():
+    """Wolt's "Continue order?" dialog drawn over a venue page whose smaller Delivery/Pickup switch Android still lists
+    under the dialog's button (as on Ampi's phone)."""
+    s = wolt_screen()
+    nodes = s["nodes"]
+    nodes[2]["b"] = [100, 2200, 980, 2300]
+    sw = {**node(4, 1, "", [53, 1209, 901, 1340], f=""), "cls": "View"}
+    nodes += [sw, {**node(5, 1, "", [53, 1209, 477, 1340], desc="Delivery, 25 to 40 minutes"), "p": 4},
+              {**node(6, 1, "", [477, 1209, 901, 1340], desc="Pickup, 5 to 10 minutes"), "p": 4},
+              {**node(7, 1, "", [0, 0, 1080, 2337], f=""), "cls": "FrameLayout"},
+              {**node(8, 1, "", [173, 792, 908, 1546], f=""), "cls": "ViewGroup", "p": 7},
+              {**node(9, 1, "Continue order?", [236, 876, 845, 939], f=""), "p": 8},
+              {**node(10, 1, "Continue order", [236, 1210, 845, 1336]), "p": 8}]
+    return s
+
+
+def test_a_dialogs_button_is_what_is_at_its_point_not_the_page_under_it(phone):
+    s = dialog_over_page()
+    assert dev.named_at(s, 1, 300, 1273)["text"] == "Continue order"
+    assert dev.named_at(s, 1, 880, 1273)["desc"].startswith("Pickup")  # an empty container covers nothing
+    s["nodes"][7]["f"] = "c"  # a backdrop that closes the dialog when pressed does
+    assert dev.named_at(s, 1, 880, 1273) is None
+    d, p = phone()
+    p.screen = s
+    assert ask(d, "device.press", app=WOLT, label="Continue order")["ok"]
+    assert p.acted()[-1]["expect"] == "Continue order"
+
+
+def test_drawing_order_decides_not_the_listed_order():
+    s = wolt_screen()
+    fab = {**node(4, 1, "", [0, 0, 1080, 2400], f=""), "o": 2}  # Wolt's floating buttons: listed first, drawn last
+    page = {**node(6, 1, "", [0, 0, 1080, 2400], f=""), "o": 1}
+    s["nodes"] += [fab, {**node(5, 1, "Search Wolt", [424, 2200, 656, 2263]), "p": 4}, page,
+                   {**node(7, 1, "", [0, 2150, 1080, 2287]), "p": 6}]  # a pressable row of the page under it
+    assert dev.named_at(s, 1, 500, 2230)["text"] == "Search Wolt"
+    fab["o"] = page["o"] = 0  # (an older Ampi Device: the listed order)
+    assert dev.named_at(s, 1, 500, 2230) is None
+
+
+def test_a_web_pages_elements_cover_nothing_of_each_other():
+    s = dialog_over_page()
+    s["nodes"][7]["cls"] = "WebView"  # the same boxes in a web page: its order isn't what is drawn over what
+    s["nodes"][4]["p"] = 7
+    assert dev.named_at(s, 1, 300, 1273)["desc"] == "Delivery, 25 to 40 minutes"  # the smallest, as before
 
 
 def test_unlabelled_points_only_in_the_owners_chat_on_full(phone):

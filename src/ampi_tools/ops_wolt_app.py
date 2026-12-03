@@ -316,15 +316,9 @@ async def press(s: Services, layout: dict, text: str, lowest: bool = False) -> N
 
 
 def _named_at(layout: dict, w: Any, x: int, y: int) -> dict | None:
-    """What the phone names at a point: the smallest labelled element there (as Ampi Device's `at`). Wolt keeps
-    checkout's elements under its sheets, so under a sheet's row that can be checkout's text, not the row."""
-    best: dict | None = None
-    for n in layout.get("nodes") or []:
-        b = n.get("b") or [0, 0, 0, 0]
-        if n.get("w") == w and _label(n) and b[0] <= x < b[2] and b[1] <= y < b[3]:
-            if best is None or (b[2] - b[0]) * (b[3] - b[1]) < (best["b"][2] - best["b"][0]) * (best["b"][3] - best["b"][1]):
-                best = n
-    return best
+    """What the phone names at a point (Ampi Device's `at`). Wolt keeps the page's elements under its sheets and
+    dialogs; what is drawn over them is what is named."""
+    return dev.named_at(layout, w, x, y)
 
 
 def aim(layout: dict | None, n: dict) -> tuple[int, int]:

@@ -199,7 +199,7 @@ final class Abilities {
             out.put(new JSONObject().put("i", me).put("w", window).put("p", parent).put("d", depth)
                     .put("cls", shortClass(n.getClassName())).put("text", n.isPassword() ? "(password)" : clip(n.getText()))
                     .put("desc", clip(n.getContentDescription())).put("rid", clip(n.getViewIdResourceName()))
-                    .put("b", box(b)).put("f", f.toString()));
+                    .put("b", box(b)).put("f", f.toString()).put("o", n.getDrawingOrder()));
         }
         for (int i = 0; i < n.getChildCount(); i++) walk(n.getChild(i), window, depth + 1, me, out);
     }
@@ -208,7 +208,7 @@ final class Abilities {
      * right before acting. */
     private static final class Hit {
         String app = "", label = "";
-        AccessibilityNodeInfo node;  // the smallest node there with a label (or the smallest at all)
+        AccessibilityNodeInfo node;  // the smallest uncovered node there with a label (or the smallest at all)
     }
 
     private Hit hit(int x, int y) {
@@ -219,34 +219,77 @@ final class Abilities {
             if (!b.contains(x, y)) continue;
             AccessibilityNodeInfo root = w.getRoot();
             h.app = app(root);
-            find(root, x, y, h, new long[] {Long.MAX_VALUE, Long.MAX_VALUE}, 0);
+            List<Cand> cs = new ArrayList<>();
+            if (root != null && root.isVisibleToUser()) find(root, x, y, cs, false, 0);
+            else for (AccessibilityNodeInfo k : kids(root, 0)) find(k, x, y, cs, false, 1);
+            long best = Long.MAX_VALUE, bare = Long.MAX_VALUE;
+            for (Cand c : cs) {
+                if (c.covered) continue;
+                if (!c.label.isEmpty() && c.area < best) {
+                    best = c.area;
+                    h.label = c.label;
+                    h.node = c.node;
+                } else if (h.label.isEmpty() && c.area < bare) {
+                    bare = c.area;
+                    h.node = c.node;
+                }
+            }
             return h;
         }
         return h;
     }
 
-    /** Like `walk`, it goes on through an element that isn't visible itself (a web page's zero-size wrapper around a
-     * box fixed over the page): what `layout` lists at a point can be named here. */
-    private static void find(AccessibilityNodeInfo n, int x, int y, Hit h, long[] best, int depth) {
+    /** An element at the point. `open` while its own children are gone through (they are drawn over it, not beside). */
+    private static final class Cand {
+        AccessibilityNodeInfo node;
+        String label;
+        long area;
+        boolean open, covered;
+    }
+
+    /** The visible elements at a point, in the order they are drawn (`layout`'s parents, each one's children by their
+     * drawing order): an element that is pressable or labelled covers every one before it there except its own parents
+     * (a dialog's button over the page under the dialog, a floating button over a list; Android still lists what is
+     * under them). Inside a web page the order is the page's, not the drawing's, so its elements cover nothing. It
+     * goes on inside an element that isn't at the point (a web page's wrapper around a box fixed over the page): what
+     * `layout` lists at a point can be named here. */
+    private static void find(AccessibilityNodeInfo n, int x, int y, List<Cand> cs, boolean web, int depth) {
         if (n == null || depth > 80) return;
-        if (!n.isVisibleToUser()) {
-            for (int i = 0; i < n.getChildCount(); i++) find(n.getChild(i), x, y, h, best, depth + 1);
-            return;
-        }
         Rect b = new Rect();
         n.getBoundsInScreen(b);
-        if (!b.contains(x, y)) return;
-        long area = (long) b.width() * b.height();
-        String l = label(n);
-        if (!l.isEmpty() && area < best[0]) {
-            best[0] = area;
-            h.label = l;
-            h.node = n;
-        } else if (h.label.isEmpty() && area < best[1]) {
-            best[1] = area;
-            h.node = n;
+        Cand c = null;
+        if (b.contains(x, y)) {
+            c = new Cand();
+            c.node = n;
+            c.label = label(n);
+            c.area = (long) b.width() * b.height();
+            if (!web && (!c.label.isEmpty() || n.isClickable())) {
+                for (Cand o : cs) if (!o.open) o.covered = true;
+            }
+            cs.add(c);
+            c.open = true;
         }
-        for (int i = 0; i < n.getChildCount(); i++) find(n.getChild(i), x, y, h, best, depth + 1);
+        boolean inWeb = web || "WebView".equals(shortClass(n.getClassName()));
+        for (AccessibilityNodeInfo k : kids(n, depth)) find(k, x, y, cs, inWeb, depth + 1);
+        if (c != null) c.open = false;
+    }
+
+    /** An element's children as `layout` gives them (going through ones that aren't visible), in drawing order. */
+    private static List<AccessibilityNodeInfo> kids(AccessibilityNodeInfo n, int depth) {
+        List<AccessibilityNodeInfo> out = new ArrayList<>();
+        through(n, depth, out);
+        out.sort(Comparator.comparingInt(AccessibilityNodeInfo::getDrawingOrder));  // (stable: listed order on ties)
+        return out;
+    }
+
+    private static void through(AccessibilityNodeInfo n, int depth, List<AccessibilityNodeInfo> out) {
+        if (n == null || depth >= 80) return;
+        for (int i = 0; i < n.getChildCount(); i++) {
+            AccessibilityNodeInfo k = n.getChild(i);
+            if (k == null) continue;
+            if (k.isVisibleToUser()) out.add(k);
+            else through(k, depth + 1, out);
+        }
     }
 
     private JSONObject at(int x, int y) throws JSONException {

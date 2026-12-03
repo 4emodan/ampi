@@ -113,8 +113,8 @@ class FirefoxPhone(FakePhone):
                 add("Button", [83, 1900 + 120 * k, 965, 1990 + 120 * k], box, text=name)
         add("View", [147, 149, 576, 275], -1, desc=f" {addr}. Search or enter address", rid="ADDRESSBAR_URL_BOX", f="")
         if self.tip:
-            wins.append({"i": 2, "type": "app", "app": FF, "title": "Pop-Up Window", "active": True,
-                         "b": [100, 1000, 980, 1400]})
+            wins.insert(1, {"i": 2, "type": "app", "app": FF, "title": "Pop-Up Window", "active": True,
+                            "b": [100, 1000, 980, 1400]})  # (windows are listed top first)
             add("Button", [700, 1300, 950, 1380], -1, text="Dismiss", rid="org.mozilla.firefox:id/cfr.dismiss", w=2)
         return {"app": FF, "cut": False, "windows": wins, "nodes": nodes}
 

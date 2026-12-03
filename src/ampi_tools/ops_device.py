@@ -732,6 +732,63 @@ async def _at(s: Services, x: int, y: int) -> dict:
     return await side(s).client.call({"cmd": "at", "x": x, "y": y})
 
 
+def named_at(layout: dict, w: Any, x: int, y: int) -> dict | None:
+    """What the phone names at a point of window `w` (as Ampi Device's `at`): the elements there in the order they are
+    drawn (parents before children, each one's children by their drawing order "o"), where one that is pressable or
+    labelled covers every earlier one but its own parents (a dialog's button, a floating button, over what Android
+    still lists under it); of those left, the smallest labelled. Inside a web page the order is the page's, not the
+    drawing's, so its elements cover nothing."""
+    nodes = [n for n in layout.get("nodes") or [] if n.get("w") == w]
+    by = {n.get("i"): n for n in nodes}
+    kids: dict[Any, list[dict]] = {}
+    for n in nodes:
+        kids.setdefault(n.get("p") if n.get("p") in by else -1, []).append(n)
+    drawn: list[dict] = []
+    stack = [iter(sorted(kids.get(-1, []), key=_order))]
+    while stack:
+        n = next(stack[-1], None)
+        if n is None:
+            stack.pop()
+            continue
+        drawn.append(n)
+        stack.append(iter(sorted(kids.get(n.get("i"), []), key=_order)))  # (sorted: stable, listed order on ties)
+    here: list[tuple[dict, set, bool]] = []  # (element, its parents, inside a web page)
+    for n in drawn:
+        b = n.get("b") or [0, 0, 0, 0]
+        if not (b[0] <= x < b[2] and b[1] <= y < b[3]):
+            continue
+        ups, web, q = set(), False, n.get("p")
+        while q not in (None, -1) and q in by and q not in ups:
+            ups.add(q)
+            web = web or str(by[q].get("cls") or "").rsplit(".", 1)[-1] == "WebView"
+            q = by[q].get("p")
+        here.append((n, ups, web))
+    top: list[dict] = []
+    for n, ups, web in here:
+        if not web and (_named(n) or "c" in str(n.get("f") or "")):
+            top = [m for m in top if m.get("i") in ups]
+        top.append(n)
+    best = None
+    for n in top:
+        if _named(n) and (best is None or _area(n) < _area(best)):
+            best = n
+    return best
+
+
+def _order(n: dict) -> int:
+    o = n.get("o")
+    return o if isinstance(o, int) and not isinstance(o, bool) else 0
+
+
+def _named(n: dict) -> str:
+    return str(n.get("text") or "").strip() or str(n.get("desc") or "").strip()
+
+
+def _area(n: dict) -> int:
+    b = n.get("b") or [0, 0, 0, 0]
+    return (b[2] - b[0]) * (b[3] - b[1])
+
+
 def _node_of(s: Services, a: dict) -> dict:
     """An element from a screen read earlier (`device screen`): by snapshot + number, or the one element with a label."""
     d = side(s)

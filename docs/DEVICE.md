@@ -233,9 +233,13 @@ the app the way a person would and reads what it shows.
 - What the phone does that the code allows for:
   - Its screen turns off 30 s after the last touch, and Ampi Device's presses don't count as touches, so every read
     wakes it first; a press made just as it went off is refused by the phone and read again.
-  - Wolt keeps checkout's elements under its sheets (schedule, payment, Location) in the same window, and Ampi
-    Device names the smallest labelled element at a point, so a press aims at a spot of its target that nothing
-    smaller covers (`aim()`); a press that lands while a sheet or dialog is still sliding in is retried.
+  - Wolt keeps the page's elements listed under its sheets (schedule, payment, Location) and dialogs ("Continue
+    order?") in the same window, and lists its floating "Search Wolt" button before the page it floats over. So Ampi
+    Device names what is drawn on top at a point: elements in drawing order (each one's children by Android's
+    drawing order, `o` in `layout`), where a pressable or labelled one covers everything drawn before it except its
+    own parents; of what is left, the smallest labelled (`ops_device.named_at` is the same rule; inside a web page,
+    whose order isn't the drawing's, nothing covers). A press aims at a spot of its target that is named as it
+    (`aim()`); a press that lands while a sheet or dialog is still sliding in is retried.
   - Wolt's in-app notifications ("The staff has seen your order") and the bubble it floats for an order on its way
     (`bubblesLayout`, "13:00") are left out of every reading: never taken for the venue, a time or a row. A
     notification's own **Got it!** is pressed to close it (a press under it would open the order's tracking).
