@@ -1,20 +1,20 @@
-"""Wolt through the official app on Ampi's phone (the app channel of the Wolt adapter; docs/DEVICE.md).
+"""Wolt through the official app on Ampi's phone, signed in to the owner's account (docs/DEVICE.md). wolt.com's
+website refuses automated use, so the whole Wolt adapter goes through the app: this module moves through its
+screens and does checkout and ordering; ops_wolt.py searches, reads menus and fills the cart with it.
 
-Search, menus and filling a basket go through wolt.com's API (ops_wolt.py). The final steps go through the Wolt app
-on Ampi's phone, signed in to the owner's account:
-
-- `wolt.app_checkout`: opens the venue in the app, its saved cart, then checkout, and reads what Wolt shows there
-  (items, delivery or pickup, address, time, payment, fees, total). Asked to, it first picks there: delivery or
+- `wolt.checkout`: opens the venue in the app, its saved cart, then checkout, and reads what Wolt shows there
+  (items, delivery or pickup, address, time, payment, fees, tip, total). Asked to, it first picks there: delivery or
   pickup, one of the owner's saved addresses, a scheduled time, one of their saved payment methods, and one of Wolt's
   tip buttons. It never changes the cart, never adds an address or a card, and never presses Place/Schedule order.
-- `wolt.app_order`: presses **Place order** (**Schedule order** for a scheduled time). Always asks the owner, with the
-  checkout as it was read; right before the press it goes to checkout again, makes the same picks, reads it, and
-  presses only if items, address, time, payment and total are exactly what the owner approved. One press; whatever
-  Wolt shows next is reported, never answered.
+- `wolt.order`: presses **Place order** (**Schedule order** for a scheduled time). The one Wolt action that always
+  asks the owner, with the order as it was read (items, address, time, payment, tip, fees, total); right before the
+  press it goes to checkout again, makes the same picks, reads it, and presses only if all of that is exactly what
+  the owner approved. One press; whatever Wolt shows next is reported, never answered.
 
-Both are for the owner's own chat only, and follow the owner's [device] mode for the Wolt app: off or read refuses
-them. Screens are recognised by the app's element ids and texts (Wolt 26.47, English); anything else stops the
-step and says what is on screen.
+Everything else in Wolt doesn't ask. Changes (cart, checkout, order) are for the owner's own chat only; reads also for
+the owner's approved watchers. The owner's [device] mode for the Wolt app counts: off or read refuses them all (moving
+through the app is acting in it). Screens are recognised by the app's element ids and texts (Wolt 26.47, English);
+anything else stops the step and says what is on screen.
 """
 
 from __future__ import annotations
@@ -27,10 +27,14 @@ from typing import Any
 from . import ops_device as dev
 from .ops import FIELDS, OPS, PRE_RESOLVE, Op, Result, Services, _choice, _text, need
 from .todoist import ToolError
-from .wolt import money, one_line, share_url, slug
+from .wolt import is_link, money, one_line
 
 WOLT = "com.wolt.android"
-OPS_HERE = ("wolt.app_checkout", "wolt.app_order")
+HOME_LINK = "https://wolt.com/en/discovery"  # the app opens its home for it
+READ_OPS = frozenset({"wolt.venues", "wolt.venue", "wolt.menu", "wolt.item", "wolt.cart", "wolt.carts", "wolt.orders"})
+CHANGE_OPS = frozenset({"wolt.add", "wolt.remove", "wolt.checkout", "wolt.order"})
+SEARCH_FIELD = "Search restaurants, stores, items"
+STORE_SEARCH = "Search this store"
 STEPS_WAIT = 25  # seconds for the app to get from the venue link to checkout
 SCROLLS = 8  # at most this many swipes to read a cart or a checkout
 PLACE = "Place order"
@@ -95,7 +99,8 @@ def _visible(n: dict) -> bool:
 
 
 def kind(layout: dict) -> str:
-    """Which of Wolt's screens this is: dialog, venue, cart, checkout, signin, or other."""
+    """Which of Wolt's screens this is: dialog, checkout, cart, item (an item's sheet over its venue), storesearch
+    (a venue's own search), venue, search, results (the search's results), orders, home, signin, or other."""
     if layout.get("app") != WOLT:
         return "other"
     nodes = wolt_nodes(layout)
@@ -105,10 +110,24 @@ def kind(layout: dict) -> str:
         return "dialog"
     if "rvCheckout" in rids:
         return "checkout"
-    if "Your order" in texts and "clItemContainer" in rids:
+    if "Your order" in texts and ({"tvCount", "tvCartEmptyTitle"} & rids):
         return "cart"
-    if "store-name" in rids:
+    if "unified-store-item-detail-root" in rids:
+        return "item"
+    if STORE_SEARCH in texts or "store_search_section_title" in rids or \
+            any(_rid(n) == "header-row" and _label(n).endswith(", Show items") for n in nodes):
+        return "storesearch"
+    if "store-name" in rids or "unified-store-ready" in rids:  # (the name scrolls away with the header)
         return "venue"
+    if "sr_rv_main" in rids:
+        return "results"
+    if "Your orders" in texts and {"Shopping carts", "Order again"} <= texts:
+        return "orders"
+    if any(_label(n) in (SEARCH_FIELD, "Close search") for n in nodes) or \
+            {"autocomplete-store-suggestion", "suggestion-row"} & rids:
+        return "search"
+    if "Search Wolt" in texts and "Orders and carts" in texts:
+        return "home"
     if {"Continue with Google", "Continue with email", "Check your email!"} & texts:
         return "signin"
     return "other"
@@ -135,7 +154,7 @@ def cart_lines(nodes: list[dict]) -> list[dict]:
     cur: dict | None = None
     for n in nodes:
         rid, t = _rid(n), str(n.get("text") or "").strip()
-        if t == "Recommended for you":
+        if t in ("Recommended for you", "Unlock savings"):  # Wolt's suggestions below (in the same kind of box)
             break
         if rid == "tvCount" and t.isdigit():
             cur = {"count": int(t), "name": "", "options": "", "price": None}
@@ -214,22 +233,29 @@ def fingerprint(r: dict) -> dict:
             "card": r.get("card"), "total": r.get("total"), "button": r.get("button")}
 
 
+def is_tip(label: str) -> bool:
+    return "tip" in label.casefold()
+
+
 def summary_text(r: dict) -> str:
-    out = [f"Wolt order at {r['venue']} (Ampi's phone, the owner's account):"]
-    out += [f"  {ln['count']}× {ln['name']}" + (f" ({ln['options']})" if ln["options"] else "") +
+    """The order as Wolt's checkout shows it: items, where, when, payment, every fee row, the tip, the total."""
+    out = [f"Wolt order at {r['venue']} (Ampi's phone, the owner's account):", "  Items:"]
+    out += [f"    {ln['count']}× {ln['name']}" + (f" ({ln['options']})" if ln["options"] else "") +
             (f": {money(ln['price'])}" if ln["price"] is not None else "") for ln in r["lines"]]
     if r.get("method") == "pickup":
         out.append("  Pickup at the venue")
     else:
         out.append("  Deliver to: " + (" / ".join(r["address"]) if r.get("address") else "(not shown)"))
-    if r.get("when"):
-        out.append(f"  When: {r['when']}")
-    for k, v in (r.get("rows") or {}).items():
-        if k != "Total":
+    out.append(f"  When: {r.get('when') or 'as soon as possible'}")
+    rows_ = r.get("rows") or {}
+    for k, v in rows_.items():
+        if k != "Total" and not is_tip(k):
             out.append(f"  {k}: {money(v)}")
-    paid = (f", charged to the card ending {r['card']}" if r.get("card") else
-            f", paid with {r['payment']}" if r.get("payment") else "")
-    out.append(f"  TOTAL: {money(r['total'])}{paid}")
+    tips = [(k, v) for k, v in rows_.items() if is_tip(k)]
+    out.append("  Courier tip: " + (", ".join(money(v) for _, v in tips) if tips else "none"))
+    paid = (f"card ending {r['card']}" if r.get("card") else r.get("payment") or "(not shown)")
+    out.append(f"  Payment: {paid}")
+    out.append(f"  TOTAL: {money(r['total'])}")
     return "\n".join(out)
 
 
@@ -250,7 +276,33 @@ async def screen(s: Services) -> dict:
     # checkout with picks takes longer. So every read wakes it first (nothing happens when it is on); a press made
     # just as it went off is refused by the phone (it isn't Wolt there) and read again.
     await dev.side(s).client.call({"cmd": "wake"})
-    return await dev._guard(s, acts=True, reading=True)
+    layout = await dev._guard(s, acts=True, reading=True)
+    for _ in range(3):
+        got = note_button(layout)
+        if got is None:
+            break
+        # Wolt's own banner over the top ("The staff has seen your order"): its "Got it!" only closes it.
+        x, y = dev._center(got)
+        try:
+            await dev._act(s, {"app": WOLT}, {"cmd": "tap", "x": x, "y": y, "expect": "Got it!", "long": False})
+        except ToolError:
+            pass
+        await asyncio.sleep(0.8)
+        layout = await dev._guard(s, acts=True, reading=True)
+    return layout
+
+
+def note_button(layout: dict) -> dict | None:
+    """The "Got it!" of a banner Wolt slides over the top of its screens, if one is there."""
+    wins = {w.get("i") for w in layout.get("windows") or [] if w.get("app") == WOLT}
+    nodes = [n for n in layout.get("nodes") or [] if n.get("w") in wins]
+    notes = [n["b"] for n in nodes if _rid(n) == "InAppNotification" and n.get("b")]
+    for n in nodes:
+        b = n.get("b") or [0, 0, 0, 0]
+        if _label(n) == "Got it!" and _visible(n) and any(
+                nb[0] <= b[0] and b[2] <= nb[2] and nb[1] <= b[1] and b[3] <= nb[3] for nb in notes):
+            return n
+    return None
 
 
 async def press(s: Services, layout: dict, text: str, lowest: bool = False) -> None:
@@ -324,32 +376,187 @@ async def settle(s: Services, ok, what: str) -> dict:
             raise ToolError(f"Wolt didn't show {what}; " + what_is_there(layout))
 
 
-async def venue_link(s: Services, venue: str) -> tuple[str, str]:
-    w = s.wolt_client
-    if w is None:
-        raise ToolError("Wolt isn't set up")
-    st = await w.venue_static(venue)
-    v = st.get("venue") or {}
-    url = share_url(v.get("share_url"))
-    if not url:
-        raise ToolError("Wolt didn't return that venue's link")
-    return re.sub(r"[?#].*", "", url), one_line(v.get("name"), 100)
+def norm(x: str) -> str:
+    return re.sub(r"\W+", " ", x.casefold()).strip()
 
 
 def same_name(a: str, b: str) -> bool:
-    norm = (lambda x: re.sub(r"\W+", " ", x.casefold()).strip())
     return bool(a and b) and (norm(a) == norm(b) or norm(a).startswith(norm(b)) or norm(b).startswith(norm(a)))
 
 
-async def to_checkout(s: Services, venue: str, picks: dict | None = None) -> dict:
-    """From the venue's link to its checkout, through the cart saved in the owner's account; makes the `picks` there
-    (see choices()). Returns what was read: venue, lines (from the cart), method, address, when, payment, card, rows,
-    total, button."""
-    url, name = await venue_link(s, venue)
+def pick_named(q: str, names: list[str], what: str) -> int:
+    """The one of `names` that is `q`: the same words, else the only one starting with them, else the only one that
+    has them; otherwise it says which there are."""
+    nq = norm(q)
+    for test in (lambda n: norm(n) == nq, lambda n: norm(n).startswith(nq),
+                 lambda n: re.search(r"(?<!\w)" + re.escape(nq) + r"(?!\w)", norm(n)) is not None):
+        hits = [i for i, n in enumerate(names) if test(n)]
+        if len(hits) == 1:
+            return hits[0]
+        if len(hits) > 1:
+            raise ToolError(f"several {what}s are “{q}”: " + "; ".join(one_line(names[i], 80) for i in hits[:8])
+                            + ". Say which, in full")
+    raise ToolError(f"no {what} “{q}” there" + (" (Wolt shows: " + "; ".join(one_line(n, 60) for n in names[:12]) + ")"
+                                                 if names else ""))
+
+
+async def wake(s: Services) -> None:
     woke = await dev.side(s).client.call({"cmd": "wake"})  # (the screen turns off after a while: nothing to read then)
     if not woke.get("screen_on", True):
         raise ToolError("Ampi's phone didn't turn its screen on; nothing was done")
-    await dev._act(s, {"app": WOLT}, {"cmd": "open", "link": url})
+
+
+async def wait_for(s: Services, kinds: tuple[str, ...], what: str, dialog: bool = True) -> dict:
+    """Reads the screen until it is one of `kinds`; "Continue order?" (a cart saved at a venue) is answered with
+    Continue order, which keeps that cart."""
+    deadline = time.monotonic() + STEPS_WAIT
+    dialogs = 0
+    while True:
+        await asyncio.sleep(1.0)
+        layout = await screen(s)
+        k = kind(layout)
+        if k in kinds:
+            return layout
+        if k == "dialog" and dialog and dialogs < 3:
+            try:
+                await press(s, layout, "Continue order")
+                dialogs += 1
+            except Moving:
+                pass
+            continue
+        if k == "signin":
+            raise ToolError("the Wolt app on Ampi's phone isn't signed in; the owner signs it in (email link)")
+        if time.monotonic() >= deadline:
+            raise ToolError(f"Wolt didn't show {what}; " + what_is_there(layout))
+
+
+async def home(s: Services) -> dict:
+    """The Wolt app's home (its own link opens it, from wherever the app was)."""
+    await wake(s)
+    await dev._act(s, {"app": WOLT}, {"cmd": "open", "link": HOME_LINK})
+    return await wait_for(s, ("home",), "its home")
+
+
+async def leave(s: Services) -> bool:
+    """Back to the app's home with Back, the way a person leaves a venue: Wolt saves a cart changed at a venue to the
+    owner's account only then (jumping away with a link drops the change). True once home is reached."""
+    for _ in range(6):
+        await asyncio.sleep(1.0)
+        layout = await screen(s)
+        k = kind(layout)
+        if k == "home":
+            return True
+        if layout.get("app") != WOLT or k in ("signin", "dialog"):
+            return False
+        await dev._act(s, {"app": WOLT}, {"cmd": "key", "key": "back"})
+    return False
+
+
+async def type_into(s: Services, find, value: str, what: str) -> None:
+    """Puts `value` into the text field find(layout) gives (replacing what it had)."""
+    deadline = time.monotonic() + STEPS_WAIT
+    while True:
+        layout = await screen(s)
+        n = find(layout)
+        if n is not None:
+            try:
+                x, y = aim(layout, n)
+                await dev._act(s, {"app": WOLT}, {"cmd": "act", "x": x, "y": y, "expect": _label(n),
+                                                  "gesture": "set_text", "text": value})
+                return
+            except Moving:
+                pass
+        if time.monotonic() >= deadline:
+            raise ToolError(f"{what} isn't on Wolt's screen; " + what_is_there(layout))
+        await asyncio.sleep(0.7)
+
+
+def field(*labels: str):
+    """A text field: its own text, or the hint Wolt shows in it (as the phone names it)."""
+    def find(layout: dict) -> dict | None:
+        nodes = wolt_nodes(layout)
+        for n in nodes:
+            if "e" in (n.get("f") or "") and _visible(n):
+                inner = [x for x in nodes if x.get("p") == n.get("i") and _label(x)]
+                if _label(n) in labels or any(_label(x) in labels for x in inner):
+                    return inner[0] if not _label(n) and inner else n
+        return None
+    return find
+
+
+def store_suggestions(layout: dict) -> list[dict]:
+    return [n for n in wolt_nodes(layout) if _rid(n) == "autocomplete-store-suggestion" and _label(n) and _visible(n)]
+
+
+def suggestion_name(n: dict) -> str:
+    """"Sushi Home, 9.6 star ratings, Opens in 33 mins, Wolt+" → "Sushi Home" (a name with a comma keeps it: the
+    details start at the first part Wolt adds)."""
+    parts = _label(n).split(", ")
+    keep = [parts[0]]
+    for p in parts[1:]:
+        if re.search(r"star ratings|^\d+([.,]\d+)?\s?k?m$|^Opens|^Closed|^Sponsored|^Wolt\+|%|^Open until|min$", p):
+            break
+        keep.append(p)
+    return ", ".join(keep)
+
+
+async def search(s: Services, q: str) -> dict:
+    """Wolt's search with `q` typed in (its suggestions showing)."""
+    layout = await home(s)
+    await tap(s, _labelled("Search Wolt"), "Search Wolt")
+    await wait_for(s, ("search",), "its search")
+    await type_into(s, field(SEARCH_FIELD), q, "The search field")
+    deadline = time.monotonic() + STEPS_WAIT
+    while True:
+        await asyncio.sleep(1.2)
+        layout = await screen(s)
+        if kind(layout) == "search" and any(_rid(n) == "suggestion-row" for n in wolt_nodes(layout)):
+            return layout
+        if time.monotonic() >= deadline:
+            raise ToolError("Wolt's search showed nothing for that; " + what_is_there(layout))
+
+
+async def open_venue(s: Services, venue: str) -> tuple[dict, str]:
+    """The venue's page in the app: a wolt.com link is opened there; a name is looked up in Wolt's search and the venue
+    it suggests by that name is opened. Returns the page and the venue's name as Wolt shows it."""
+    if is_link(venue):
+        await wake(s)
+        await dev._act(s, {"app": WOLT}, {"cmd": "open", "link": venue})
+        layout = await wait_for(s, ("venue",), "the venue")
+        return layout, title(layout)
+    layout = await search(s, venue)
+    found = store_suggestions(layout)
+    names = [suggestion_name(n) for n in found]
+    i = pick_named(venue, names, "venue")
+    name = names[i]
+    await tap(s, _same(found[i]), name)
+    layout = await wait_for(s, ("venue",), f"{name}'s page")
+    if not same_name(title(layout), name):
+        raise ToolError(f"Wolt opened {title(layout) or 'another venue'}, not {name}; stopped")
+    return layout, title(layout)
+
+
+async def to_cart(s: Services, venue: str) -> tuple[dict, str]:
+    """The owner's saved cart at that venue, open in the app."""
+    layout, name = await open_venue(s, venue)
+    deadline = time.monotonic() + STEPS_WAIT
+    while "View order" not in _texts(layout):
+        if time.monotonic() >= deadline:
+            raise ToolError(f"there's no cart at {name} in the owner's Wolt (add something first: `wolt add`)")
+        await asyncio.sleep(1.0)
+        layout = await screen(s)
+    await tap(s, _labelled("View order"), "View order")
+    layout = await wait_for(s, ("cart",), "the cart")
+    if not same_name(title(layout), name):
+        raise ToolError(f"the cart open in Wolt is {title(layout) or '?'}'s, not {name}; stopped")
+    return layout, name
+
+
+async def to_checkout(s: Services, venue: str, picks: dict | None = None) -> dict:
+    """From the venue to its checkout, through the cart saved in the owner's account; makes the `picks` there
+    (see choices()). Returns what was read: venue, lines (from the cart), method, address, when, payment, card, rows,
+    total, button."""
+    layout, name = await open_venue(s, venue)
     lines: list[dict] | None = None
     deadline = time.monotonic() + STEPS_WAIT
     pressed: set[str] = set()
@@ -396,15 +603,16 @@ async def to_checkout(s: Services, venue: str, picks: dict | None = None) -> dic
             raise ToolError("the Wolt app on Ampi's phone isn't signed in; the owner signs it in (email link)")
         elif time.monotonic() >= deadline:
             if k == "venue" and "view" not in pressed:
-                raise ToolError(f"there's no cart at {name} in the owner's Wolt (fill one first: `wolt basket`)")
+                raise ToolError(f"there's no cart at {name} in the owner's Wolt (add something first: `wolt add`)")
             raise ToolError("Wolt didn't get to checkout; it shows " + what_is_there(layout))
 
 
 async def read_cart(s: Services, layout: dict) -> list[dict]:
     seen = cart_lines(wolt_nodes(layout))
     for _ in range(SCROLLS):
-        texts = {_label(n) for n in wolt_nodes(layout)}
-        if "Recommended for you" in texts:
+        nodes = wolt_nodes(layout)
+        if {"Recommended for you", "Unlock savings"} & {_label(n) for n in nodes if _visible(n)} or \
+                any(_rid(n) == "tvCartEmptyTitle" for n in nodes):
             return seen
         await scroll(s, layout)
         layout = await screen(s)
@@ -814,19 +1022,26 @@ async def pick_tip(s: Services, layout: dict, tip: int | str) -> dict:
 
 def check(s: Services, ops: list[dict], origin: str) -> None:
     """Before anything is asked of the phone (server.run)."""
-    mine = [o for o in ops if o["op"] in OPS_HERE]
+    mine = [o for o in ops if o["op"].startswith("wolt.")]
     if not mine:
         return
-    if origin != "private":
-        raise ToolError("the Wolt app on Ampi's phone is only for the owner's own chat")
+    for o in mine:
+        if o["op"] in CHANGE_OPS and origin != "private":
+            raise ToolError("changing anything in Wolt on Ampi's phone is only for the owner's own chat")
+        if origin != "private" and not origin.startswith("watcher:"):
+            raise ToolError("Wolt on Ampi's phone is only for the owner's own chat and approved watchers")
     if len(ops) > 1:
-        raise ToolError("one Wolt app action per request")
+        raise ToolError("one Wolt action per request (each one moves the app on Ampi's phone)")
     dev.side(s)
     allowed(s)
 
 
+def _quote(v: str) -> str:
+    return "'" + v.replace("'", "'\\''") + "'"
+
+
 def _again(venue: str, picks: dict) -> str:
-    out = ["wolt app-order", slug(venue)]
+    out = ["wolt order", _quote(venue)]
     if picks.get("method"):
         out.append("--" + picks["method"])
     if picks.get("address"):
@@ -854,7 +1069,7 @@ async def resolve_order(s: Services, a: dict) -> dict:
     picks = choices(a)
     allowed(s)
     r = await to_checkout(s, venue, picks)
-    return {"resolved": {**r, "slug": slug(venue), "picks": picks}}
+    return {"resolved": {**r, "slug": venue, "picks": picks}}
 
 
 async def app_order(s: Services, a: dict) -> Result:
@@ -896,7 +1111,7 @@ async def describe_order(s: Services, a: dict) -> str:
 FIELDS.update({"method": _choice("delivery", "pickup"), "address": _text(80, True), "when": _text(20, True),
                "pay": _text(80, True), "tip": lambda v: str(v)[:8]})
 OPS.update({
-    "wolt.app_checkout": Op("wolt.app_checkout", False, app_checkout),
-    "wolt.app_order": Op("wolt.app_order", True, app_order, describe_order, "PLACE WOLT ORDER"),
+    "wolt.checkout": Op("wolt.checkout", False, app_checkout),
+    "wolt.order": Op("wolt.order", True, app_order, describe_order, "PLACE WOLT ORDER"),
 })
-PRE_RESOLVE["wolt.app_order"] = resolve_order
+PRE_RESOLVE["wolt.order"] = resolve_order

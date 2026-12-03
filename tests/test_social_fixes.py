@@ -363,7 +363,7 @@ def test_decide_marks_social_requests_for_the_bridge(web):
 
 
 @pytest.mark.parametrize("op", ["info.fields", "gmail.search", "todoist.tasks", "telegram.send", "maps.search",
-                                "wolt.status", "youtube.feed", "payment.log", "checkout.open"])
+                                "wolt.venues", "youtube.feed", "payment.log", "checkout.open"])
 def test_other_services_are_refused_in_social_mode(web, op):
     w = web()
     resp = ask(w, (op, {}))

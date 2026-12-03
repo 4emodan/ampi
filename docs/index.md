@@ -17,7 +17,7 @@ to it or connect an account to it.
   changes something important asks the owner first with Approve / Reject buttons.
 - Runs "watchers": small automations the owner approves (for example, a summary of each email from a school).
 - Optional integrations the owner can turn on: Telegram, YouTube, Google Maps, Google Calendar,
-  Contacts, Drive, Sheets and Docs, Wolt, Threads, Instagram, a sandboxed
+  Contacts, Drive, Sheets and Docs, Wolt, RSS feeds, Threads, Instagram, a sandboxed
   web browser, and checkout with the owner's approval.
 
 ## Links

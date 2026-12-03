@@ -675,88 +675,112 @@ def docs_main(argv: list[str] | None = None) -> int:
 
 
 def wolt_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="wolt", description="Wolt: venues, menus, the owner's orders and baskets.")
+    p = argparse.ArgumentParser(prog="wolt", description="Wolt, through the Wolt app on Ampi's phone (the owner's "
+                                                         "account): venues, menus, the cart, checkout, ordering.")
     p.add_argument("-m", "--reason", help="why (shown to the owner if a request needs approval)")
     sub = p.add_subparsers(dest="cmd", required=True)
-    s = sub.add_parser("venues", help="restaurants and shops delivering near the owner")
-    s.add_argument("query", nargs="?", help="e.g. sushi, pizza, pharmacy")
-    s.add_argument("--near", help="lat,lng (default: the owner's home area)")
-    s.add_argument("--at", help="one of the owner's places by name, e.g. work (instead of --near)")
-    s.add_argument("--open", action="store_true", help="only venues taking orders now")
-    s.add_argument("-n", "--limit", type=int, default=15)
-    s = sub.add_parser("dishes", help="search dishes and products across venues")
-    s.add_argument("query")
-    s.add_argument("--near")
-    s.add_argument("--at", help="one of the owner's places by name, e.g. work")
-    s.add_argument("-n", "--limit", type=int, default=20)
-    s = sub.add_parser("venue", help="hours, open now, delivery estimate, minimum order, fees")
-    s.add_argument("venue", help="slug or wolt.com link")
-    s.add_argument("--near")
-    s.add_argument("--at", help="one of the owner's places by name, e.g. work")
-    s = sub.add_parser("menu", help="a venue's menu (shops: --search)")
-    s.add_argument("venue")
-    s.add_argument("--search")
+    venue_help = "the venue's name as Wolt shows it (or a wolt.com venue link)"
+    s = sub.add_parser("venues", help="Wolt's search: restaurants and shops near the address picked in the app")
+    s.add_argument("query", help="e.g. sushi, pizza, pharmacy, a venue's name")
+    s.add_argument("-n", "--limit", type=int, default=12)
+    s = sub.add_parser("venue", help="a venue: open now, delivery and pickup times, fees, minimum order, rating")
+    s.add_argument("venue", help=venue_help)
+    s = sub.add_parser("menu", help="a venue's menu, top to bottom (shops: --search)")
+    s.add_argument("venue", help=venue_help)
+    s.add_argument("--search", help="search the venue's menu instead")
     s = sub.add_parser("item", help="one item with all its choices")
-    s.add_argument("venue")
-    s.add_argument("item")
-    sub.add_parser("orders", help="the owner's recent orders").add_argument("-n", "--limit", type=int, default=10)
-    sub.add_parser("order", help="status of one order").add_argument("order_id")
-    s = sub.add_parser("app-checkout", help="on Ampi's phone: open the venue's cart in the Wolt app, go to checkout, "
-                                            "make the picks given and read it (address, time, payment, fees, total); "
-                                            "orders nothing")
+    s.add_argument("venue", help=venue_help)
+    s.add_argument("item", help="its name as the menu shows it")
+    s = sub.add_parser("add", help="add an item to the owner's cart at that venue (orders nothing)")
+    s.add_argument("venue", help=venue_help)
+    s.add_argument("item", help="its name as the menu shows it")
+    s.add_argument("--count", type=int, help="how many (default 1)")
+    s.add_argument("-o", "--option", action="append", dest="options", metavar="GROUP=CHOICE",
+                   help="a choice: 'GROUP=CHOICE', or just 'CHOICE'; several of one: 'CHOICE x3'; repeat for more")
+    s = sub.add_parser("remove", help="take an item out of the owner's cart at that venue")
+    s.add_argument("venue", help=venue_help)
+    s.add_argument("item", help="its name as the cart shows it")
+    s.add_argument("--count", type=int, help="how many (default 1)")
+    s = sub.add_parser("cart", help="the owner's cart at that venue")
+    s.add_argument("venue", help=venue_help)
+    sub.add_parser("carts", help="all the owner's carts").add_argument("-n", "--limit", type=int, default=10)
+    sub.add_parser("orders", help="the owner's recent orders and their status").add_argument(
+        "-n", "--limit", type=int, default=8)
+    s = sub.add_parser("checkout", help="go to that venue's checkout, make the picks given and read it (items, "
+                                        "address, time, payment, fees, tip, total); orders nothing")
     _wolt_picks(s)
-    s = sub.add_parser("app-order", help="on Ampi's phone: press Place order (Schedule order) at that venue's checkout "
-                                         "in the Wolt app, with the same picks (always asks the owner, with the "
-                                         "checkout as read; that payment is charged)")
+    s = sub.add_parser("order", help="press Place order (Schedule order) at that venue's checkout with the same picks "
+                                     "(always asks the owner, with the order in full; that payment is charged)")
     _wolt_picks(s)
-    s = sub.add_parser("basket", help="put items into the owner's Wolt basket (they check out in the app)")
-    s.add_argument("venue")
-    s.add_argument("-f", "--file", required=True, help='JSON list: [{"id": ITEM_ID, "count": 1, "options": {...}}]')
-    s.add_argument("--replace", action="store_true", help="replace an existing basket there (asks the owner)")
-    s.add_argument("--near", help="lat,lng of the delivery area (default: the owner's home area)")
-    s.add_argument("--at", help="deliver to one of the owner's places by name, e.g. work")
-    sub.add_parser("status", help="setup")
     sub.add_parser("approvals", help="recent approval requests and their outcome")
     return p
 
 
 def wolt_ops(a: argparse.Namespace) -> list[dict]:
     c = a.cmd
-    near = getattr(a, "near", None)
-    at = getattr(a, "at", None)
-    if near and at:
-        raise SystemExit("wolt: give --near or --at, not both")
     if c == "venues":
-        return _op("wolt.venues", query=a.query, lat_lng=near, place=at, open=a.open, limit=a.limit)
-    if c == "dishes":
-        return _op("wolt.dishes", query=a.query, lat_lng=near, place=at, limit=a.limit)
-    if c == "venue":
-        return _op("wolt.venue", venue=a.venue, lat_lng=near, place=at)
+        return _op("wolt.venues", query=a.query, limit=a.limit)
+    if c in ("venue", "cart"):
+        return _op(f"wolt.{c}", venue=a.venue)
     if c == "menu":
         return _op("wolt.menu", venue=a.venue, search=a.search)
     if c == "item":
         return _op("wolt.item", venue=a.venue, item=a.item)
-    if c == "orders":
-        return _op("wolt.orders", limit=a.limit)
-    if c == "order":
-        return _op("wolt.order", order_id=a.order_id)
-    if c == "basket":
-        try:
-            items = json.loads(workspace_file(a.file, 20_000))
-        except ValueError:
-            raise SystemExit(f"wolt basket: {a.file} isn't valid JSON") from None
-        return _op("wolt.basket_replace" if a.replace else "wolt.basket", venue=a.venue, items=items, lat_lng=near,
-                   place=at)
-    if c == "status":
-        return _op("wolt.status")
-    if c in ("app-checkout", "app-order"):
-        return _op("wolt.app_checkout" if c == "app-checkout" else "wolt.app_order", venue=a.venue, method=a.method,
-                   address=a.address, when=a.at, pay=a.pay, tip=a.tip)
+    if c == "add":
+        return _op("wolt.add", venue=a.venue, item=a.item, count=a.count, options=a.options or [])
+    if c == "remove":
+        return _op("wolt.remove", venue=a.venue, item=a.item, count=a.count)
+    if c in ("carts", "orders"):
+        return _op(f"wolt.{c}", limit=a.limit)
+    if c in ("checkout", "order"):
+        return _op(f"wolt.{c}", venue=a.venue, method=a.method, address=a.address, when=a.at, pay=a.pay, tip=a.tip)
     raise SystemExit(f"unknown command {c}")
 
 
 def wolt_main(argv: list[str] | None = None) -> int:
     return _main("wolt", wolt_parser(), wolt_ops, argv)
+
+
+# --- feeds -------------------------------------------------------------------------------------
+
+
+def feeds_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="feeds", description="RSS, Atom and JSON feeds the owner follows (read-only).")
+    p.add_argument("-m", "--reason", help="why (shown to the owner if a request needs approval)")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("list", help="the feeds on the owner's list, and whether they read fine")
+    s = sub.add_parser("new", help="items not shown to you before, newest first, from all feeds or the ones named")
+    s.add_argument("feeds", nargs="*", metavar="FEED", help="feed names (default: all)")
+    s.add_argument("-n", "--limit", type=int, default=30, help="at most this many items (default 30)")
+    s.add_argument("--peek", action="store_true", help="show them without counting them as shown")
+    s = sub.add_parser("items", help="a feed's latest items, shown before or not")
+    s.add_argument("feed", help="its name (`feeds list`)")
+    s.add_argument("-n", "--limit", type=int, default=10)
+    s = sub.add_parser("add", help="add a feed: its address, or a site's page that names its feed (owner's chat)")
+    s.add_argument("url")
+    s.add_argument("--name", help="a short name for it (a-z, 0-9, -); default: from its title")
+    sub.add_parser("remove", help="take a feed off the list (owner's chat)").add_argument("feed")
+    sub.add_parser("approvals", help="recent approval requests and their outcome")
+    return p
+
+
+def feeds_ops(a: argparse.Namespace) -> list[dict]:
+    c = a.cmd
+    if c == "list":
+        return _op("feeds.list")
+    if c == "new":
+        return _op("feeds.new", feeds=a.feeds or None, limit=a.limit, peek=a.peek or None)
+    if c == "items":
+        return _op("feeds.items", feed=a.feed, limit=a.limit)
+    if c == "add":  # (not _op: its own first parameter is called name)
+        return [{"op": "feeds.add", "args": {"url": a.url, **({"name": a.name} if a.name else {})}}]
+    if c == "remove":
+        return _op("feeds.remove", feed=a.feed)
+    raise SystemExit(f"unknown command {c}")
+
+
+def feeds_main(argv: list[str] | None = None) -> int:
+    return _main("feeds", feeds_parser(), feeds_ops, argv)
 
 
 # --- the owner's phone (companion app) ------------------------------------------------------------
@@ -1041,7 +1065,7 @@ def _text(args: argparse.Namespace) -> str | None:
 
 
 def _wolt_picks(s: argparse.ArgumentParser) -> None:
-    s.add_argument("venue", help="slug or wolt.com link")
+    s.add_argument("venue", help="the venue's name as Wolt shows it (or a wolt.com venue link)")
     m = s.add_mutually_exclusive_group()
     m.add_argument("--delivery", dest="method", action="store_const", const="delivery")
     m.add_argument("--pickup", dest="method", action="store_const", const="pickup")

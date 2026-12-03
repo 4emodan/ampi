@@ -67,10 +67,12 @@ src/ampi_tools/         optional Todoist, Gmail, YouTube, Threads, Instagram wit
                         routes, weather, link resolving; local daily/monthly budget; answers carry source links
   google.py, ops_google.py Google Calendar, Contacts (People), Drive, Sheets, Docs: one login (google-token.json,
                         `google-login [--write]`; never the full drive scope); writes re-checked (etag, cells) after approval
-  wolt.py, ops_wolt.py  Wolt via wolt.com's own (unofficial) web API, owner's choice: venues, menus, orders,
-                        filling the basket; never places/pays an order; polite limiter, pause on any block
-  ops_wolt_app.py       Wolt's app channel on Ampi's phone: reads the app's checkout; Place order only as approved,
-                        after reading checkout again (docs/DEVICE.md)
+  wolt.py, ops_wolt.py  Wolt, only through the Wolt app on Ampi's phone (wolt.com refuses automation: never used):
+                        search, venues, menus, items, carts, orders; add/remove don't ask; leave() saves the cart
+  feeds.py, ops_feeds.py RSS / Atom / JSON Feed: the owner's list, fetched from public addresses only
+                        (resolved address checked, then pinned); `feeds new` is per reader; never asks
+  ops_wolt_app.py       its screens, checkout and picks; `wolt.order` (Place order) is the one that asks, with the
+                        order in full, and is pressed only if checkout reads the same again (docs/DEVICE.md)
   ops_captcha.py        a bot check on Firefox's screen, streamed live to the owner's phone to solve there (never by Ampi)
   ops_firefox.py        Firefox on Ampi's phone (`device firefox`): open, search, read pages from the screen, follow
                         links, Back, a cookie box's free Reject (docs/DEVICE.md)

@@ -36,7 +36,8 @@ TRASH_PER_DAY = 50      # emails per watcher
 ITEMS_PER_DAY = 500     # the same, all its Gmail changes together
 TRASH_MAX_AGE = 3 * 24 * 3600
 ADAPTERS = ("todoist", "gmail", "youtube", "threads", "instagram", "igweb", "thweb", "telegram", "maps", "wolt", "info",
-            "checkout", "payment", "phone", "signin", "device", "calendar", "contacts", "drive", "sheets", "docs")
+            "checkout", "payment", "phone", "signin", "device", "calendar", "contacts", "drive", "sheets", "docs",
+            "feeds")
 # Not ampi-tools' own: the engine leaves these tools out of a watcher's AI step.
 OUTSIDE_TOOLS = {"tg-read": ("Bash(tg-read:*)",), "web": ("WebSearch", "WebFetch"), "browse": ("Bash(browse:*)",)}
 # "changes.*": what changes something of the owner's or acts in their name. Not: looking around in the checkout browser and
@@ -45,7 +46,7 @@ CHANGES = frozenset(ws.WRITE_OPS) - {"checkout.snapshot", "checkout.open", "chec
                                      "checkout.back", "checkout.close", "info.reveal", "info.collect"} | {
     "phone.notify", "phone.alarm", "phone.timer", "phone.cancel", "info.save_place", "info.revoke", "telegram.revoke",
     "gmail.download", "signin.fill", "signin.code", "signin.session", "signin.connect", "signin.disconnect", "device.stop",
-    "device.adopt"}
+    "device.adopt", "feeds.add", "feeds.remove"}
 # Already confirmed in their own way (a fingerprint on the phone), or their result is for Ampi: no "ask each time" for these.
 NO_ASK = frozenset({"device.stop", "signin.fill", "signin.code", "signin.session", "signin.disconnect", "gmail.download", "telegram.revoke", "info.revoke"})
 MAX_ROLE = 1000
@@ -196,7 +197,7 @@ class Permissions:
         return self._own_mode(scope, op, args)
 
     def _own_mode(self, scope: str, op: str, args: dict | None = None) -> str:
-        kinds = {op.split(".", 1)[0]} | {"checkout.pay": {"payment"}, "checkout.flow": {"signin"}, "signin.connect": {"gmail", "wolt"},
+        kinds = {op.split(".", 1)[0]} | {"checkout.pay": {"payment"}, "checkout.flow": {"signin"}, "signin.connect": {"gmail"},
                                          "checkout.fill": {"info"}}.get(op, set())
         if any(self.get(scope, f"{k}.*") == "off" for k in kinds):
             return "off"

@@ -18,7 +18,8 @@ ADAPTER_NAMES = {"todoist": "Todoist", "gmail": "Gmail", "youtube": "YouTube", "
                  "maps": "Google Maps", "wolt": "Wolt", "info": "Personal info", "checkout": "Checkout browser",
                  "payment": "Payments", "phone": "Your phone", "signin": "Logins and accounts", "tg-read": "Reading your Telegram",
                  "web": "Web search", "browse": "Web browser", "calendar": "Google Calendar",
-                 "contacts": "Google Contacts", "drive": "Google Drive", "sheets": "Google Sheets", "docs": "Google Docs"}
+                 "contacts": "Google Contacts", "drive": "Google Drive", "sheets": "Google Sheets", "docs": "Google Docs",
+                 "feeds": "RSS feeds"}
 
 
 def critical_ops(d: Any) -> set[str]:
@@ -56,8 +57,10 @@ def rule(d: Any, scope: str, op: str) -> str:
         return "your private chat freely; elsewhere asks when others would see it" if not d.policy.critical(op) else "asks"
     if op == "gmail.download":
         return "your private chat only"
-    if kind == "wolt" and ws.is_write(op):
-        return "your chat freely; elsewhere asks"
+    if kind == "wolt" and op not in ALWAYS_CRITICAL and (ws.is_write(op) or op == "wolt.checkout"):
+        return "your private chat only; doesn't ask"
+    if op in ("feeds.add", "feeds.remove"):
+        return "your private chat only; doesn't ask (only feeds on your list are ever read)"
     if op in ("phone.status", "phone.alarms", "phone.cancel"):
         return "your private chat only"
     if kind == "phone":

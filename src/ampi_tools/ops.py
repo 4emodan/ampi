@@ -53,7 +53,6 @@ class Services:
     telegram_side: Any = None  # ops_telegram.TelegramSide
     maps_client: Any = None  # maps.Maps
     google_client: Any = None  # google.Google (Calendar, Contacts, Drive, Sheets, Docs)
-    wolt_client: Any = None  # wolt.Wolt
     checkout_side: Any = None  # ops_checkout.CheckoutSide
     igweb_client: Any = None  # meta_session.WebClient (the owner's Instagram web session)
     thweb_client: Any = None  # meta_session.WebClient (the owner's Threads web session)
@@ -63,6 +62,7 @@ class Services:
     flows: Any = None  # ops_flow.Flows
     connector: Any = None  # ops_connect.Connector
     attach_dir: Path | None = None  # files waiting for the owner's answer (ops_attach)
+    feeds_client: Any = None  # feeds.Feeds (RSS / Atom / JSON Feed)
 
     @property
     def todoist(self) -> Todoist:
@@ -1262,7 +1262,7 @@ OPS: dict[str, Op] = {op.name: op for op in [
 ALWAYS_CRITICAL = frozenset({"gmail.send", "gmail.send_draft", "gmail.trash", "todoist.delete", "todoist.comment",
                              "todoist.attach",
                              "youtube.remove", "youtube.subscribe", "youtube.unsubscribe",
-                             "device.adopt", "wolt.app_order"})
+                             "device.adopt", "wolt.order"})
 
 
 @dataclass(frozen=True)
@@ -1521,3 +1521,4 @@ from . import ops_connect  # noqa: E402,F401
 from . import ops_wolt_app  # noqa: E402,F401
 from . import ops_firefox  # noqa: E402,F401
 from . import ops_captcha  # noqa: E402,F401
+from . import ops_feeds  # noqa: E402,F401

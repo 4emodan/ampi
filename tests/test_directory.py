@@ -276,20 +276,13 @@ def test_watcher_payment_item_and_monthly_cap_optional():
     assert "per_month" not in lim and lim["item"] == "monthly fee"
 
 
-def test_named_places_in_wolt_and_maps(tmp_path):
+def test_named_places_in_maps(tmp_path):  # (Wolt searches near the address picked in its app on Ampi's phone)
     d, side, _ = make(tmp_path)
     add_work_and_card(side.vault)
     side.vault.set_entry("mom", "place", {"location": "34.68,33.04"})
-    ops = [{"op": "wolt.venues", "args": {"place": "work"}}]
+    ops = [{"op": "wolt.venues", "args": {"query": "sushi"}}]
     d._add_places(ops, "private")
-    assert ops[0]["args"]["lat_lng"] == {"latitude": 35.17, "longitude": 33.36} and "place" not in ops[0]["args"]
-    ops = [{"op": "wolt.venues", "args": {"place": "mom"}}]
-    d._add_places(ops, "private")
-    assert ops[0]["args"]["lat_lng"] == {"latitude": 34.68, "longitude": 33.04}
-    with pytest.raises(ToolError, match="no place"):
-        d._add_places([{"op": "wolt.venues", "args": {"place": "gym"}}], "private")
-    with pytest.raises(ToolError):
-        d._add_places([{"op": "wolt.venues", "args": {"place": "work"}}], "group:clipboard")
+    assert ops[0]["args"] == {"query": "sushi"}
     from ampi_tools import ops_maps
     from ampi_tools.ops import Services
 

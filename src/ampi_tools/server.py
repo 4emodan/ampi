@@ -55,12 +55,11 @@ from . import ops_social
 from . import meta_session
 from .ops_social_session import SOCIAL_ORIGIN, check_origin as check_social_origin, clip, is_social_request
 from .maps import LATLNG_RE, Maps, latlng, zone
-from .ops_wolt import BASKET_OPS as WOLT_BASKET_OPS
 from .ops_checkout import PRIVATE_ONLY as CHECKOUT_PRIVATE, CheckoutClient, CheckoutSide, PaymentRules
 from . import ops_phone
-from . import ops_attach, ops_connect, ops_device, ops_firefox, ops_flow, ops_signin, ops_wolt_app
+from . import ops_attach, ops_connect, ops_device, ops_feeds, ops_firefox, ops_flow, ops_signin, ops_wolt_app
+from .feeds import Feeds
 from .vault import Vault, mask_cards, mask_coords, mask_text
-from .wolt import Wolt, WoltAuth
 from .meta import INSTAGRAM, THREADS, MetaAuth, MetaClient, MetaService, RedactingFormatter, redact, register_secret
 from .ops_telegram import (
     TG_PENDING_CAP, WRITE_OPS, RunRegistry, TelegramRules, TelegramSide, TelegramStore, TgWriterClient,
@@ -373,6 +372,7 @@ class Daemon:
         ops_phone.check_phone(ops, origin)
         ops_device.check_who(ops, origin, own and all(o["op"] == "device.events" for o in ops))
         ops_wolt_app.check(self.services, ops, origin)
+        ops_feeds.check(ops, origin)
         ops_firefox.check(self.services, ops, origin)
         ops_signin.check(ops, origin)
         ops_attach.check(ops, origin)
@@ -396,8 +396,6 @@ class Daemon:
                     raise ToolError("watcher actions go through the watcher engine")
                 return await self.watcher_action(profile, name, hash12, step, ops, reason, None,
                                                  DEFAULT_ACTION_TTL, None, agent=True)
-        if sum(o["op"] in WOLT_BASKET_OPS for o in ops) > 1:  # each would replace the one before it
-            raise ToolError("one Wolt basket per request")
         if any(o["op"] in CHECKOUT_PRIVATE for o in ops):
             # Personal info, the checkout browser and payments: only the owner's own chat, never a group, watcher,
             # forwarded message or unknown process (not even with approval).
@@ -434,9 +432,7 @@ class Daemon:
         critical = origin == "unknown" and any(ws.is_write(o["op"]) for o in ops)
         critical = critical or any(self.permissions.mode(scope, o["op"], o["args"]) == "ask" for o in asked)
         for o in ops:
-            if o["op"] in WOLT_BASKET_OPS and origin != "private":
-                critical = True  # a basket wanted by something other than the owner in chat: ask them
-            elif o["op"] == "checkout.fill":
+            if o["op"] == "checkout.fill":
                 # Profile fields on a site the owner allowed (30-day grant) go straight in; otherwise ask.
                 critical = critical or not o["args"]["resolved"].get("granted") \
                     or o["op"] in self.policy.require_approval
@@ -643,26 +639,18 @@ class Daemon:
                 client.tz = tz
 
     def _add_places(self, ops: list[dict], origin: str) -> None:
+        for o in ops:
+            if o["op"] == "feeds.new":  # (what's new is per reader: the owner's chat, or one watcher)
+                o["args"]["reader"] = ops_feeds.reader_of(origin)
         if any(o["op"].startswith("calendar.") for o in ops):
             self._refresh_timezone()
-        if not any(o["op"].startswith(("maps.", "wolt.")) for o in ops):
+        if not any(o["op"].startswith("maps.") for o in ops):
             return
         self._refresh_timezone()
         places = self.places_for(origin)
         for o in ops:
             if o["op"].startswith("maps."):
                 o["args"]["places_allowed"] = places
-            elif o["op"].startswith("wolt."):
-                name = o["args"].pop("place", None)
-                if name:
-                    from .ops_maps import _place_name
-                    key = _place_name(name, places)
-                    if key is None:
-                        raise ToolError(f"no place “{clean(name, 40)}” for searches here (the owner's places: "
-                                        f"{', '.join(sorted(places)) or 'none set up, or not in this chat'})")
-                    o["args"]["lat_lng"] = latlng(places[key])
-                elif not o["args"].get("lat_lng"):
-                    o["args"]["lat_lng"] = latlng(places["home"]) if places.get("home") else None
 
     async def decide(self, approval_id: int, approve: bool, nonce: str, message_id: int | None,
                      always: bool = False, choice: str | None = None, confirmed: bool = False,
@@ -1880,13 +1868,10 @@ def build_services(client: httpx.AsyncClient, home: Path) -> Services:
                                 region=os.environ.get("MAPS_REGION", "").strip(), near=maps_near, tz=tz)
     # Calendar times are in the same time zone as Maps (personal info's, else MAPS_TIMEZONE).
     services.google_client = Google(google_auth(client, home), client, tz=zone(tz))
-    wolt_near = env_latlng("WOLT_NEAR") or maps_near
-    near = latlng(wolt_near) if wolt_near else None
-    # No built-in home: each request gets the place it may use (see Daemon.places_for).
-    services.wolt_client = Wolt(client, home, near=None, language=os.environ.get("WOLT_LANGUAGE", "en").strip())
     # The env settings stand in for a `home` place in personal info (same rules: private chat only).
-    services.env_home = env_latlng("MAPS_NEAR") or env_latlng("WOLT_NEAR") or None
+    services.env_home = env_latlng("MAPS_NEAR") or None
     services.attach_dir = home / "attachments"
+    services.feeds_client = Feeds(client, home)
     services.env_tz = os.environ.get("MAPS_TIMEZONE", "").strip() or "UTC"
     return services
 
@@ -1920,7 +1905,6 @@ async def _serve(home: Path) -> None:
                          "Ask again if you still want it.")
         services.connector.allowed = daemon.still_allowed
         services.connector.asked = lambda n: float((approvals.get(n) or {}).get("created") or time.time())
-        services.wolt_client.auth.notify = lambda text: daemon.reconnect("wolt", text)
         renewer = asyncio.create_task(ops_connect.keep_renewed(services))  # noqa: F841
         if daemon.web.url:
             certs = asyncio.create_task(web_sessions.watch_cert(daemon.web.url, store.notice))  # noqa: F841
@@ -2055,7 +2039,7 @@ async def _check(home: Path) -> None:
                 maps_line += f", API failed: {e}"
         print(f"Google Maps: {maps_line}; {m.budget.summary()}")
         print(f"Google (Calendar, Contacts, Drive, Sheets, Docs): {await _google_check(services.google_client)}")
-        print(f"Wolt: {services.wolt_client.status()} (not contacted by check)")
+        print("Wolt: through the Wolt app on Ampi's phone (see the phone's check)")
         for name, c in (("Threads", services.threads_client), ("Instagram", services.instagram_client)):
             if c is None:
                 print(f"{name}: not set up")
@@ -2117,25 +2101,6 @@ async def _google_login(home: Path, write: bool) -> None:
             print("Note: Google granted less than asked (a permission was unticked); " + " and ".join(missing)
                   + " won't fully work.")
         print(f"Connected: {g.status()}. Now: systemctl restart ampi-tools")
-
-
-async def _wolt_login(home: Path) -> None:
-    import getpass
-
-    print("Connect your Wolt account (Ampi can then see your orders and fill baskets; it never orders or pays).\n")
-    print("1. In a desktop browser, open a PRIVATE window, go to https://wolt.com and log in.")
-    print("2. Open the developer tools (F12) → Application/Storage → Cookies → https://wolt.com,")
-    print("   and copy the value of the cookie named __wrtoken.")
-    print("3. Close the private window WITHOUT logging out (logging out would cancel this login).\n")
-    token = getpass.getpass("__wrtoken value (not shown): ").strip()
-    async with httpx.AsyncClient() as client:
-        auth = WoltAuth(home / "wolt-token.json", client)
-        try:
-            auth.save(token)
-            await auth.token()  # exchanges it once, which also proves it works
-        except ToolError as e:
-            sys.exit(f"Failed: {redact(e)}")
-    print("Connected. Now: systemctl restart ampi-tools")
 
 
 def _vault_cmd(home: Path, command: str, what: str | None) -> None:
@@ -2223,7 +2188,7 @@ def _geocode(address: str) -> str:
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="ampi-tools", description="Todoist, Gmail and YouTube for the assistant")
     parser.add_argument("command", choices=["serve", "gmail-login", "youtube-login", "google-login", "threads-login",
-                                            "instagram-login", "wolt-login", "vault-set", "vault-show",
+                                            "instagram-login", "vault-set", "vault-show",
                                             "vault-clear", "check", "info-show", "info-set", "info-delete",
                                             "info-default-card", "info-search", "info-reveal", "hub", "permissions-set",
                                             "instagram-session", "threads-session"])
@@ -2292,7 +2257,7 @@ def main(argv: list[str] | None = None) -> None:
     if args.command == "google-login":
         asyncio.run(_google_login(home, args.write))
         return
-    runner = {"serve": _serve, "gmail-login": _gmail_login, "wolt-login": _wolt_login, "check": _check}[args.command]
+    runner = {"serve": _serve, "gmail-login": _gmail_login, "check": _check}[args.command]
     asyncio.run(runner(home))
 
 

@@ -1,4 +1,4 @@
-"""The Wolt app on Ampi's phone (ops_wolt_app): from a venue's link to checkout, reading it, and Place order only as
+"""The Wolt app on Ampi's phone (ops_wolt_app): from a venue to checkout, reading it, and Place order only as
 approved. The screens are Wolt 26.47's, as read on a Pixel 6 (element ids and texts kept, positions simplified)."""
 
 from __future__ import annotations
@@ -11,6 +11,8 @@ from ampi_tools import ops_wolt_app as app
 from ampi_tools import watch_spec as ws
 from ampi_tools.todoist import ToolError
 
+STEAM = "https://wolt.com/en/cyp/limassol/restaurant/the-steam"
+HARU = "https://wolt.com/en/cyp/limassol/restaurant/haruramen"
 RULES = {"apps": {WOLT: "ask"}}  # (no fingerprint on the owner's phone here)
 
 
@@ -107,12 +109,6 @@ class WoltPhone(FakePhone):
         return out
 
 
-class FakeWolt:
-    async def venue_static(self, venue):
-        return {"venue": {"id": "v1", "name": "The Steam",
-                          "share_url": "https://wolt.com/en/cyp/limassol/restaurant/the-steam?x=1"}}
-
-
 @pytest.fixture
 def wolt(phone, monkeypatch):
     async def no_sleep(s):
@@ -124,7 +120,6 @@ def wolt(phone, monkeypatch):
         d, _ = phone(rules=rules or RULES)
         p = WoltPhone()
         d.services.device_side.client = p
-        d.services.wolt_client = FakeWolt()
         return d, p
 
     return make
@@ -170,19 +165,20 @@ def test_summary_rows_take_the_amount_at_the_right_edge():
     assert rows == {"Item subtotal": 3400, "Service fee": 54, "Delivery (1.1 km)": 0, "Total": 3454}  # not 2,72 crossed out
 
 
-# --- wolt.app_checkout ---------------------------------------------------------------------------------------------
+# --- wolt.checkout ---------------------------------------------------------------------------------------------
 
 def test_checkout_is_read_without_ordering(wolt):
     d, p = wolt()
-    out = ask(d, "wolt.app_checkout", venue="the-steam")
+    out = ask(d, "wolt.checkout", venue=STEAM)
     assert out["ok"], out
     t = out["text"]
     assert "1× Borscht with Beef (Choose cutlery: no cutlery): 15.00 €" in t
     assert "Deliver to: Work • Harbour Street 12 / To reception, Floor: 1" in t
-    assert "TOTAL: 34.54 €, charged to the card ending 1234" in t and "nothing was ordered" in t
+    assert "Payment: card ending 1234" in t and "TOTAL: 34.54 €" in t and "nothing was ordered" in t
+    assert "Courier tip: none" in t and "Service fee: 0.54 €" in t and "When: as soon as possible" in t
     assert not items(d) and p.ordered == 0
     opened = next(c for c in p.calls if c["cmd"] == "open")
-    assert opened["link"] == "https://wolt.com/en/cyp/limassol/restaurant/the-steam" and opened["app"] == WOLT
+    assert opened["link"] == STEAM and opened["app"] == WOLT
     pressed = [c["expect"] for c in p.calls if c["cmd"] == "tap"]
     assert pressed == ["Continue order", "View order", "Continue"]  # never Place order
 
@@ -199,7 +195,7 @@ def test_no_cart_or_another_venue_stops(wolt, monkeypatch):
     p.call = open_without_cart
     clock = iter(range(0, 10_000, 5))
     monkeypatch.setattr(app.time, "monotonic", lambda: next(clock))
-    assert "no cart at The Steam" in ask(d, "wolt.app_checkout", venue="the-steam")["error"]
+    assert "no cart at The Steam" in ask(d, "wolt.checkout", venue=STEAM)["error"]
 
     d, p = wolt()
 
@@ -210,28 +206,30 @@ def test_no_cart_or_another_venue_stops(wolt, monkeypatch):
         return out
 
     p.call = other_venue
-    assert "not The Steam" in ask(d, "wolt.app_checkout", venue="the-steam")["error"]
-    assert not [c for c in p.calls if c["cmd"] == "tap"]
+    err = ask(d, "wolt.checkout", venue=STEAM)["error"]  # (a link names no venue: its page's name is checked on)
+    assert "The Steam's, not Pizza Place; stopped" in err
+    assert "Continue" not in [c.get("expect") for c in p.calls if c["cmd"] == "tap"]
 
 
 def test_only_the_owners_chat_and_only_if_wolt_isnt_off_or_read(wolt):
     d, _ = wolt()
-    assert "owner's own chat" in ask(d, "wolt.app_checkout", pid=601, venue="the-steam")["error"]
+    assert "owner's own chat" in ask(d, "wolt.checkout", pid=601, venue=STEAM)["error"]
     for mode in ("off", "read"):
         d, p = wolt(rules={"apps": {WOLT: mode}})
-        assert f"is {mode} for Ampi" in ask(d, "wolt.app_order", venue="the-steam")["error"]
+        assert f"is {mode} for Ampi" in ask(d, "wolt.order", venue=STEAM)["error"]
         assert not p.acted()
-    assert "wolt.app_order" in ws.NOT_FOR_WATCHERS and "wolt.app_checkout" in ws.NOT_FOR_WATCHERS
+    assert "wolt.order" in ws.NOT_FOR_WATCHERS and "wolt.checkout" in ws.NOT_FOR_WATCHERS
 
 
-# --- wolt.app_order ------------------------------------------------------------------------------------------------
+# --- wolt.order ------------------------------------------------------------------------------------------------
 
 def test_an_order_always_asks_with_the_checkout_and_presses_once(wolt):
     d, p = wolt(rules={"apps": {WOLT: "full"}})  # even when Wolt is on full
-    out = ask(d, "wolt.app_order", venue="the-steam")
+    out = ask(d, "wolt.order", venue=STEAM)
     assert out["approval"] and p.ordered == 0
     summary = items(d)[0]["summary"]
-    assert "TOTAL: 34.54 €, charged to the card ending 1234" in summary and "that payment is charged" in summary
+    assert "TOTAL: 34.54 €" in summary and "card ending 1234" in summary and "that payment is charged" in summary
+    assert "Deliver to: Work • Harbour Street 12" in summary and "Courier tip: none" in summary
     assert "Grilled chicken patties" in summary
     done = approve(d)
     assert done["status"] == "done", done
@@ -240,12 +238,12 @@ def test_an_order_always_asks_with_the_checkout_and_presses_once(wolt):
 
 def test_a_checkout_that_changed_after_approval_orders_nothing(wolt):
     d, p = wolt()
-    ask(d, "wolt.app_order", venue="the-steam")
+    ask(d, "wolt.order", venue=STEAM)
     p.end = checkout_end(total="36,93\xa0€", charged="€36,93")  # say, Priority delivery picked meanwhile
     out = approve(d)
     assert p.ordered == 0 and "changed since the owner approved" in str(out), out
     d, p = wolt()
-    ask(d, "wolt.app_order", venue="the-steam")
+    ask(d, "wolt.order", venue=STEAM)
     p.end = checkout_end(card=" **** 9999")
     assert p.ordered == 0 and "changed" in str(approve(d))
 
@@ -256,10 +254,10 @@ def test_two_totals_or_an_unfinished_read_refuse(wolt):
     assert acc["charged"] == 3454 and acc["button"] == "Place order" and acc["card"] == "1234"
     d, p = wolt()
     p.end = checkout_end(charged="€40,00")
-    assert "two totals" in ask(d, "wolt.app_checkout", venue="the-steam")["error"]
+    assert "two totals" in ask(d, "wolt.checkout", venue=STEAM)["error"]
     d, p = wolt()
     p.end = checkout_top()  # scrolling never reaches Place order
-    assert "to its end" in ask(d, "wolt.app_checkout", venue="the-steam")["error"]
+    assert "to its end" in ask(d, "wolt.checkout", venue=STEAM)["error"]
     assert p.ordered == 0
 
 
@@ -280,14 +278,26 @@ def test_tip_buttons_as_amounts_or_percentages():
 
 
 def test_the_commands():
-    assert cli.wolt_ops(cli.wolt_parser().parse_args(["app-checkout", "the-steam"])) == \
-        [{"op": "wolt.app_checkout", "args": {"venue": "the-steam"}}]
-    assert cli.wolt_ops(cli.wolt_parser().parse_args(["app-order", "the-steam"]))[0]["op"] == "wolt.app_order"
-    assert cli.wolt_ops(cli.wolt_parser().parse_args(
-        ["app-order", "haruramen", "--delivery", "--address", "work", "--at", "13:00", "--pay", "corporate",
-         "--tip", "0"])) == [{"op": "wolt.app_order", "args": {
-             "venue": "haruramen", "method": "delivery", "address": "work", "when": "13:00", "pay": "corporate",
-             "tip": "0"}}]
+    def ops(*argv):
+        return cli.wolt_ops(cli.wolt_parser().parse_args(list(argv)))
+
+    assert ops("checkout", "The Steam") == [{"op": "wolt.checkout", "args": {"venue": "The Steam"}}]
+    assert ops("order", "The Steam")[0]["op"] == "wolt.order"
+    assert ops("order", "Haru & Ramen", "--delivery", "--address", "work", "--at", "13:00", "--pay", "corporate",
+               "--tip", "0") == [{"op": "wolt.order", "args": {
+                   "venue": "Haru & Ramen", "method": "delivery", "address": "work", "when": "13:00",
+                   "pay": "corporate", "tip": "0"}}]
+    assert ops("venues", "sushi") == [{"op": "wolt.venues", "args": {"query": "sushi", "limit": 12}}]
+    assert ops("menu", "Yummy Mummy", "--search", "rolls") == [
+        {"op": "wolt.menu", "args": {"venue": "Yummy Mummy", "search": "rolls"}}]
+    assert ops("add", "Yummy Mummy", "Salad Rolls", "--count", "2", "-o", "Sauce=Peanut", "-o", "Mint x2") == [
+        {"op": "wolt.add", "args": {"venue": "Yummy Mummy", "item": "Salad Rolls", "count": 2,
+                                    "options": ["Sauce=Peanut", "Mint x2"]}}]
+    assert ops("remove", "Yummy Mummy", "Still Water")[0]["args"] == {"venue": "Yummy Mummy", "item": "Still Water"}
+    assert ops("carts")[0]["op"] == "wolt.carts" and ops("orders", "-n", "3")[0]["args"] == {"limit": 3}
+    for gone in (["app-order", "x"], ["login"], ["venues", "sushi", "--at", "work"]):
+        with pytest.raises(SystemExit):
+            ops(*gone)
 
 
 # --- picks at checkout: delivery, a saved address, a time, a payment method, a tip ---------------------------------
@@ -467,11 +477,6 @@ class Checkout(WoltPhone):
         return out
 
 
-class HaruWolt:
-    async def venue_static(self, venue):
-        return {"venue": {"name": "Haru & Ramen", "share_url": "https://wolt.com/en/cyp/limassol/restaurant/haruramen"}}
-
-
 @pytest.fixture
 def haru(phone, monkeypatch):
     async def no_sleep(s):
@@ -483,24 +488,23 @@ def haru(phone, monkeypatch):
         d, _ = phone(rules=RULES)
         p = Checkout()
         d.services.device_side.client = p
-        d.services.wolt_client = HaruWolt()
         return d, p
 
     return make
 
 
-LUNCH = {"venue": "haruramen", "method": "delivery", "address": "work", "when": "13:00", "pay": "corporate", "tip": "1"}
+LUNCH = {"venue": HARU, "method": "delivery", "address": "work", "when": "13:00", "pay": "corporate", "tip": "1"}
 
 
 def test_the_picks_are_made_and_read_back(haru):
     d, p = haru()
-    out = ask(d, "wolt.app_checkout", **LUNCH)
+    out = ask(d, "wolt.checkout", **LUNCH)
     assert out["ok"], out
     t = out["text"]
     assert "Deliver to: Work • Harbour Street 12 / To reception, Floor: 1" in t
     assert "When: Today, 13:00" in t and "Courier tip: 1.00 €" in t
-    assert f"TOTAL: 20.55 €, paid with {CORP} - AcmeFoods Employees" in t
-    assert "wolt app-order haruramen --delivery --address 'work' --at '13:00' --pay 'corporate' --tip 1" in t
+    assert f"Payment: {CORP} - AcmeFoods Employees" in t and "TOTAL: 20.55 €" in t
+    assert "wolt order 'https://wolt.com/en/cyp/limassol/restaurant/haruramen' --delivery --address 'work' --at '13:00' --pay 'corporate' --tip 1" in t
     assert p.ordered == 0 and p.st == {"method": "delivery", "address": 0, "when": ["Today", "13:00"], "pay": "corp",
                                        "tip": 100}
     taps = [c.get("expect") for c in p.calls if c["cmd"] == "tap"]
@@ -510,33 +514,33 @@ def test_the_picks_are_made_and_read_back(haru):
 def test_a_label_only_checkout_shows_is_found_by_trying_the_saved_addresses(haru):
     d, p = haru()
     p.st["method"] = "delivery"
-    assert ask(d, "wolt.app_checkout", venue="haruramen", address="home")["ok"]
+    assert ask(d, "wolt.checkout", venue=HARU, address="home")["ok"]
     assert p.st["address"] == 2  # Work and Office Hub were tried first, then Rose Lane 3 (Home)
     d, p = haru()
-    out = ask(d, "wolt.app_checkout", venue="haruramen", method="delivery", address="Mars base")
+    out = ask(d, "wolt.checkout", venue=HARU, method="delivery", address="Mars base")
     assert "none of the owner's saved addresses" in out["error"] and "nothing new is added" in out["error"]
     assert p.ordered == 0 and "Add new address" not in str(p.calls)
 
 
 def test_a_time_wolt_doesnt_offer_or_a_payment_that_isnt_saved_stops(haru):
     d, p = haru()
-    assert "13:00 isn't offered" not in str(ask(d, "wolt.app_checkout", venue="haruramen", when="13:00"))
+    assert "13:00 isn't offered" not in str(ask(d, "wolt.checkout", venue=HARU, when="13:00"))
     d, p = haru()
-    assert "isn't offered" in ask(d, "wolt.app_checkout", venue="haruramen", when="15:30")["error"]
+    assert "isn't offered" in ask(d, "wolt.checkout", venue=HARU, when="15:30")["error"]
     d, p = haru()
-    assert "has no 13:02" in ask(d, "wolt.app_checkout", venue="haruramen", when="13:02")["error"]
+    assert "has no 13:02" in ask(d, "wolt.checkout", venue=HARU, when="13:02")["error"]
     d, p = haru()
-    err = ask(d, "wolt.app_checkout", venue="haruramen", pay="Revolut")["error"]
+    err = ask(d, "wolt.checkout", venue=HARU, pay="Revolut")["error"]
     assert "none of the owner's payment methods" in err and p.st["pay"] == "card" and p.sheet is None
-    assert ask(d, "wolt.app_checkout", venue="haruramen", pay="Acme")["ok"] and p.st["pay"] == "corp"
-    assert "no 3.00 € tip button" in ask(d, "wolt.app_checkout", venue="haruramen", tip="3")["error"]
+    assert ask(d, "wolt.checkout", venue=HARU, pay="Acme")["ok"] and p.st["pay"] == "corp"
+    assert "no 3.00 € tip button" in ask(d, "wolt.checkout", venue=HARU, tip="3")["error"]
     for bad in ({"tip": "lots"}, {"when": "1pm"}, {"method": "pickup", "address": "work"}):
-        assert ask(d, "wolt.app_checkout", venue="haruramen", **bad)["error"]
+        assert ask(d, "wolt.checkout", venue=HARU, **bad)["error"]
 
 
 def test_a_scheduled_order_presses_schedule_order_once_with_the_same_picks(haru):
     d, p = haru()
-    out = ask(d, "wolt.app_order", **LUNCH)
+    out = ask(d, "wolt.order", **LUNCH)
     assert out["approval"] and p.ordered == 0
     summary = items(d)[0]["summary"]
     assert "When: Today, 13:00" in summary and "presses Schedule order" in summary and "20.55 €" in summary
@@ -548,7 +552,7 @@ def test_a_scheduled_order_presses_schedule_order_once_with_the_same_picks(haru)
 
 def test_a_pick_that_turns_out_different_orders_nothing(haru):
     d, p = haru()
-    ask(d, "wolt.app_order", venue="haruramen", method="delivery", address="work", pay="corporate")
+    ask(d, "wolt.order", venue=HARU, method="delivery", address="work", pay="corporate")
     p.total = lambda: 2300  # the venue's fees changed meanwhile
     assert p.ordered == 0 and "changed since the owner approved" in str(approve(d))
 

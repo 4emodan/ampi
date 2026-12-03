@@ -25,7 +25,6 @@ from .gmail import _walk, recipients, sender_address
 from .meta import redact, register_secret
 from .ops import FIELDS, OPS, PRE_RESOLVE, Op, Result, Services, need
 from .todoist import ToolError
-from .wolt import WoltBlocked
 
 log = logging.getLogger(__name__)
 
@@ -362,44 +361,3 @@ _ops.ALWAYS_CRITICAL = _ops.ALWAYS_CRITICAL | {"signin.connect"}
 BROWSERLESS = frozenset({"signin.connect", "signin.connections", "signin.disconnect"})
 
 
-# --- Wolt ----------------------------------------------------------------------------------------
-
-
-def _wolt(s: Services) -> Any:
-    if s.wolt_client is None or s.wolt_client.auth is None:
-        raise ToolError("Wolt isn't set up")
-    return s.wolt_client
-
-
-async def _wolt_redeem(s: Services, value: str) -> None:
-    w = _wolt(s)
-    w.limiter.check()
-    try:
-        await w.auth.redeem(value)
-    except WoltBlocked:
-        w.limiter.block()
-        raise
-
-
-async def _wolt_renew(s: Services) -> None:
-    w = _wolt(s)
-    if not w.auth.dead and w.auth.age() > RENEW_AGE:
-        w.limiter.check()
-        await w.auth.token()
-
-
-async def _wolt_test(s: Services) -> None:
-    await _wolt(s).basket_count()
-
-
-async def _wolt_out(s: Services) -> str:
-    return "Wolt is disconnected." + ("" if await _wolt(s).auth.sign_out() else
-                                      " Wolt didn't confirm the sign-out, though: to be sure, sign out of all devices in Wolt's settings.")
-
-
-SETUPS["wolt"] = Setup(
-    "wolt", "Wolt", "seeing your orders and filling a basket; it never orders or pays.", "https://wolt.com/en/login",
-    EmailLink("wolt.com", "wolt.com", re.compile(r"/(?:[a-z]{2}(?:-[a-z]{2})?/)?me/magic_login/?", re.I), "token", re.compile(r"[\x21-\x7e]{8,2048}"),
-              (re.compile(r"/email-login/?"), "fallback_url")),
-    lambda s: bool(s.wolt_client and s.wolt_client.connected), _wolt_redeem, _wolt_renew, _wolt_test, _wolt_out,
-    lambda s: "connected, but the site doesn't accept the login any more: connect it again" if s.wolt_client.auth.dead else "connected")

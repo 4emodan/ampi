@@ -15,7 +15,7 @@ checkout fill f0:4=me.email f0:6=me.name f0:9=home.address.line1 f0:10=home.addr
                                               fill fields in the checkout browser (see the payment skill); asks
 info reveal work.address.full -m "why"        see a value yourself: asks the owner EVERY time; rarely needed
 info revoke SITE | all                        remove a site permission when the owner asks
-maps route work home / wolt venues --at work  places by name in Maps and Wolt (home, work, any place the owner added)
+maps route work home                          places by name in Maps (home, work, any place the owner added)
 info save-place gym --street "Gym Street 5" --city Nicosia --country CY [--postal 1010] [--line2 ...] [--company ...]
                                               save a named address the owner gave you (asks them; places only)
 ```

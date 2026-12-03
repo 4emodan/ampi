@@ -106,7 +106,8 @@ WRITE_OPS: dict[str, OpInfo] = {
     "telegram.edit": OpInfo("medium", subject=("chat", "message")),
     "telegram.delete": OpInfo("high", subject=("chat", "message", "messages")),
     "telegram.mark_read": OpInfo("medium", route=("chat",), subject=("up_to",)),  # sends nothing; channels and groups of 100+
-    "wolt.basket": OpInfo("medium", route=("venue",)),
+    "wolt.add": OpInfo("medium", route=("venue",)),  # the cart on Ampi's phone: the owner's chat only
+    "wolt.remove": OpInfo("medium", route=("venue",)),
     # Ampi's own phone: the app an action is in is its route (the owner's [device] mode for that app applies too).
     "device.open": OpInfo("medium", route=("app", "link")),
     "device.install": OpInfo("medium", route=("app",)),
@@ -119,8 +120,7 @@ WRITE_OPS: dict[str, OpInfo] = {
     "device.settings": OpInfo("medium", route=("setting",)),
     "device.clear": OpInfo("high", route=("app",)),
     "device.permission": OpInfo("high", route=("app", "perm")),
-    "wolt.basket_replace": OpInfo("medium", route=("venue",)),
-    "wolt.app_order": OpInfo("high", route=("venue",)),  # pays: the owner's chat only (NOT_FOR_WATCHERS)
+    "wolt.order": OpInfo("high", route=("venue",)),  # pays: the owner's chat only (NOT_FOR_WATCHERS)
     "info.reveal": OpInfo("high"),
     "info.collect": OpInfo("high"),
     # Checkout: "site" is the https origin of the checkout session's page, checked by the keeper (it is not an
@@ -158,6 +158,7 @@ SOCIAL_SESSION_READS = frozenset({"igweb.feed", "igweb.profile", "igweb.posts", 
                                   "igweb.story", "thweb.feed", "thweb.profile", "thweb.posts", "thweb.post"})
 SOCIAL_SESSION_WRITES = frozenset(op for op in WRITE_OPS if op.startswith(("igweb.", "thweb.")))
 NOT_FOR_WATCHERS = frozenset({"telegram.revoke", "telegram.permissions", "info.revoke", "approvals.list",
+                              "feeds.add", "feeds.remove",  # the owner's list: only their chat changes it
                               "info.fields", "info.reveal", "info.collect", "info.save_place", "payment.log",
                               "checkout.submit", "checkout.flow", "checkout.flows",
                               # a stranger's file in the workspace: only in the owner's own chat
@@ -172,8 +173,8 @@ NOT_FOR_WATCHERS = frozenset({"telegram.revoke", "telegram.permissions", "info.r
                               "device.stop", "device.phones", "device.adopt",
                               # wiping an app or changing what it may use: the owner's chat only
                               "device.clear", "device.permission",
-                              # the Wolt app on Ampi's phone: checkout and ordering, the owner's chat only
-                              "wolt.app_checkout", "wolt.app_order",
+                              # the Wolt app on Ampi's phone: the cart, checkout and ordering, the owner's chat only
+                              "wolt.add", "wolt.remove", "wolt.checkout", "wolt.order",
                               # Firefox on Ampi's phone: browsing there, the owner's chat only
                               "firefox.open", "firefox.search", "firefox.read", "firefox.follow", "firefox.back",
                               "firefox.decline", "firefox.captcha"}) \
@@ -182,7 +183,7 @@ NOT_FOR_WATCHERS = frozenset({"telegram.revoke", "telegram.permissions", "info.r
 TEST_STUB_OPS = frozenset({"igweb.inbox", "igweb.dm"})
 # A route that is variable on one of these makes the watcher high risk even when the op itself is medium.
 SENDS_OUT = frozenset({"telegram.send", "youtube.add", "todoist.add", "todoist.move", "todoist.add_section",
-                       "wolt.basket", "wolt.basket_replace", "device.open", "device.tap", "device.press", "device.type",
+                       "device.open", "device.tap", "device.press", "device.type",
                        "device.swipe", "calendar.add", "calendar.change"})
 
 

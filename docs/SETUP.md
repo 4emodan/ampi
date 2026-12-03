@@ -228,29 +228,28 @@ require. Google Maps and Wolt pages are not opened in the web browser; they have
 
 ## 8b-3. Wolt (optional)
 
-Wolt has no public API for customers, so the `wolt` command uses the same interface wolt.com's website uses.
-That is **unofficial and against Wolt's terms for automated use**: Wolt may change it at any time or block the
-server. Ampi keeps it gentle (about one request a second, a few hundred an hour, an honest user agent) and stops
-for an hour at the first refusal.
+The `wolt` command works only through the official **Wolt app on Ampi's own phone** (docs/DEVICE.md), signed in to
+your account: wolt.com's website refuses automated use, so the server never talks to it. Set up Ampi's phone first
+(8c), install Wolt there and sign in to your account in the app (the email link, opened on that phone). Pick the
+address searches should be near in the app itself.
 
-Without logging in, the assistant can find venues and dishes near you and read menus, opening hours and delivery
-estimates. Set your area in `/home/ampitools/env` (else `MAPS_NEAR` is used):
-```
-WOLT_NEAR=60.1699,24.9384
-WOLT_LANGUAGE=en
-```
+Then Ampi can search venues and dishes, read menus, choices, opening and delivery times, see your carts and orders,
+fill or empty a cart (no approval: a cart costs nothing until it is ordered), and read the checkout with its fees,
+tip and total. **Placing the order always asks you**, with the order in full (items, address, time, payment, fees,
+tip, total), and is pressed only if checkout still shows exactly that. Add `"Bash(wolt:*)"` to `allowed_tools` and
+restart `claude-assistant`. To keep Ampi out of Wolt, set the app to *off* (or *read*) in `[device]`.
 
-**Your account (optional):** your orders, order status, and filling your basket. **Ampi never places or pays for an
-order** (Wolt requires a device fingerprint for that, which we don't fake): it fills the basket, and you check out
-in the Wolt app. Replacing a basket you already have at that venue, or a basket requested from a group or watcher
-run, asks you first. To connect, **tell Ampi to connect Wolt** (docs/CONNECT.md): approve, then ask wolt.com for its sign-in email and
-leave its link to Ampi. Or by hand, on the server:
-```bash
-sudo -u ampitools -H bash -c 'set -a; . ~/env; ~/app/.venv/bin/ampi-tools wolt-login'
-```
-It asks for the `__wrtoken` cookie from a private browser window where you logged in to wolt.com (instructions are
-printed). Wolt changes this token on every use; the newest is kept in `/home/ampitools/wolt-token.json`. If it ever
-stops working, run `wolt-login` again. Then add `"Bash(wolt:*)"` to `allowed_tools` and restart both services.
+## 8b-3a. RSS feeds
+
+The `feeds` command reads RSS, Atom and JSON feeds you follow (blogs, news sites, release notes): what's new since
+it last looked, per reader (your chat and each watcher separately, so a digest never repeats), or a feed's latest
+items. It needs no account or key and never asks: it only reads. Ask Ampi to follow a site ("follow lwn.net"): it
+runs `feeds add` (a feed's address, or a page that names its feed). Only your own chat changes the list; watchers
+read it. The list and what each reader was shown are kept in `/home/ampitools/feeds.json`.
+
+The tools service fetches each feed at most every 10 minutes, with an honest user agent and only from public
+addresses (the address a name resolves to is checked before connecting). Add `"Bash(feeds:*)"` to `allowed_tools`
+and restart `claude-assistant`. A watcher for a morning digest uses `feeds new` in an AI step.
 
 ## 8b-4. Google Calendar, Contacts, Drive, Sheets and Docs (optional)
 
@@ -523,7 +522,7 @@ final check.
    ```
    `info-set NAME FIELD` changes one field (e.g. `info-set work address.line2`), `info-delete NAME` removes an entry
    and its site permissions, `info-default-card NAME` picks the card used when Ampi doesn't name one,
-   `info-search PLACE on|off` decides whether Maps/Wolt/routes may use a place (on by default for every place), `info-reveal NAME on|off`
+   `info-search PLACE on|off` decides whether Maps and routes may use a place (on by default for every place), `info-reveal NAME on|off`
    decides whether Ampi may ask to see an entry. Locations: latitude,longitude (right-click in Google Maps) or an
    address (looked up once with your Maps key). Stored in `/home/ampitools/vault.json` (only that user can read it);
    the old `vault-set profile|card|home` commands still work. `/info` in Telegram shows the entries (masked) and the
@@ -539,9 +538,9 @@ final check.
      masked in what Ampi reads from that site.
    - **Paying**: the card is used without a separate tap, but every purchase asks (shop, amount, what, which card),
      unless a watcher's approval pre-approved it (fixed shop, card, caps per purchase/week/month; reported afterwards).
-   - **Searches near a place** (Maps, Wolt, `maps route work home`, `wolt venues --at work`): automatic for places with searches on, only in your
+   - **Searches near a place** (Maps, `maps route work home`): automatic for places with searches on, only in your
      private chat and for watchers that declare it; coordinates never appear in what Ampi sees.
-   - **Timezone**: used by schedules and Maps. `MAPS_NEAR`/`WOLT_NEAR`/`MAPS_TIMEZONE` and the profile's `timezone`
+   - **Timezone**: used by schedules and Maps. `MAPS_NEAR`/`MAPS_TIMEZONE` and the profile's `timezone`
      stay as fallbacks.
 3. Limits in `/home/ampitools/config.toml`:
    ```toml

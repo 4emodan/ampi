@@ -16,9 +16,9 @@ signin fill --user f0:3 --password f0:4 --press f0:5    sign in on the page open
 signin code --code f0:7 --press f0:8                    the one-time code the site asks for next (two-factor)
 signin session example.com                               open a site with the session the owner gives from Firefox (below)
 signin test example.com                                  only tests: the phone unlocks, nothing is sent or filled in
-signin connections                                       accounts Ampi's own commands can use (wolt), and which are connected
-signin connect wolt                                      connect one; asks the owner
-signin disconnect wolt                                   sign out there and forget it
+signin connections                                       accounts Ampi's own commands can use (none now), and which are connected
+signin connect NAME                                      connect one; asks the owner
+signin disconnect NAME                                   sign out there and forget it
 ```
 
 **Connecting** (the owner asked for it, or said yes when a command said it isn't connected): run `signin connect NAME`, then tell them: approve,

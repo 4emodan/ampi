@@ -180,15 +180,31 @@ What is left: a message Ampi writes as the owner still reaches the bot when it a
 action on the phone (for example a page in a browser that sends it later). Such a message has the owner's rights in
 chat, but every approval still needs the fingerprint. A separate Telegram account on the phone avoids all of this.
 
-## Wolt in the app (ops_wolt_app.py)
+## Wolt in the app (ops_wolt.py, ops_wolt_app.py)
 
-The Wolt adapter mixes channels per feature: search, menus and filling a basket go through wolt.com's API
-(`ops_wolt.py`); checkout and ordering go through the official Wolt app on Ampi's phone, signed in to the owner's
-account (an email link, opened on that phone).
+The Wolt adapter works only through the official Wolt app on Ampi's phone, signed in to the owner's account (an email
+link, opened on that phone). wolt.com's website refuses automated use, so it isn't used at all. Ampi moves through
+the app the way a person would and reads what it shows.
 
-- `wolt app-checkout SLUG [picks]` (`wolt.app_checkout`): opens the venue's wolt.com link in the app, continues the
-  cart saved there ("Continue order?", **View order**, **Continue**), makes the picks asked for, and reads checkout to
-  its end: the order lines (from the cart), delivery or pickup, address, time, payment, each fee and the total. Never
+- Reading, no approval (the owner's chat and approved watchers):
+  - `wolt venues QUERY`: Wolt's search (home → **Search Wolt** → the query → its "Search …" suggestion), the venues
+    of the results with delivery fee, distance, time, rating and matching items. Near the address picked in the app.
+  - `wolt venue VENUE`, `wolt menu VENUE [--search TEXT]`, `wolt item VENUE ITEM`: a venue by name is the one Wolt's
+    search suggests by that name (a wolt.com venue link opens in the app instead); its page's facts; its menu read
+    top to bottom (**Search in store** for `--search`, and for `wolt item`); an item's sheet with its choice groups
+    ("Required • 0/1 selected"), picks and steppers. The sheet is closed again, nothing is added.
+  - `wolt cart VENUE`, `wolt carts`, `wolt orders`: the venue's **View order**; "Your orders" (**Orders and carts**)
+    with its Shopping carts and Order again tabs. Wolt's suggestions under a cart ("Unlock savings", "Recommended
+    for you") are left out.
+- Filling the cart, no approval (the owner's chat only): `wolt add VENUE ITEM [--count N] [-o GROUP=CHOICE ...]`
+  opens the item's sheet, picks each choice (a row is only ever picked, a stepper raised N times; a full group or a
+  choice that isn't there stops it and nothing is added), sets the quantity, presses **Add** (**Next** first when
+  Wolt scrolls to a required group), and checks the venue's cart bar went up. `wolt remove VENUE ITEM [--count N]`
+  presses a cart line's **Remove one**. Both then leave the venue with Back to the app's home: **Wolt saves a cart
+  changed at a venue to the account only then**; opening another link straight away drops the change.
+- `wolt checkout VENUE [picks]` (`wolt.checkout`): opens the venue, continues the cart saved there ("Continue
+  order?", **View order**, **Continue**), makes the picks asked for, and reads checkout to its end: the order lines
+  (from the cart), delivery or pickup, address, time, payment, each fee, the courier tip and the total. Never
   presses **Place order** / **Schedule order**. No approval: picks change only what this checkout would order with.
 - Picks (each one checked on screen after it's made, and skipped when checkout already shows it):
   - `--delivery` / `--pickup`: the Delivery | Pickup tabs at the top.
@@ -203,16 +219,17 @@ account (an email link, opened on that phone).
   - `--tip 1.50` / `--tip 10%`: one of Wolt's tip buttons, which are fixed amounts at some venues (€0, €1, €1,50,
     €2,50) and percentages of the order at others (0%, 5%, 10%, 15%). Never a custom tip, never "Save for future
     orders".
-- `wolt app-order SLUG [picks]` (`wolt.app_order`): always asks (even with Wolt on *full*; `ALWAYS_CRITICAL`),
-  showing the checkout as just read. After approval it opens checkout again and makes the same picks (Wolt forgets a
+- `wolt order VENUE [picks]` (`wolt.order`): the one Wolt action that asks (always, even with Wolt on *full*;
+  `ALWAYS_CRITICAL`), showing the order as checkout just showed it: items, delivery address or pickup, time, each
+  fee, the courier tip, payment and total. After approval it opens checkout again and makes the same picks (Wolt forgets a
   scheduled time whenever checkout is reopened), reads it, and presses **Place order** (**Schedule order**) once,
   only if the lines, delivery or pickup, address, time, payment, total and button are exactly what was approved;
   otherwise nothing is ordered and the new checkout is shown. Whatever Wolt shows next is reported, never answered.
-- Both: the owner's own chat only (not watchers, groups or forwarded messages), one per request, and refused while the
-  Wolt app is *off* or *read* in `[device]`.
-- Screens are recognised by Wolt's element ids and English texts (Wolt 26.47 on Android 17, mapped 2 Dec 2026).
+- Changes (add, remove, checkout, order): the owner's own chat only (not watchers, groups or forwarded messages).
+  Every Wolt command: one per request, and refused while the Wolt app is *off* or *read* in `[device]`.
+- Screens are recognised by Wolt's element ids and English texts (Wolt 26.47 on Android 17, mapped 2-3 Dec 2026).
   An unknown screen (an upsell sheet, a new layout) stops the step and says what is there; after a Wolt update, map
-  it again with `device screen` and adjust `kind()` and the texts in `ops_wolt_app.py`.
+  it again with `device screen` and adjust `kind()` and the texts in `ops_wolt_app.py` / `ops_wolt.py`.
 - What the phone does that the code allows for:
   - Its screen turns off 30 s after the last touch, and Ampi Device's presses don't count as touches, so every read
     wakes it first; a press made just as it went off is refused by the phone and read again.
@@ -220,9 +237,10 @@ account (an email link, opened on that phone).
     Device names the smallest labelled element at a point, so a press aims at a spot of its target that nothing
     smaller covers (`aim()`); a press that lands while a sheet or dialog is still sliding in is retried.
   - Wolt's in-app notifications ("The staff has seen your order") and the bubble it floats for an order on its way
-    (`bubblesLayout`, "13:00") are left out of every reading: never taken for the venue, a time or a row.
-- Not covered: adding a new address or card, a custom tip, the courier note, group orders, and the card check some
-  payments ask for after Place order.
+    (`bubblesLayout`, "13:00") are left out of every reading: never taken for the venue, a time or a row. A
+    notification's own **Got it!** is pressed to close it (a press under it would open the order's tracking).
+- Not covered: adding a new address or card, a custom tip, the courier note, group orders, picking the address
+  searches are near (the owner does it in the app), and the card check some payments ask for after Place order.
 
 Ampi Device clears Android's node cache before each read and each check before acting (Android 14+): its service
 subscribes to window changes only, so without it a bar that slid in (Wolt's **View order**) could stay unseen.

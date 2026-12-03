@@ -1,4 +1,4 @@
-"""Home location and timezone in personal info: used by the server (Maps, Wolt, schedules), never shown to Ampi."""
+"""Home location and timezone in personal info: used by the server (Maps, schedules), never shown to Ampi."""
 
 import asyncio
 from types import SimpleNamespace
@@ -39,7 +39,7 @@ def test_vault_home_merges_and_masks(tmp_path):
 
 
 def test_services_use_home_from_the_vault(tmp_path, monkeypatch):
-    for var in ("MAPS_NEAR", "WOLT_NEAR", "MAPS_TIMEZONE", "MAPS_API_KEY"):
+    for var in ("MAPS_NEAR", "MAPS_TIMEZONE", "MAPS_API_KEY"):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("MAPS_NEAR", "60.1,24.9")
     monkeypatch.setenv("MAPS_TIMEZONE", "Europe/Helsinki")
@@ -51,7 +51,7 @@ def test_services_use_home_from_the_vault(tmp_path, monkeypatch):
     s = run(build())
     assert s.maps_client.near == {"latitude": 35.1, "longitude": 33.3}
     assert s.maps_client.tz.key == "Europe/Nicosia"
-    assert s.wolt_client.near is None  # no built-in home: each request gets the places it may use
+    assert not hasattr(s, "wolt_client")  # (Wolt is its app on Ampi's phone, near the address picked there)
     assert s.env_home == "60.1,24.9"
 
 

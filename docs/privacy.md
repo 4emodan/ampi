@@ -20,7 +20,8 @@ Only what the owner connects, with the owner's explicit consent through each pro
   Sheets and Docs the owner can open (read; and with the owner's `--write` login, changed only after the owner approves
   each change in Telegram, except new events without guests and new files, which only the owner can see).
 - Messages the owner sends to their own Telegram bot, and other services the owner chooses to connect (Todoist,
-  Telegram, Google Maps, Wolt, Threads, Instagram).
+  Telegram, Google Maps, Wolt, Threads, Instagram), and the sites of the RSS feeds the owner follows
+  (only fetched: nothing is sent to them).
 
 ## How it is used
 
