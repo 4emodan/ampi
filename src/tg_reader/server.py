@@ -158,7 +158,9 @@ async def _serve() -> None:
     client = _make_client()
     await client.connect()
     if not await client.is_user_authorized():
-        sys.exit("Not logged in. Run `tg-reader login` as the tgreader user first.")
+        # Exit status NOT_LOGGED_IN stops systemd's restarts (RestartPreventExitStatus): retrying can't log in.
+        print("Not logged in. Run `tg-reader login-qr` (or `login`) as the tgreader user first.", file=sys.stderr)
+        sys.exit(NOT_LOGGED_IN)
     me = await client.get_me()
     log.info("logged in as %s (id %s)", getattr(me, "first_name", "?"), me.id)
     deny = frozenset(int(x) for x in os.environ.get("TG_READER_DENY", "").replace(" ", "").split(",") if x)
@@ -199,6 +201,7 @@ async def _login() -> None:
 
 
 QR_ROUNDS = 6  # each QR code lives about 30 s
+NOT_LOGGED_IN = 3  # serve's exit status without a login; tg-reader.service doesn't restart on it
 
 
 async def _login_qr() -> None:
@@ -220,6 +223,8 @@ async def _login_qr() -> None:
             code = qrcode.QRCode(border=1)
             code.add_data(qr.url)
             code.print_ascii(invert=True)
+            # The same token as a link: tapped on the phone that has Telegram, it asks there to confirm.
+            print(f"Or open this link on that phone: {qr.url}", flush=True)
             try:
                 await qr.wait(timeout=30)
                 break

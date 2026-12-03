@@ -31,7 +31,9 @@ def request(payload: dict, path: str | None = None, timeout: float = 300) -> dic
         try:
             s.connect(path)
         except (FileNotFoundError, ConnectionRefusedError):
-            return {"ok": False, "error": "the Telegram reader isn't running (service tg-reader on the server)"}
+            return {"ok": False, "error": ("the Telegram reader isn't running (service tg-reader on the server); "
+                                         "if its Telegram login was lost, the owner has to log it in again "
+                                         "(tg-reader login-qr, docs/SETUP.md)")}
         except PermissionError:
             return {"ok": False, "error": f"no permission to use {path} (is this user in the tgread group?)"}
         try:
