@@ -497,6 +497,40 @@ def test_need_confirm_from_the_keeper_arms_the_second_tap(setup):
     assert last["confirmed"] is True
 
 
+def test_a_long_approved_run_reports_as_a_message_and_taps_meanwhile_are_told_it_runs(setup):
+    from assistant_bridge.bot import ProfileBot
+    bot, api, _, _ = setup(api=ButtonAPI())
+    tools = FakeTools()
+    ticks = iter(range(0, 10_000, 20))  # every look at the clock: 20 s later
+    relay = ApprovalRelay(bot, "sock", tools, clock=lambda: next(ticks))
+    bot.approvals = relay
+    seen: list = []
+    real = tools.__call__
+
+    async def deciding(sock, payload, timeout=None):
+        if payload.get("cmd") == "approvals.decide":  # while it runs, another tap on the same request
+            seen.append(run_inline(ProfileBot._already_running(bot, {"callback_query": callback(
+                data="ap:9:abcdef0123456789:xall")})))
+            seen.append(run_inline(ProfileBot._already_running(bot, {"callback_query": callback(
+                data="ap:8:abcdef0123456789:y")})))
+        return await real(sock, payload, timeout=timeout)
+
+    relay.ask = deciding
+    tools.decide = {"ok": True, "status": "done", "text": "Pressed Place order."}
+    run(relay.handle_callback(callback(data="ap:9:abcdef0123456789:y")))
+    assert seen == [True, False] and "is being carried out" in bot.api.answers[-1]
+    assert bot.api.edits and "✅ Done (request #9)" in api.sent[-1]["text"] and relay.running == set()
+
+
+def run_inline(coro):
+    """Runs a coroutine that never waits on anything, from inside a running loop."""
+    try:
+        coro.send(None)
+    except StopIteration as e:
+        return e.value
+    raise AssertionError("it waited")
+
+
 def test_manifest_json_roundtrip_keeps_routes():
     spec = ws.parse({p: base64.b64decode(d) for p, d in files(TASKER).items()})
     entries = json.loads(json.dumps(ws.manifest(spec)))

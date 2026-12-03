@@ -226,7 +226,7 @@ class ProfileBot:
             for update in updates:
                 offset = update["update_id"] + 1
                 self.store.set_offset(self.profile.name, offset)
-                if await self._typed_on_ampis_phone(update):
+                if await self._already_running(update) or await self._typed_on_ampis_phone(update):
                     continue
                 message = update.get("message")
                 if message:
@@ -234,6 +234,19 @@ class ProfileBot:
                 callback = update.get("callback_query")
                 if callback:
                     self._spawn(self.handle_callback(callback))
+
+    async def _already_running(self, update: dict) -> bool:
+        """A tap on a request that was approved and is being carried out does nothing; the owner is told so (not that
+        it was ignored as possibly Ampi's own: the run itself acting on Ampi's phone would say that for every tap)."""
+        cq = update.get("callback_query")
+        relay = getattr(self, "approvals", None)
+        m = re.fullmatch(r"ap:(\d+):\w+:\w+", str((cq or {}).get("data") or ""))
+        if cq is None or relay is None or m is None or int(m.group(1)) not in relay.running:
+            return False
+        with contextlib.suppress(Exception):
+            await self.api.answer_callback_query(cq["id"], f"⏳ Request #{m.group(1)} is being carried out; its result "
+                                                           "will show here.")
+        return True
 
     async def _typed_on_ampis_phone(self, update: dict) -> bool:
         """The owner's Telegram may be signed in on Ampi's own phone, so Ampi could type there as the owner. Anything from

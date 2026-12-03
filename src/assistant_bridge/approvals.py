@@ -45,6 +45,7 @@ def fit(text: str, limit: int) -> str:
 
 CHOICE_KEY = re.compile(r"[a-z]{1,12}")
 CONFIRM_WINDOW = 30  # seconds for the second tap on a high-risk choice
+LONG_RUN = 10  # seconds: an approved request that took longer also gets its outcome as a new message
 
 
 def choices_of(item: dict) -> list[dict]:
@@ -140,6 +141,7 @@ class ApprovalRelay:
         self._sent: set[int] = set()  # requests shown already in this process (never send one twice)
         self._confirm_keys: dict[int, set[str]] = {}  # request -> choices that need a second tap (high risk)
         self._armed: dict[tuple[int, str], float] = {}  # (request, choice) -> time of the first tap
+        self.running: set[int] = set()  # requests approved here whose actions are being carried out now
         self._down = False
         self._protected_at: float | None = None
 
@@ -312,6 +314,8 @@ class ApprovalRelay:
                    "message_id": message.get("message_id"), "always": answer == "a"}
         if choice is not None:
             payload.update(choice=choice, confirmed=confirmed)
+        started = self._clock()
+        self.running.add(approval_id)
         try:
             resp = await self.ask(self.socket, payload, timeout=DECIDE_TIMEOUT)
         except ServiceUnavailable:
@@ -322,6 +326,9 @@ class ApprovalRelay:
         except ServiceError as e:
             resp = {"ok": False, "error": f"no answer from the tools service ({e}); the outcome is unknown. "
                                           "Ask me to check `approvals` before trying again."}
+        finally:
+            self.running.discard(approval_id)
+        took = self._clock() - started
         if resp.get("keep"):
             # Nothing happened (the owner's phone couldn't be asked): the buttons stay for another tap.
             await self.bot.notify(f"⚠️ Request #{approval_id}: {resp.get('error', 'not done')}")
@@ -366,6 +373,10 @@ class ApprovalRelay:
         try:
             await self.bot.api.edit_message_text(chat["id"], message.get("message_id"), text, **extra)
         except TelegramError:
+            await self.bot._send_text(chat["id"], 0, outcome, markdown=False, **({"social": True} if social else {}))
+            return
+        if took >= LONG_RUN:
+            # An edit makes no sound and the request may be far up by now: the outcome comes as a message too.
             await self.bot._send_text(chat["id"], 0, outcome, markdown=False, **({"social": True} if social else {}))
 
 
