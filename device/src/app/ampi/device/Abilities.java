@@ -117,9 +117,15 @@ final class Abilities {
                 case "settings": return ok(settings(r.getString("setting"), r.getString("level")));
                 case "clear": return ok(clear(r.getString("app")));
                 case "permission": return ok(permission(r.getString("app"), r.getString("perm"), r.getString("grant")));
+                // The sign-in channel (Vault): what goes through it is for ampi-signin's eyes only.
+                case "vault": return ok(s.vault.step(r));
+                case "vault_cert": return ok(s.vault.cert());
+                case "vault_pin": return ok(s.vault.pin(r.getString("cert")));
                 default: throw new No("bad_request");
             }
         } catch (No e) {
+            return refused(e.code);
+        } catch (Vault.No e) {
             return refused(e.code);
         } catch (JSONException e) {
             return refused("bad_request");
@@ -173,14 +179,15 @@ final class Abilities {
             w.getBoundsInScreen(b);
             windows.put(new JSONObject().put("i", wi).put("type", type(w.getType())).put("app", app(root))
                     .put("title", clip(w.getTitle())).put("active", w.isActive()).put("b", box(b)));
-            if (root != null) walk(root, wi, 0, -1, nodes);
+            if (root != null) walk(root, wi, 0, -1, nodes, s.vault.guarded(app(root)));
         }
         return new JSONObject().put("app", foreground()).put("windows", windows).put("nodes", nodes)
                 .put("cut", nodes.length() >= MAX_NODES);
     }
 
     @SuppressWarnings("deprecation")  // isChecked: getChecked() only from Android 16
-    private static void walk(AccessibilityNodeInfo n, int window, int depth, int parent, JSONArray out) throws JSONException {
+    /** `hide`: a login was typed into this window and is still there: no field's text is given. */
+    private static void walk(AccessibilityNodeInfo n, int window, int depth, int parent, JSONArray out, boolean hide) throws JSONException {
         if (n == null || out.length() >= MAX_NODES || depth > 80) return;
         int me = parent;
         if (n.isVisibleToUser()) {
@@ -197,11 +204,12 @@ final class Abilities {
             if (n.isSelected()) f.append('S');
             if (!n.isEnabled()) f.append('d');
             out.put(new JSONObject().put("i", me).put("w", window).put("p", parent).put("d", depth)
-                    .put("cls", shortClass(n.getClassName())).put("text", n.isPassword() ? "(password)" : clip(n.getText()))
+                    .put("cls", shortClass(n.getClassName()))
+                    .put("text", n.isPassword() ? "(password)" : hide && n.isEditable() ? "(hidden)" : clip(n.getText()))
                     .put("desc", clip(n.getContentDescription())).put("rid", clip(n.getViewIdResourceName()))
                     .put("b", box(b)).put("f", f.toString()).put("o", n.getDrawingOrder()));
         }
-        for (int i = 0; i < n.getChildCount(); i++) walk(n.getChild(i), window, depth + 1, me, out);
+        for (int i = 0; i < n.getChildCount(); i++) walk(n.getChild(i), window, depth + 1, me, out, hide);
     }
 
     /** The window at a point (the top one), its app, and the label there: what ampi-tools shows the owner and checks again
@@ -298,6 +306,7 @@ final class Abilities {
     }
 
     private JSONObject screenshot(int width, int quality) throws JSONException, No {
+        if (s.vault.anyGuarded()) throw new No("guarded");  // a login typed in is still in its field
         CountDownLatch done = new CountDownLatch(1);
         AtomicReference<Bitmap> shot = new AtomicReference<>();
         AtomicReference<String> failed = new AtomicReference<>();
@@ -340,6 +349,7 @@ final class Abilities {
         if (h.app.equals(s.getPackageName())) throw new No("own_app");
         if (h.app.isEmpty() || h.app.equals(SYSTEM_UI)) throw new No("system_ui");  // notifications, their replies
         if (!want.equals(h.app)) throw new No("app_changed");
+        if (s.vault.guarded(h.app)) throw new No("guarded");  // a login typed in is still in its field (its eye would show it)
         if (r.has("expect") && !r.getString("expect").equals(h.label)) throw new No("changed");
         return h;
     }

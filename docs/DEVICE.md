@@ -72,6 +72,11 @@ Not tried yet: the real server's OpenSSH version.
   (`expect`), or nothing happens.
 - It never acts in Ampi Device itself, never removes system apps, and doesn't declare itself an accessibility tool:
   what apps mark as sensitive stays hidden from it.
+- Saved logins: only through its channel with ampi-signin (`Vault.java`, docs/COMPANION.md "Signing in to an app on Ampi's
+  phone"), into the genuine app's own sign-in form. For 30 seconds afterwards that app is `guarded`: no screenshots, its text
+  fields hidden, no touches. As device owner it also turns autofill off, allows only system keyboards and no Credential
+  Manager providers (whether that also silences Google Password Manager, a system provider, is not yet checked: keep the
+  owner's Google account off this phone).
 
 ## The owner's settings: [device] in config.toml
 

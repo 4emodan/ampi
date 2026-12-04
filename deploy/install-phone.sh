@@ -66,10 +66,12 @@ for g in "$USE_GROUP" ampisignin-use; do
   getent group "$g" >/dev/null || groupadd --system "$g"
   id -nG "$TOOLS_USER" | tr ' ' '\n' | grep -qx "$g" || { usermod -aG "$g" "$TOOLS_USER"; new_member=1; }
 done
+# Ampi's own phone's socket (install-device-link.sh), for the sign-in channel to Ampi Device.
+if getent group ampidevice-use >/dev/null; then usermod -aG ampidevice-use "$SI_USER"; fi
 
 echo "==> Code and config"
 install -d -o root -g root -m 755 "$LIB_DIR" "$LIB_DIR/ampi_phone"
-for f in __init__.py trust.py gateway.py admin.py pairing.py qr.py; do
+for f in __init__.py trust.py gateway.py admin.py pairing.py qr.py hands.py; do
   install -o root -g root -m 644 "$SRC_DIR/src/ampi_phone/$f" "$LIB_DIR/ampi_phone/$f"
 done
 install -o root -g root -m 644 "$SRC_DIR/deploy/ampi-phone-run.py" "$LIB_DIR/run.py"
@@ -77,7 +79,7 @@ install -o root -g root -m 755 "$SRC_DIR/deploy/ampi-phone" /usr/local/sbin/ampi
 # Only root writes here: the gateway can't change who is paired.
 install -d -o root -g "$GW_USER" -m 750 "$CONF_DIR" "$CONF_DIR/devices"
 install -d -o root -g root -m 755 "$SI_LIB" "$SI_LIB/ampi_phone"
-for f in __init__.py trust.py signin.py; do
+for f in __init__.py trust.py signin.py hands.py; do
   install -o root -g root -m 644 "$SRC_DIR/src/ampi_phone/$f" "$SI_LIB/ampi_phone/$f"
 done
 install -o root -g root -m 644 "$SRC_DIR/deploy/ampi-signin-run.py" "$SI_LIB/run.py"

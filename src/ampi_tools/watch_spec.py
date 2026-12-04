@@ -167,7 +167,7 @@ NOT_FOR_WATCHERS = frozenset({"telegram.revoke", "telegram.permissions", "info.r
                               "phone.status", "phone.notify", "phone.alarm", "phone.timer", "phone.alarms",
                               "phone.cancel",
                               # logins saved there: the same (ops_signin.check)
-                              "signin.test", "signin.fill", "signin.code", "signin.session",
+                              "signin.test", "signin.fill", "signin.code", "signin.session", "signin.app", "signin.app_code",
                               "signin.connect", "signin.connections", "signin.disconnect",
                               # the off switch for the phone: the owner's chat only
                               "device.stop", "device.phones", "device.adopt",

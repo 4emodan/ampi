@@ -63,7 +63,29 @@ WORDS = {
                        "snapshot`, and close it if you don't need it; the owner has to give the session again",
     "unknown": "the browser stopped answering while the login was being filled in: it MAY have been sent. Look at the page (`checkout "
                "snapshot`) before trying again",
+    # Signing in to an app on Ampi's phone (Ampi Device's own checks).
+    "hands_no_pin": "Ampi's phone isn't paired with the sign-in service yet (the owner runs `ampi-phone hands-pair` as root, docs/COMPANION.md)",
+    "hands_untrusted": "Ampi's phone and the sign-in service don't trust each other: pair them again (`ampi-phone hands-pair`)",
+    "hands_offline": "Ampi's phone isn't connected (the hub computer and its cable or Wi-Fi); the login may or may not have been typed in: "
+                     "look at the screen before trying again",
+    "hands_stopped": "Ampi's phone is stopped by the owner",
+    "hands_late": "it took too long; " + AGAIN,
+    "hands_no_channel": "the channel to Ampi's phone broke; " + AGAIN,
+    "hands_not_front": "that app wasn't in front on Ampi's phone: open it at its sign-in screen first",
+    "hands_not_genuine": "the app in front isn't the real one from its maker (its signature doesn't match): nothing was typed in. Tell the owner",
+    "hands_covered": "something else is drawn over the app on Ampi's phone: nothing was typed in. Look at the screen",
+    "hands_form": "that screen isn't the app's plain sign-in form (exactly one user name field, one password field and one Log in button, "
+                  "nothing from a web page)",
+    "hands_listeners": "Ampi's phone has an autofill service or a keyboard that isn't the system's: nothing is typed in there. Tell the owner",
+    "hands_no_field": "no field for a code is on that screen (exactly one, and no password field)",
+    "hands_too_late": "a code goes in only within 10 minutes after the login was typed into the same app: start with `signin app`",
+    "hands_danger": "that screen speaks of a new password, email, phone number, payment or deleting: no code goes in there. Tell the owner",
+    "hands_not_set": "the app didn't take what was typed in; look at the screen",
+    "hands_busy": "Ampi's phone is busy; " + AGAIN,
+    "hands_bad_request": "Ampi Device on Ampi's phone is too old for this (it needs updating)",
+    "hands_failed": "something went wrong on Ampi's phone; look at the screen before trying again",
 }
+APPS = ("instagram", "threads")  # ampi_phone.hands.APPS
 
 
 class SigninClient:
@@ -121,7 +143,21 @@ def _ref(v: Any) -> str:
     return v
 
 
-FIELDS.update({"site_host": _site, "user_ref": _ref, "password_ref": _ref, "press_ref": _ref, "code_ref": _ref})
+def _app(v: Any) -> str:
+    s = v.strip().lower() if isinstance(v, str) else ""
+    if s not in APPS:
+        raise ToolError("saved logins go only into these apps on Ampi's phone: " + ", ".join(APPS))
+    return s
+
+
+def _flag(v: Any) -> bool:
+    if not isinstance(v, bool):
+        raise ToolError("press_button is true or false")
+    return v
+
+
+FIELDS.update({"site_host": _site, "user_ref": _ref, "password_ref": _ref, "press_ref": _ref, "code_ref": _ref,
+               "signin_app": _app, "press_button": _flag})
 
 
 async def si_test(s: Services, a: dict) -> Result:
@@ -233,6 +269,41 @@ async def si_session(s: Services, a: dict) -> Result:
     return await _then(s, side, st, done)
 
 
+async def _in_app(s: Services, a: dict, code: bool) -> Result:
+    """The owner's saved login (or the code after it) typed into an app on Ampi's phone. ampi-signin and Ampi Device do it
+    between them; nothing of it passes through here."""
+    from . import ops_device as dev
+
+    app, = need(a, "signin_app")
+    client = _client(s)
+    d = dev.side(s)
+    # While the phone types it in, nothing else from here acts on it.
+    async with d.client.lock:
+        r = await client.call({"cmd": "app_code" if code else "app", "app": app, "press": a.get("press_button") is True},
+                              timeout=CODE_TIMEOUT if code else FILL_TIMEOUT)
+    what = "code" if code else "login"
+    if r.get("ok") is not True:
+        unclear = r.get("code") in ("hands_offline", "hands_failed", "hands_not_set")
+        raise ToolError(("unclear: " if unclear else f"no {what} was typed in: ") + _why(r, what))
+    done = (f"The owner's {what} was typed into {app.capitalize()} on Ampi's phone"
+            + (" and its button pressed" if r.get("pressed") else "; its button was not pressed (press it yourself if it's plainly the one)")
+            + ". Look at the screen (`device screen`) to see whether it worked.")
+    if not code:
+        done += (" If it asks for a code now: `signin app-code " + app + "`, within 10 minutes (the owner gets it on their phone); "
+                 "if it says to approve on another device, tell the owner.")
+    return done
+
+
+async def si_app(s: Services, a: dict) -> Result:
+    return await _in_app(s, a, False)
+
+
+async def si_app_code(s: Services, a: dict) -> Result:
+    return await _in_app(s, a, True)
+
+
+OPS["signin.app"] = Op("signin.app", False, si_app)
+OPS["signin.app_code"] = Op("signin.app_code", False, si_app_code)
 OPS["signin.session"] = Op("signin.session", False, si_session)
 OPS["signin.test"] = Op("signin.test", False, si_test)
 OPS["signin.code"] = Op("signin.code", False, si_code)

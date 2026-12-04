@@ -121,7 +121,8 @@ final class VaultSession implements Runnable {
             if (f == null) return;
             if (SystemClock.elapsedRealtime() - proved > REQUEST) throw new IOException("a request held back on the way");
             JSONObject m = new JSONObject(f);
-            long life = kind(m) == Unlock.Kind.CODE || kind(m) == Unlock.Kind.FILL_CODE ? CODE_LIFE : LIFE;
+            Unlock.Kind k = kind(m);
+            long life = k != null && (Unlock.onlyCode(k) || k == Unlock.Kind.FILL_CODE) ? CODE_LIFE : LIFE;
             lock.acquire(life);
             main.removeCallbacks(end);
             main.postDelayed(end, life);
@@ -162,6 +163,8 @@ final class VaultSession implements Runnable {
             case "get fill" -> m.optBoolean("code") ? Unlock.Kind.FILL_CODE : Unlock.Kind.FILL;
             case "code " -> Unlock.Kind.CODE;
             case "session " -> Unlock.Kind.SESSION;
+            case "get app" -> Unlock.Kind.APP;
+            case "code app" -> Unlock.Kind.APP_CODE;
             default -> null;
         };
     }
@@ -173,10 +176,13 @@ final class VaultSession implements Runnable {
             send(Unlock.result("unsupported"));
         } else if (!Hosts.valid(host)) {
             send(Unlock.result("bad_request"));
+        } else if (Unlock.inApp(kind) && !host.equals(Hosts.APPS.get(m.optString("app")))) {
+            send(Unlock.result("bad_request"));  // an app of the table, and the site saved for it: nothing else
         } else {
-            int most = kind == Unlock.Kind.CODE || kind == Unlock.Kind.FILL_CODE ? MAX_CODE_WAIT : MAX_WAIT;
+            int most = Unlock.onlyCode(kind) || kind == Unlock.Kind.FILL_CODE ? MAX_CODE_WAIT : MAX_WAIT;
             int wait = Math.max(5, Math.min(most, m.optInt("wait", most)));
-            ask = Unlock.request(c, host, kind, wait * 1000L, cfg.signin(), this::stillPaired, this::send);
+            String app = Unlock.inApp(kind) ? m.optString("app") : "";
+            ask = Unlock.request(c, host, app, kind, wait * 1000L, cfg.signin(), this::stillPaired, this::send);
         }
     }
 

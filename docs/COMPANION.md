@@ -308,6 +308,41 @@ until the site ends it: only "sign out everywhere" there ends it for sure. The s
 session in another browser or from another address: then that is it. And some, which hand out new tokens all the time, then sign the owner out
 in Firefox, too.
 
+### Signing in to an app on Ampi's phone (Instagram, Threads)
+
+Some accounts are used through their own app on Ampi's phone (docs/DEVICE.md). The owner saves that login in the app for **instagram.com**,
+alone (a login for that site and others is refused): such a login goes into the apps in `hands.APPS` (Instagram and Threads, both signed
+in with an Instagram account) and **never into a browser**; instagram.com stays refused for `signin fill`.
+
+`signin app instagram [--press]` / `signin app-code instagram [--press]`:
+
+1. ampi-tools asks ampi-signin (`{"cmd":"app","app","press"}`); the site comes from the app's name, never from the caller. The owner's phone
+   shows "Instagram app on Ampi's phone" and unlocks it with a fingerprint (`{"v":1,"op":"get","purpose":"app","host","app","wait"}`).
+2. ampi-signin opens a channel of its own to Ampi Device (`src/ampi_phone/hands.py`, `Vault.java`): TLS 1.3, Ampi Device the client with
+   its key in the phone's keystore, ampi-signin the server, **each pinning the other**. Its records travel inside ordinary device requests
+   (`{"cmd":"vault","ch","new"?,"tls"}` -> `{"tls"}`) through the hub, adb and the SSH forward, which can only delay or drop them. Inside,
+   one frame per channel: `{"op":"fill","app","user","secret","press"}` or `{"op":"code","app","code","press"}`.
+3. Ampi Device checks for itself, and refuses with a code (`hands_*` in ops_signin.WORDS) otherwise:
+   - the app's package is in front and its **signing certificate** is the maker's (`hasSigningCertificate`); nothing else is drawn over it
+     (only the keyboard and thin system bars), and the window doesn't change between steps;
+   - no autofill service and a system keyboard (`listeners`); the device-owner policy also sets `DISALLOW_AUTOFILL`, allows only system
+     keyboards and an empty Credential Manager allowlist;
+   - the form: no WebView or web content, exactly one password field, one other field and one "Log in" button, none of the danger words
+     (new password, email, phone number, payment, delete); a login is always pressed at once, so it never waits in a field;
+   - a code: within 10 minutes after a login was typed into the same app, no password field, one short single-line or numeric field, and
+     the screen speaks of a code.
+4. For 30 seconds after a login is typed in, that app is **guarded**: no screenshots, its text fields read as "(hidden)", no taps or
+   gestures in it (`guarded`), and then its password field is cleared if it is still there.
+
+Pairing: `sudo ampi-phone hands-pair` on the server. Ampi Device shows a code on Ampi's phone's own screen (`VaultActivity`, FLAG_SECURE;
+Ampi can't act in its own app); the owner compares it with the one printed, taps "It matches" there and says yes on the server. Only then
+is `/etc/ampi-signin/hands.json` written. The code is over both certificates, so a hub that swapped one would show another.
+
+What remains: Ampi Device is installed by the hub (adb), with its debug key; whoever controls the hub computer could install another one
+(it would then need pairing again, which the owner would see). adb over Wi-Fi is plain text: the login never crosses it readable, but
+screen contents and gestures do. Ampi's phone must not have the owner's Google account's passwords on it (Google Password Manager offers
+them to any app).
+
 ### Not yet
 
 Sign-in forms and codes inside frames, several boxes for a code next to a password, links by email as a sign-in (Ampi reads that mail:

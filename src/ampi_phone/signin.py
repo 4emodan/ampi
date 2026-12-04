@@ -35,7 +35,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from . import trust
+from . import hands, trust
 
 log = logging.getLogger("ampi-signin")
 
@@ -218,7 +218,12 @@ def cookie_ok(c: dict, host: str) -> bool:
 
 
 def login_of(r: dict, host: str, purpose: str = "fill") -> Login | None:
-    """What was asked for: the login ("fill"), with a code ("fill+code"), or only the code ("code")."""
+    """What was asked for: the login ("fill"), with a code ("fill+code"), or only the code ("code"). For an app on Ampi's
+    phone: "app" (the login) and "app_code" (the code), only for a site of such an app, and from a login for nothing else."""
+    if purpose in ("app", "app_code"):
+        if host not in hands.APP_SITES or not isinstance(r.get("hosts"), list) or not set(r["hosts"]) <= hands.APP_SITES:
+            return None
+        purpose = "fill" if purpose == "app" else "code"
     user, secret, hosts, code = r.get("user"), r.get("secret"), r.get("hosts"), r.get("code")
     if purpose == "code":
         user = secret = "-"
@@ -236,9 +241,13 @@ def login_of(r: dict, host: str, purpose: str = "fill") -> Login | None:
 
 
 def ask(host: str, caller: socket.socket, conf: Path = CONF, vault: Callable[[], socket.socket] = open_vault,
-        purpose: str = "test") -> tuple[str, Login | Given | None]:
+        purpose: str = "test", app: str = "") -> tuple[str, Login | Given | None]:
     """Has the owner unlock the login for `host` on the phone, or give the code it asks for; ("ok" or why not, the login when it
-    is to be filled in). `purpose`: test, fill, fill+code, code, session."""
+    is to be filled in). `purpose`: test, fill, fill+code, code, session; app, app_code (with `app`, one of hands.APPS)."""
+    if purpose.startswith("app") != bool(app) or app and (app not in hands.APPS or hands.APPS[app][1] != host):
+        return "bad_request", None
+    if not app and refused(host):
+        return "refused_site", None
     deadline = time.monotonic() + (CODE_TOTAL if "code" in purpose else TOTAL)
     try:
         devices = trust.load_devices(conf)
@@ -256,7 +265,7 @@ def ask(host: str, caller: socket.socket, conf: Path = CONF, vault: Callable[[],
         watch = Watch(caller, stop, deadline)
         watch.start()
         try:
-            return _ask(host, sock, ctx, devices, deadline, purpose)
+            return _ask(host, sock, ctx, devices, deadline, purpose, app)
         except ssl.SSLEOFError:
             return "expired" if watch.late else "lost", None
         except ssl.SSLError as e:
@@ -272,7 +281,7 @@ def ask(host: str, caller: socket.socket, conf: Path = CONF, vault: Callable[[],
 
 
 def _ask(host: str, sock: socket.socket, ctx: ssl.SSLContext, devices: list[trust.Device], deadline: float,
-         purpose: str) -> tuple[str, Login | Given | None]:
+         purpose: str, app: str = "") -> tuple[str, Login | Given | None]:
     sock.sendall(b'{"cmd": "open"}\n')
     r = json.loads(read_line(sock, deadline))
     if not isinstance(r, dict) or r.get("ok") is not True:
@@ -283,9 +292,14 @@ def _ask(host: str, sock: socket.socket, ctx: ssl.SSLContext, devices: list[trus
         if not any(der == d.der for d in devices):
             return "untrusted", None
         wait = CODE_WAIT if "code" in purpose else WAIT
-        send_frame(tls, {"v": 1, "op": purpose, "host": host, "wait": wait} if purpose in ("code", "session") else
-                   {"v": 1, "op": "get", "purpose": purpose.split("+")[0], "host": host, "wait": wait,
-                    **({"code": True} if purpose == "fill+code" else {})})
+        if purpose == "app":
+            send_frame(tls, {"v": 1, "op": "get", "purpose": "app", "host": host, "app": app, "wait": wait})
+        elif purpose == "app_code":
+            send_frame(tls, {"v": 1, "op": "code", "purpose": "app", "host": host, "app": app, "wait": wait})
+        else:
+            send_frame(tls, {"v": 1, "op": purpose, "host": host, "wait": wait} if purpose in ("code", "session") else
+                       {"v": 1, "op": "get", "purpose": purpose.split("+")[0], "host": host, "wait": wait,
+                        **({"code": True} if purpose == "fill+code" else {})})
         limit = MAX_SESSION_FRAME if purpose == "session" else MAX_FRAME
         r = read_frame(tls, limit)
         if r.get("asking") is True:
@@ -352,8 +366,8 @@ def related(site: str, host: str) -> bool:
 
 class Service:
     def __init__(self, allowed: frozenset[int], ask: Callable[..., tuple[str, Login | None]] = ask,
-                 controller: Callable[..., dict] = controller):
-        self.allowed, self.ask, self.controller = allowed, ask, controller
+                 controller: Callable[..., dict] = controller, hands_fill: Callable[..., dict] = hands.fill):
+        self.allowed, self.ask, self.controller, self.hands_fill = allowed, ask, controller, hands_fill
         self.asking = threading.Lock()
         self.calls = 0
         self.held: Held | None = None
@@ -377,7 +391,7 @@ class Service:
         req = req if isinstance(req, dict) else {}
         cmd = req.get("cmd")
         good = {"test": self._good_test, "fill": self._good_fill, "code": self._good_code,
-                "session": self._good_session}.get(cmd) if isinstance(cmd, str) else None
+                "session": self._good_session, "app": self._good_app, "app_code": self._good_app}.get(cmd) if isinstance(cmd, str) else None
         if good is None or not good(req):
             return {"ok": False, "code": "bad_request"}
         if not self.asking.acquire(blocking=False):  # never in a queue: it would ask later, for someone who has gone
@@ -389,6 +403,8 @@ class Service:
                 resp = self._code(req, conn)
             elif cmd == "session":
                 resp = self._session(req, conn)
+            elif cmd in ("app", "app_code"):
+                resp = self._app(req, conn, cmd == "app_code")
             else:
                 code, _ = self.ask(req["host"], conn)
                 resp = {"ok": code == "ok", "code": code}
@@ -416,6 +432,10 @@ class Service:
     @staticmethod
     def _good_session(req: dict) -> bool:
         return Service._good_test(req) and req.get("engine") in (None, "obscura", "lightpanda")
+
+    @staticmethod
+    def _good_app(req: dict) -> bool:
+        return isinstance(req.get("app"), str) and req["app"] in hands.APPS and isinstance(req.get("press", False), bool)
 
     @staticmethod
     def _good_refs(req: dict, keys: tuple[str, ...]) -> bool:
@@ -554,6 +574,30 @@ class Service:
             return {"ok": False, "code": "page", "error": words(r.get("error"))}
         kept, of = r.get("kept"), r.get("of")
         return {"ok": True, "code": "ok", "kept": kept if type(kept) is int else 0, "of": of if type(of) is int else 0}
+
+    def _app(self, req: dict, conn: socket.socket, code: bool) -> dict:
+        """A login (or the code that follows it) typed into an app on Ampi's phone by Ampi Device, through the channel only
+        the two of them can read. Which site it is comes from the app's name, never from the caller."""
+        app = req["app"]
+        host = hands.APPS[app][1]
+        end = time.monotonic() + (CODE_FILL_TOTAL if code else FILL_TOTAL)
+        self._forget()  # nothing held for a browser session goes anywhere else
+        why, login = self.ask(host, conn, purpose="app_code" if code else "app", app=app)
+        if not isinstance(login, Login):
+            return {"ok": False, "code": why if why != "ok" else "failed"}
+        if end - time.monotonic() < 20 or gone(conn):  # nobody is waiting for it any more
+            return {"ok": False, "code": "lost"}
+        values = {"code": login.code} if code else {"user": login.user, "secret": login.secret}
+        try:
+            r = self.hands_fill(CONF, app, {**values, "press": req.get("press") is True}, end)
+        except hands.Refused as e:
+            # Whether the phone typed it in before the link broke isn't known.
+            return {"ok": False, "code": "hands_" + e.code}
+        finally:
+            del values, login
+        if r.get("ok") is not True:
+            return {"ok": False, "code": "hands_" + str(r.get("error"))}
+        return {"ok": True, "code": "ok", "pressed": r.get("pressed") is True}
 
     def _held_for(self, session: str, host: str) -> Held | None:
         h = self.held

@@ -156,6 +156,15 @@ final class LogicTest {
                 "https://www.facebook.com/", "a.com b.com c.com d.com e.com f.com", "a".repeat(64) + ".com", "a.".repeat(130) + "com"}) {
             eq("site " + bad, "no", hosts(bad));
         }
+        // A site of an app on Ampi's phone: a login of its own, for those apps only; it stays refused for everything else.
+        eq("app site alone", "instagram.com", hosts("https://www.instagram.com/"));
+        eq("app site with another", "no", hosts("instagram.com example.com"));
+        eq("app site twice", "instagram.com", hosts("instagram.com www.instagram.com"));
+        eq("other meta sites", "no", hosts("threads.com"));
+        eq("app site refused", true, Hosts.refused("instagram.com"));
+        eq("for apps", true, Hosts.forApps(java.util.List.of("instagram.com")));
+        eq("not for apps", false, Hosts.forApps(java.util.List.of("example.com")));
+        eq("not for apps either", false, Hosts.forApps(java.util.List.of()));
         eq("not google", "notgoogle.com", hosts("notgoogle.com"));
         eq("punycode", "xn--e1afmkfd.xn--p1ai", hosts("xn--e1afmkfd.xn--p1ai"));
         eq("newline at the end", false, Hosts.valid("example.com\n"));

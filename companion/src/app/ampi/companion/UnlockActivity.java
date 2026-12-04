@@ -104,15 +104,21 @@ public final class UnlockActivity extends Activity {
         root.setAccessibilityDataSensitive(View.ACCESSIBILITY_DATA_SENSITIVE_YES);
         root.setImportantForContentCapture(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS);
         root.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
-        boolean onlyCode = ask.kind == Unlock.Kind.CODE, asksCode = onlyCode || ask.kind == Unlock.Kind.FILL_CODE;
+        boolean onlyCode = Unlock.onlyCode(ask.kind), asksCode = onlyCode || ask.kind == Unlock.Kind.FILL_CODE;
+        boolean inApp = Unlock.inApp(ask.kind);
+        String appName = inApp ? Hosts.APP_NAMES.getOrDefault(ask.appKey, "?") : "";
         boolean saved = chosen != null && chosen.totp();
         Ui.title(page, session ? "Use your session?" : onlyCode ? "A code to sign in?" : ask.kind == Unlock.Kind.TEST ? "Use a saved login?" : "Sign in?");
         LinearLayout card = Ui.card(page);
-        TextView host = Ui.add(card, session ? ask.box.host() : ask.host, 26, Ui.accent(this));
+        TextView host = Ui.add(card, session ? ask.box.host() : inApp ? appName + " app on Ampi's phone" : ask.host, 26, Ui.accent(this));
         host.setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD);
         Ui.body(card, session ? "The session you gave from Firefox goes to Ampi's browser on your server: it is signed in there as you, without "
                 + "your password or second factor, until that browser is closed. Only signing out on the site ends it for sure. (Some sites then sign you "
                 + "out in Firefox, too.)"
+                : ask.kind == Unlock.Kind.APP_CODE ? "You just had your login typed into the " + appName + " app on Ampi's own phone. It asks for a "
+                + "one-time code, and it goes into that app. Ampi doesn't see it."
+                : ask.kind == Unlock.Kind.APP ? "The " + appName + " app on Ampi's own phone is at its sign-in screen. Your user name and password "
+                + "are typed into it there, and it signs in. Ampi doesn't see them, and then uses that app as you until you sign it out."
                 : onlyCode ? "You just had your login filled in there. The site asks for a one-time code, and it goes into that page. "
                 + "Ampi doesn't see it."
                 : ask.kind == Unlock.Kind.TEST ? "Only a test: the login is unlocked here, and nothing of it is sent or filled in."
@@ -226,9 +232,11 @@ public final class UnlockActivity extends Activity {
         }
         stopPrompt();
         prompt = new CancellationSignal();
-        new BiometricPrompt.Builder(this).setTitle(a.host).setSubtitle(session ? "Your session from Firefox" : l.label())
+        boolean inApp = Unlock.inApp(a.kind);
+        new BiometricPrompt.Builder(this).setTitle(inApp ? Hosts.APP_NAMES.getOrDefault(a.appKey, "?") + " on Ampi's phone" : a.host)
+                .setSubtitle(session ? "Your session from Firefox" : l.label())
                 .setDescription(a.kind == Unlock.Kind.TEST ? "Test: nothing is sent or filled in"
-                        : session ? "Use it in Ampi's browser" : a.kind == Unlock.Kind.CODE ? "A code to sign in there" : "Sign in there").setConfirmationRequired(true)
+                        : session ? "Use it in Ampi's browser" : Unlock.onlyCode(a.kind) ? "A code to sign in there" : "Sign in there").setConfirmationRequired(true)
                 .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
                 .setNegativeButton("Back", getMainExecutor(), (d, w) -> { })
                 .build().authenticate(new BiometricPrompt.CryptoObject(cipher), prompt, getMainExecutor(),

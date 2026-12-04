@@ -31,6 +31,10 @@ final class Hosts {
             + "etoro.com trading212.com nordea.fi nordea.com op.fi aktia.fi handelsbanken.se handelsbanken.fi "
             + "swedbank.se seb.se zoho.eu tutanota.com hey.com mailbox.org posteo.de aol.com "
             + "bunq.com suomi.fi").split(" "));
+    /** Apps on Ampi's own phone a login may be typed into, and the site it is saved for (ampi_phone/hands.py APPS). Such a
+     *  site stays refused for everything else: its login is only ever typed into those apps. */
+    static final java.util.Map<String, String> APPS = java.util.Map.of("instagram", "instagram.com", "threads", "instagram.com");
+    static final java.util.Map<String, String> APP_NAMES = java.util.Map.of("instagram", "Instagram", "threads", "Threads");
     private static final List<String> NOT_LABELS = List.of("google", "yahoo", "yandex", "hotmail", "gov", "govt", "gob", "gouv");
     private static final Pattern NOT_WORDS = Pattern.compile("bank|banque|banco|pankki|sparkasse");
     static final int MAX = 5;
@@ -52,6 +56,11 @@ final class Hosts {
         }
         if (out.isEmpty()) throw new IllegalArgumentException("Enter the site, e.g. example.com");
         if (out.size() > MAX) throw new IllegalArgumentException("At most " + MAX + " addresses");
+        for (String h : out) {
+            if (appSite(h) && out.size() > 1) {
+                throw new IllegalArgumentException(h + " goes in a login of its own: it is only typed into its apps on Ampi's phone");
+            }
+        }
         return out;
     }
 
@@ -69,8 +78,19 @@ final class Hosts {
         if (s.endsWith(":443")) s = s.substring(0, s.length() - 4);
         if (s.startsWith("www.")) s = s.substring(4);
         if (!valid(s)) throw new IllegalArgumentException("Not a site address: " + Texts.line(part, 60));
-        if (refused(s)) throw new IllegalArgumentException("Not for " + s + ": mail, sign-in providers, banks and the like open too much");
+        if (refused(s) && !appSite(s)) throw new IllegalArgumentException("Not for " + s + ": mail, sign-in providers, banks and the like open too much");
         return s;
+    }
+
+    /** A site whose login goes only into its apps on Ampi's phone. */
+    static boolean appSite(String host) {
+        return APPS.containsValue(host);
+    }
+
+    /** A login for such a site (its only one). */
+    static boolean forApps(List<String> hosts) {
+        for (String h : hosts) if (!appSite(h)) return false;
+        return !hosts.isEmpty();
     }
 
     static boolean refused(String host) {

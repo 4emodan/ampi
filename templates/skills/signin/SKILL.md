@@ -19,6 +19,8 @@ signin test example.com                                  only tests: the phone u
 signin connections                                       accounts Ampi's own commands can use (none now), and which are connected
 signin connect NAME                                      connect one; asks the owner
 signin disconnect NAME                                   sign out there and forget it
+signin app instagram --press                             type the owner's login into the Instagram (or threads) app on Ampi's phone
+signin app-code instagram --press                        the code that app asks for next
 ```
 
 **Connecting** (the owner asked for it, or said yes when a command said it isn't connected): run `signin connect NAME`, then tell them: approve,
@@ -64,4 +66,9 @@ one), and **not** open the link in the email. The server takes it from the mail;
   (`?next=…`) no code can be filled in. (The result of `signin fill` says whether one can.)
 - A code that confirms a payment, an order or a change of the account is never for you: the owner does that themselves.
 - The browser forgets everything when the session closes: sign in once per task, and `checkout close` at the end.
+- **An app on Ampi's phone** (instagram, threads): open the app at its own "Log in" screen (`device open`, a "Log in" or "Use another
+  profile" button; type nothing there yourself), tell the owner to look at their phone, then `signin app instagram --press` with the Bash
+  tool's `timeout: 240000`. Then `device screen`. A code: `signin app-code instagram --press` at once (`timeout: 290000`). For 30 seconds after
+  a login goes in, that app can't be read or touched ("guarded"): wait. "Save your login info?" and the like: answer "Not now". The
+  login is saved for instagram.com and goes into these apps only, never into a browser.
 - **Never ask the owner to send a password or a one-time code in the chat**, and don't accept one: it belongs in the app.

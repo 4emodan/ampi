@@ -45,5 +45,7 @@
         <receiver android:name=".Switch" android:exported="false" />
         <activity android:name=".StartActivity" android:exported="false" android:excludeFromRecents="true"
             android:taskAffinity="" android:launchMode="singleInstance" />
+        <activity android:name=".VaultActivity" android:exported="false" android:excludeFromRecents="true"
+            android:taskAffinity="" android:launchMode="singleInstance" />
     </application>
 </manifest>

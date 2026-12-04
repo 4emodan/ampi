@@ -90,6 +90,7 @@ REFUSALS = {
     "late": "the request reached the phone too late (or the phone's clock is off); nothing was done",
     "not_allowed": "Android didn't allow that change on this phone", "no_setting": "the phone doesn't have that setting",
     "no_touch": "no touch is held on the phone",
+    "guarded": "a login was just typed into that app: for 30 seconds it isn't read, shown or touched (its field could show it)",
     "not_requested": "that app doesn't ask for that permission", "partly": "Android allowed only part of it (e.g. coarse "
     "location but not fine); check the app",
 }

@@ -857,6 +857,11 @@ def signin_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("code", help="the one-time code the site asks for right after `signin fill`: the owner gives it on the phone")
     s.add_argument("--code", metavar="REF", required=True, help="its field (the first one, when there is one box per digit)")
     s.add_argument("--press", metavar="REF", help="the button that sends it (many pages send it by themselves)")
+    for cmd, what in (("app", "type the owner's saved login into an app on Ampi's phone, open at its sign-in screen"),
+                      ("app-code", "the code that app asks for right after `signin app`: the owner gives it on their phone")):
+        s = sub.add_parser(cmd, help=what)
+        s.add_argument("app", choices=("instagram", "threads"))
+        s.add_argument("--press", action="store_true", help="then press its one Log in / Next button")
     return p
 
 
@@ -871,6 +876,8 @@ def signin_ops(a: argparse.Namespace) -> list[dict]:
         return _op("signin.session", site_host=a.site, engine=a.engine)
     if a.cmd == "code":
         return _op("signin.code", code_ref=a.code, press_ref=a.press)
+    if a.cmd in ("app", "app-code"):
+        return _op("signin." + a.cmd.replace("-", "_"), signin_app=a.app, press_button=a.press)
     return _op("signin.test", site_host=a.site)
 
 

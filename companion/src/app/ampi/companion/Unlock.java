@@ -44,24 +44,37 @@ final class Unlock {
     private Unlock() {}
 
     /** TEST: nothing of the login is sent. FILL: it goes to the sign-in service. CODE: the one-time code a site asks for after
-     *  that. FILL_CODE: both at once. SESSION: the session the owner gave from Firefox. */
-    enum Kind { TEST, FILL, CODE, FILL_CODE, SESSION }
+     *  that. FILL_CODE: both at once. SESSION: the session the owner gave from Firefox. APP, APP_CODE: as FILL and CODE, typed
+     *  into an app on Ampi's own phone (Hosts.APPS), and only for a login saved for such an app. */
+    enum Kind { TEST, FILL, CODE, FILL_CODE, SESSION, APP, APP_CODE }
+
+    static boolean inApp(Kind k) {
+        return k == Kind.APP || k == Kind.APP_CODE;
+    }
+
+    /** Only a code is asked for (no login is opened for it). */
+    static boolean onlyCode(Kind k) {
+        return k == Kind.CODE || k == Kind.APP_CODE;
+    }
 
     /** The login that was sent last: codes are only for it, for a few minutes (guarded by Unlock.class). */
     private static final class Last {
         final Logins.Login login;
+        final boolean app;  // it went into an app on Ampi's phone: only an app's code follows it
         final long at = SystemClock.elapsedRealtime();
         int codes;
         long window = -1;  // of the last code worked out here: the same one twice is no good
 
-        Last(Logins.Login login) {
+        Last(Logins.Login login, boolean app) {
             this.login = login;
+            this.app = app;
         }
     }
 
     /** One request. What it is about never changes. */
     static final class Ask {
         final String host, nonce;
+        final String appKey;  // of APP and APP_CODE: a key of Hosts.APPS (its name on the screen comes from Hosts.APP_NAMES)
         final Kind kind;
         final List<Logins.Login> choices;
         final SessionBox box;  // of a SESSION
@@ -71,8 +84,9 @@ final class Unlock {
         private final Consumer<JSONObject> send;
         private boolean over;  // guarded by Unlock.class
 
-        private Ask(Context c, String host, Kind kind, List<Logins.Login> choices, SessionBox box, long deadline, BooleanSupplier paired,
-                    Consumer<JSONObject> send) {
+        private Ask(Context c, String host, String app, Kind kind, List<Logins.Login> choices, SessionBox box, long deadline,
+                    BooleanSupplier paired, Consumer<JSONObject> send) {
+            this.appKey = app;
             this.box = box;
             this.app = c.getApplicationContext();
             this.host = host;
@@ -132,15 +146,16 @@ final class Unlock {
             try {
                 JSONObject p = new JSONObject(new String(plain, StandardCharsets.UTF_8));
                 JSONObject o = result(null).put("hosts", new JSONArray(l.hosts()));
-                if (kind != Kind.CODE) o.put("user", p.getString("user")).put("secret", p.getString("secret"));
-                Totp totp = kind == Kind.FILL || typed != null ? null : Totp.parse(p.getString("totp"));
-                if (typed != null && kind != Kind.FILL) o.put("code", typed);
+                boolean loginOnly = kind == Kind.FILL || kind == Kind.APP;
+                if (!onlyCode(kind)) o.put("user", p.getString("user")).put("secret", p.getString("secret"));
+                Totp totp = loginOnly || typed != null ? null : Totp.parse(p.getString("totp"));
+                if (typed != null && !loginOnly) o.put("code", typed);
                 calm();
                 Last now;
                 synchronized (Unlock.class) {
-                    if (kind != Kind.CODE) last = new Last(l);
+                    if (!onlyCode(kind)) last = new Last(l, kind == Kind.APP);
                     now = last;
-                    if (kind != Kind.FILL && now != null) now.codes++;
+                    if (!loginOnly && now != null) now.codes++;
                 }
                 if (totp == null) answer(o);
                 else new Thread(() -> workOut(o, totp, now), "ampi-code").start();
@@ -191,7 +206,7 @@ final class Unlock {
         /** The owner typed the code (no login is opened for that). */
         void typed(Logins.Login l, String code) {
             String no = left() <= 0 ? "expired" : paired.getAsBoolean() && stillSaved(l) ? null : "interrupted";
-            if (kind != Kind.CODE || !end()) return;
+            if (!onlyCode(kind) || !end()) return;
             try {
                 if (no == null) {
                     calm();
@@ -281,7 +296,7 @@ final class Unlock {
     }
 
     /** Shows a request: answers why not, or "asking" and later the outcome. Not on the main thread. */
-    static Ask request(Context c, String host, Kind kind, long waitMs, byte[] signin, BooleanSupplier paired,
+    static Ask request(Context c, String host, String app, Kind kind, long waitMs, byte[] signin, BooleanSupplier paired,
                        Consumer<JSONObject> send) {
         Ask ask = null;
         String no;
@@ -294,7 +309,7 @@ final class Unlock {
             if (no == null) {
                 synchronized (Unlock.class) {
                     if (current != null) no = "busy";
-                    else current = ask = new Ask(c, host, kind, List.copyOf(choices), kind == Kind.SESSION ? box : null, SystemClock.elapsedRealtime() + waitMs, paired, send);
+                    else current = ask = new Ask(c, host, app, kind, List.copyOf(choices), kind == Kind.SESSION ? box : null, SystemClock.elapsedRealtime() + waitMs, paired, send);
                 }
             }
         } catch (Logins.Gone e) {
@@ -356,16 +371,20 @@ final class Unlock {
         List<Logins.Login> all = Logins.all(c);
         if (!all.isEmpty()) Logins.toOpen(all.get(0));  // is the key still there?
         if (!allowed(c)) return "limit";
-        if (kind == Kind.CODE) {
-            // Only for the login that was just used, whatever site asks.
+        if (onlyCode(kind)) {
+            // Only for the login that was just used, whatever site asks; an app's code only after a login went into an app.
             synchronized (Unlock.class) {
-                if (last == null || SystemClock.elapsedRealtime() - last.at > CODE_WINDOW || last.codes >= CODES
+                if (last == null || SystemClock.elapsedRealtime() - last.at > CODE_WINDOW || last.codes >= CODES || last.app != inApp(kind)
                         || !last.login.hosts().contains(host) || !last.login.server().equals(server)) return "no_signin";
                 choices.add(last.login);
             }
             return null;
         }
-        if (!Hosts.refused(host)) for (Logins.Login l : all) if (l.hosts().contains(host) && l.server().equals(server)) choices.add(l);
+        for (Logins.Login l : all) {
+            if (!l.hosts().contains(host) || !l.server().equals(server)) continue;
+            // A login for apps on Ampi's phone goes only there, and only such a login goes there.
+            if (inApp(kind) ? Hosts.forApps(l.hosts()) : !Hosts.refused(host) && !Hosts.forApps(l.hosts())) choices.add(l);
+        }
         if (choices.isEmpty()) {
             // Asking for sites to find out which ones are saved doesn't go unnoticed.
             Notes.change(c, "signin-missing", "Ampi asked for a login that isn't saved",
@@ -403,7 +422,7 @@ final class Unlock {
         NotificationManager nm = c.getSystemService(NotificationManager.class);
         PendingIntent open = PendingIntent.getActivity(c, 1, new Intent(c, UnlockActivity.class), PendingIntent.FLAG_IMMUTABLE);
         Notification.Builder b = new Notification.Builder(c, App.SIGNIN).setSmallIcon(R.drawable.ic_ampi)
-                .setContentTitle(a.kind == Kind.CODE ? "A sign-in asks for a code" : a.kind == Kind.SESSION ? "Ampi wants to use your session"
+                .setContentTitle(onlyCode(a.kind) ? "A sign-in asks for a code" : a.kind == Kind.SESSION ? "Ampi wants to use your session"
                         : "Ampi wants to use a saved login")
                 .setContentText("Tap to see which one")
                 .setContentIntent(open).setAutoCancel(false).setOnlyAlertOnce(true).setLocalOnly(true)

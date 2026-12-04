@@ -7,6 +7,8 @@ See docs/COMPANION.md.
     ampi-phone add NAME --code CODE < certificate
     ampi-phone devices | remove NAME | status
     ampi-phone update APK --code N --name X   offer a new companion app to the phone (companion/publish.ps1)
+    ampi-phone hands-pair               pin the sign-in service and Ampi Device on Ampi's own phone to each other
+                                        (the owner compares a code with that phone's screen and taps there)
 """
 
 from __future__ import annotations
@@ -26,7 +28,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import pairing, qr, trust
+from . import hands, pairing, qr, trust
 
 SOCKET = "/run/ampi-phone.sock"
 SIGNIN = Path("/etc/ampi-signin")
@@ -225,6 +227,44 @@ def pair(conf: Path, name: str, signin: Path = SIGNIN) -> str:
         lock.close()
 
 
+def hands_pair(signin: Path = SIGNIN, call=hands.device_call, ask=input) -> str:
+    """ampi-signin and Ampi Device (on Ampi's own phone, through the hub) learn each other's certificate. The hub and the
+    Wi-Fi in between could swap both: so the owner compares the code printed here with the one Ampi Device shows on that
+    phone's own screen, taps "It matches" there, and says so here. Returns "paired" or why not."""
+    me = signin_der(signin)
+    if not me:
+        return "the sign-in service isn't installed (deploy/install-phone.sh)"
+    try:
+        device = trust.parse_cert(call({"cmd": "vault_cert"}, time.monotonic() + 20).get("cert", ""))
+        shown = call({"cmd": "vault_pin", "cert": base64.b64encode(me).decode()}, time.monotonic() + 20).get("code")
+    except hands.Refused as e:
+        return f"Ampi's phone said {e.code} (is Ampi Device updated, and the hub connected?)"
+    code = hands.pair_code(me, device)
+    if shown != code:
+        return "the phone works out another code: something between this server and the phone changed what was sent. Nothing was pinned"
+    print(f"\nAmpi's phone now shows a code. It must be exactly:\n\n    {code}\n")
+    print("If it is, tap \"It matches\" on Ampi's phone; if not, tap \"It doesn't match\".")
+    if ask("Did it match, and did you tap \"It matches\" there? (yes/no) ").strip().lower() not in ("y", "yes"):
+        return "not confirmed: nothing was pinned here (tap \"It doesn't match\" on the phone if it still asks)"
+    try:
+        if call({"cmd": "vault_cert"}, time.monotonic() + 20).get("pinned") is not True:
+            return "the phone hasn't pinned it (\"It matches\" wasn't tapped there): run this again"
+    except hands.Refused as e:
+        return f"Ampi's phone said {e.code}"
+    fd, tmp = tempfile.mkstemp(dir=signin, prefix=".new-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump({"cert": base64.b64encode(device).decode(), "added": time.strftime("%Y-%m-%d %H:%M"), "code": code}, f)
+        if hasattr(os, "chown"):
+            os.chown(tmp, 0, signin.stat().st_gid)
+        os.chmod(tmp, 0o640)
+        os.replace(tmp, signin / "hands.json")
+    except BaseException:
+        os.unlink(tmp)
+        raise
+    return "paired"
+
+
 def main(argv: list[str] | None = None, conf: Path = trust.CONF, signin: Path = SIGNIN) -> int:
     p = argparse.ArgumentParser(prog="ampi-phone", description="Pair and remove the owner's phone (root).")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -241,6 +281,7 @@ def main(argv: list[str] | None = None, conf: Path = trust.CONF, signin: Path = 
     u.add_argument("apk", type=Path)
     u.add_argument("--code", type=int, required=True)
     u.add_argument("--name", required=True)
+    sub.add_parser("hands-pair")
     a = p.parse_args(argv)
     if hasattr(os, "geteuid") and os.geteuid() != 0:
         print("run me as root", file=sys.stderr)
@@ -281,6 +322,10 @@ def main(argv: list[str] | None = None, conf: Path = trust.CONF, signin: Path = 
                                       "it is told when it connects"))
             except (FileNotFoundError, ConnectionRefusedError):
                 print("the gateway isn't running: phones are told when they connect")
+        elif a.cmd == "hands-pair":
+            result = hands_pair(signin)
+            print("\nAmpi's phone and the sign-in service are paired" if result == "paired" else f"\nNot paired: {result}")
+            return 0 if result == "paired" else 1
         elif a.cmd == "status":
             try:
                 print(json.dumps(status(), indent=2))

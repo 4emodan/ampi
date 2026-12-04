@@ -34,6 +34,14 @@ public final class Admin extends DeviceAdminReceiver {
                 DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED);
         // No other app may read or press anything on this phone (it could press "Let Ampi control again", or act later).
         dpm.setPermittedAccessibilityServices(me, java.util.List.of(c.getPackageName()));
+        // Nothing on this phone keeps or offers what is typed into it (logins typed in by Vault above all): no autofill
+        // service, no password manager or passkey provider, only the system's own keyboards.
+        dpm.addUserRestriction(me, android.os.UserManager.DISALLOW_AUTOFILL);
+        dpm.setPermittedInputMethods(me, java.util.List.of());
+        if (android.os.Build.VERSION.SDK_INT >= 34) {
+            dpm.setCredentialManagerPolicy(new android.app.admin.PackagePolicy(
+                    android.app.admin.PackagePolicy.PACKAGE_POLICY_ALLOWLIST, java.util.Set.of()));
+        }
         Switch.show(c);
     }
 }

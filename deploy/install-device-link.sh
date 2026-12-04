@@ -35,6 +35,7 @@ if [[ ${1:-} == --uninstall ]]; then
   rm -rf "$CONF_DIR" /run/ampi-device "$TMPFILES"
   userdel "$LINK_USER" 2>/dev/null || true
   gpasswd -d "$TOOLS_USER" "$USE_GROUP" >/dev/null 2>&1 || true
+  gpasswd -d ampisignin "$USE_GROUP" >/dev/null 2>&1 || true
   groupdel "$USE_GROUP" 2>/dev/null || true
   echo "Removed. ampi-tools now says the phone isn't connected."
   exit 0
@@ -65,6 +66,8 @@ id "$LINK_USER" >/dev/null 2>&1 || useradd --system --gid "$USE_GROUP" --no-crea
   --shell /usr/sbin/nologin "$LINK_USER"
 usermod -g "$USE_GROUP" "$LINK_USER"
 usermod -aG "$USE_GROUP" "$TOOLS_USER"
+# The sign-in service, for its channel to Ampi Device (TLS of its own inside: docs/COMPANION.md); also set by install-phone.sh.
+if id ampisignin >/dev/null 2>&1; then usermod -aG "$USE_GROUP" ampisignin; fi
 
 echo "==> Its key (root-owned: the hub can't add others)"
 install -d -m 755 -o root -g root "$CONF_DIR"

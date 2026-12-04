@@ -22,9 +22,11 @@ public final class Hands extends AccessibilityService {
     private volatile boolean running;
     private LocalServerSocket server;
     private Abilities abilities;
+    Vault vault;
 
     @Override
     protected void onServiceConnected() {
+        vault = new Vault(this);
         abilities = new Abilities(this);
         setUp(0);
         Switch.show(this);

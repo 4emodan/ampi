@@ -58,7 +58,9 @@ ProtectKernelLogs=true
 ProtectControlGroups=true
 ProtectClock=true
 ProtectHostname=true
-# Of the local services only the gateway's vault socket and the checkout controller's are there to connect to.
+# Of the local services only the gateway's vault socket, the checkout controller's and Ampi's own phone's (the hub's
+# forward, for the channel to Ampi Device: install-device-link.sh and install-phone.sh put this user in ampidevice-use)
+# are there to connect to.
 TemporaryFileSystem=/run:ro
-BindReadOnlyPaths=-/run/ampi-phone-vault -/run/ampi-checkout.sock
+BindReadOnlyPaths=-/run/ampi-phone-vault -/run/ampi-checkout.sock -/run/ampi-device
 InaccessiblePaths=-/opt -/srv -/var/www
