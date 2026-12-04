@@ -147,6 +147,19 @@ WRITE_OPS: dict[str, OpInfo] = {
     "thweb.unlike": OpInfo("high", subject=("target",)),
     "thweb.follow": OpInfo("high", subject=("user",)),
     "thweb.unfollow": OpInfo("high", subject=("user",)),
+    # The same through the apps on Ampi's phone (ops_meta_app.py): social-mode chats only, never watchers.
+    "igapp.like": OpInfo("high", subject=("app_post",)),
+    "igapp.unlike": OpInfo("high", subject=("app_post",)),
+    "igapp.follow": OpInfo("high", subject=("user",)),
+    "igapp.unfollow": OpInfo("high", subject=("user",)),
+    "igapp.comment": OpInfo("high", route=("app_post",)),
+    "igapp.send": OpInfo("high", route=("user",)),
+    "thapp.like": OpInfo("high", subject=("app_post",)),
+    "thapp.unlike": OpInfo("high", subject=("app_post",)),
+    "thapp.follow": OpInfo("high", subject=("user",)),
+    "thapp.unfollow": OpInfo("high", subject=("user",)),
+    "thapp.publish": OpInfo("high"),
+    "thapp.reply": OpInfo("high", route=("app_post",)),
 }
 CHECKOUT_LIMIT_KEYS = ("max_amount", "per_week", "per_month", "card", "item")  # extra keys of a declared checkout.pay
 # Management operations a watcher never uses (they change Ampi's own permissions or are chat-only helpers).
@@ -155,8 +168,11 @@ CHECKOUT_LIMIT_KEYS = ("max_amount", "per_week", "per_month", "card", "item")  #
 # igweb.dm); its other reads belong to social-mode chats, and every change is approved by the owner one by one
 # (a watcher's "allow all" must never cover them).
 SOCIAL_SESSION_READS = frozenset({"igweb.feed", "igweb.profile", "igweb.posts", "igweb.post", "igweb.stories",
-                                  "igweb.story", "thweb.feed", "thweb.profile", "thweb.posts", "thweb.post"})
-SOCIAL_SESSION_WRITES = frozenset(op for op in WRITE_OPS if op.startswith(("igweb.", "thweb.")))
+                                  "igweb.story", "thweb.feed", "thweb.profile", "thweb.posts", "thweb.post",
+                                  "igapp.feed", "igapp.profile", "igapp.post", "igapp.search",
+                                  "thapp.feed", "thapp.profile", "thapp.post", "thapp.search"})
+SOCIAL_PREFIXES = ("igweb.", "thweb.", "igapp.", "thapp.")
+SOCIAL_SESSION_WRITES = frozenset(op for op in WRITE_OPS if op.startswith(SOCIAL_PREFIXES))
 NOT_FOR_WATCHERS = frozenset({"telegram.revoke", "telegram.permissions", "info.revoke", "approvals.list",
                               "feeds.add", "feeds.remove",  # the owner's list: only their chat changes it
                               "info.fields", "info.reveal", "info.collect", "info.save_place", "payment.log",
@@ -180,7 +196,7 @@ NOT_FOR_WATCHERS = frozenset({"telegram.revoke", "telegram.permissions", "info.r
                               "firefox.decline", "firefox.captcha"}) \
     | SOCIAL_SESSION_READS | SOCIAL_SESSION_WRITES
 # Reads a watcher test run never makes for real: it gets stub data (ampi_tools.social_dm) instead.
-TEST_STUB_OPS = frozenset({"igweb.inbox", "igweb.dm"})
+TEST_STUB_OPS = frozenset({"igweb.inbox", "igweb.dm", "igapp.inbox", "igapp.dm"})
 # A route that is variable on one of these makes the watcher high risk even when the op itself is medium.
 SENDS_OUT = frozenset({"telegram.send", "youtube.add", "todoist.add", "todoist.move", "todoist.add_section",
                        "device.open", "device.tap", "device.press", "device.type",
@@ -718,7 +734,7 @@ def _check_social_shape(steps: list[dict]) -> None:
     owner: scripts, structured (tool-less) AI steps and markdown messages (defanged); no agent or web step and no
     change anywhere in it, so strangers' text can't reach a tool, a website or another person."""
     def social(op: str) -> bool:
-        return op.startswith(("igweb.", "thweb."))
+        return op.startswith(SOCIAL_PREFIXES)
 
     reads = [s["id"] for s in steps if (s["type"] == "adapter" and social(s["op"]))
              or any(social(a["op"]) for a in s.get("actions", []))]
@@ -750,7 +766,7 @@ class Spec:
     @property
     def social(self) -> bool:
         """Reads the owner's Instagram/Threads web session: nothing of what its steps see is kept anywhere."""
-        return any(op.startswith(("igweb.", "thweb.")) for s in self.steps
+        return any(op.startswith(SOCIAL_PREFIXES) for s in self.steps
                    for op in ([s["op"]] if s["type"] == "adapter" else [a["op"] for a in s.get("actions", [])]))
 
 

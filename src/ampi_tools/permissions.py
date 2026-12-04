@@ -35,7 +35,7 @@ MAX_ITEMS = 25          # emails per request without asking
 TRASH_PER_DAY = 50      # emails per watcher
 ITEMS_PER_DAY = 500     # the same, all its Gmail changes together
 TRASH_MAX_AGE = 3 * 24 * 3600
-ADAPTERS = ("todoist", "gmail", "youtube", "threads", "instagram", "igweb", "thweb", "telegram", "maps", "wolt", "info",
+ADAPTERS = ("todoist", "gmail", "youtube", "threads", "instagram", "igweb", "thweb", "igapp", "thapp", "telegram", "maps", "wolt", "info",
             "checkout", "payment", "phone", "signin", "device", "calendar", "contacts", "drive", "sheets", "docs",
             "feeds")
 # Not ampi-tools' own: the engine leaves these tools out of a watcher's AI step.

@@ -217,6 +217,8 @@ final class Abilities {
     private static final class Hit {
         String app = "", label = "";
         AccessibilityNodeInfo node;  // the smallest uncovered node there with a label (or the smallest at all)
+        // A text field drawn exactly under `node` (an app's hint drawn over its own field, beside it, not inside it).
+        AccessibilityNodeInfo field;
     }
 
     private Hit hit(int x, int y) {
@@ -241,6 +243,21 @@ final class Abilities {
                     bare = c.area;
                     h.node = c.node;
                 }
+            }
+            if (h.node != null && !h.node.isEditable()) {
+                Rect nb = new Rect();
+                h.node.getBoundsInScreen(nb);
+                AccessibilityNodeInfo only = null;
+                int n = 0;
+                for (Cand c : cs) {
+                    Rect cb = new Rect();
+                    c.node.getBoundsInScreen(cb);
+                    if (c.node.isEditable() && cb.equals(nb)) {
+                        only = c.node;
+                        n++;
+                    }
+                }
+                if (n == 1) h.field = only;
             }
             return h;
         }
@@ -503,6 +520,7 @@ final class Abilities {
             case "focus": done = n.performAction(AccessibilityNodeInfo.ACTION_FOCUS); break;
             case "set_text": {
                 AccessibilityNodeInfo e = up(n, AccessibilityNodeInfo::isEditable);
+                if (!e.isEditable() && h.field != null) e = h.field;
                 if (!e.isEditable()) throw new No("not_editable");
                 Bundle b = new Bundle();
                 b.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, r.getString("text"));

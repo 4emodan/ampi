@@ -57,7 +57,7 @@ from .ops_social_session import SOCIAL_ORIGIN, check_origin as check_social_orig
 from .maps import LATLNG_RE, Maps, latlng, zone
 from .ops_checkout import PRIVATE_ONLY as CHECKOUT_PRIVATE, CheckoutClient, CheckoutSide, PaymentRules
 from . import ops_phone
-from . import ops_attach, ops_connect, ops_device, ops_feeds, ops_firefox, ops_flow, ops_signin, ops_wolt_app
+from . import ops_attach, ops_connect, ops_device, ops_feeds, ops_firefox, ops_flow, ops_meta_app, ops_signin, ops_wolt_app
 from .feeds import Feeds
 from .vault import Vault, mask_cards, mask_coords, mask_text
 from .meta import INSTAGRAM, THREADS, MetaAuth, MetaClient, MetaService, RedactingFormatter, redact, register_secret
@@ -372,6 +372,7 @@ class Daemon:
         ops_phone.check_phone(ops, origin)
         ops_device.check_who(ops, origin, own and all(o["op"] == "device.events" for o in ops))
         ops_wolt_app.check(self.services, ops, origin)
+        ops_meta_app.check(self.services, ops, origin)
         ops_feeds.check(ops, origin)
         ops_firefox.check(self.services, ops, origin)
         ops_signin.check(ops, origin)
@@ -1414,6 +1415,7 @@ class Daemon:
         origin = f"watcher:{profile}/{name}@{h[:12]}"
         # Direct messages: only a watcher's own (engine) step; an agent step's tool call is a plain `run`.
         check_social_origin(ops, origin, "run" if agent else "watch.run")
+        ops_meta_app.check(self.services, ops, origin)
         for o in ops:
             if o["op"] in ws.NOT_FOR_WATCHERS:
                 raise ToolError(f"{o['op']} isn't available to watchers")

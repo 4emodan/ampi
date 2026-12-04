@@ -14,7 +14,8 @@ from .ops_social_session import is_social_request
 from .todoist import ToolError
 
 ADAPTER_NAMES = {"todoist": "Todoist", "gmail": "Gmail", "youtube": "YouTube", "threads": "Threads", "instagram": "Instagram",
-                 "igweb": "Instagram (your session)", "thweb": "Threads (your session)", "telegram": "Telegram as you", "device": "Ampi's phone",
+                 "igweb": "Instagram (your session)", "thweb": "Threads (your session)",
+                 "igapp": "Instagram (app on Ampi's phone)", "thapp": "Threads (app on Ampi's phone)", "telegram": "Telegram as you", "device": "Ampi's phone",
                  "maps": "Google Maps", "wolt": "Wolt", "info": "Personal info", "checkout": "Checkout browser",
                  "payment": "Payments", "phone": "Your phone", "signin": "Logins and accounts", "tg-read": "Reading your Telegram",
                  "web": "Web search", "browse": "Web browser", "calendar": "Google Calendar",
@@ -49,6 +50,10 @@ def rule(d: Any, scope: str, op: str) -> str:
         return "asks, unless you allowed the chat"
     if kind in ("igweb", "thweb"):
         return "social conversations only; changes ask"
+    if kind in ("igapp", "thapp"):
+        if op in ("igapp.inbox", "igapp.dm"):
+            return "watchers' own steps only"
+        return "social conversations only; posts, comments, replies and messages ask" if ws.is_write(op) else             "social conversations only"
     if op in ("youtube.ids", "youtube.show", "gmail.meta"):
         return "Ampi's own checks only"
     if op == "todoist.attach":

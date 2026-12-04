@@ -1086,6 +1086,63 @@ def _op(name: str, **args: object) -> list[dict]:
     return [{"op": name, "args": {k: v for k, v in args.items() if v not in (None, False, [])}}]
 
 
+def _app_parser(sub, site: str) -> None:
+    """`instagram app ...` / `threads app ...`: the app on Ampi's phone, signed in to the owner's account
+    (ops_meta_app.py; social mode). POST is a link or @user#N, the Nth post on user's profile."""
+    app = sub.add_parser("app", help=f"{site} through its app on Ampi's phone (social mode; likes and follows don't "
+                         "ask, everything published does)")
+    s2 = app.add_subparsers(dest="app_cmd", required=True)
+    s2.add_parser("feed", help="the home feed").add_argument("-n", "--limit", type=int, default=5)
+    s2.add_parser("profile", help="an account's profile and its latest posts").add_argument("user")
+    s = s2.add_parser("post", help="one post (link or @user#N)")
+    s.add_argument("post")
+    if site == "Instagram":
+        s.add_argument("--comments", action="store_true", help="also who commented (the app hides comment texts)")
+    s2.add_parser("search", help="search accounts").add_argument("query")
+    for name in ("like", "unlike"):
+        s2.add_parser(name, help="a post (link or @user#N); doesn't ask").add_argument("post")
+    for name in ("follow", "unfollow"):
+        s2.add_parser(name, help="an account; doesn't ask").add_argument("user")
+    if site == "Instagram":
+        s = s2.add_parser("comment", help="comment on a post (asks the owner)")
+        s.add_argument("post")
+        s.add_argument("text", nargs="?")
+        s.add_argument("--text-file")
+        s = s2.add_parser("send", help="send a direct message (asks the owner)")
+        s.add_argument("user")
+        s.add_argument("text", nargs="?")
+        s.add_argument("--text-file")
+    else:
+        s = s2.add_parser("publish", help="post a new thread as the owner (asks the owner)")
+        s.add_argument("text", nargs="?")
+        s.add_argument("--text-file")
+        s = s2.add_parser("reply", help="reply to a thread (asks the owner)")
+        s.add_argument("post")
+        s.add_argument("text", nargs="?")
+        s.add_argument("--text-file")
+
+
+def _app_ops(a: argparse.Namespace, prefix: str) -> list[dict]:
+    c = a.app_cmd
+    if c == "feed":
+        return _op(f"{prefix}.feed", limit=a.limit)
+    if c in ("profile", "follow", "unfollow"):
+        return _op(f"{prefix}.{c}", user=a.user)
+    if c == "post":
+        return _op(f"{prefix}.post", app_post=a.post, comments=getattr(a, "comments", False))
+    if c == "search":
+        return _op(f"{prefix}.search", query=a.query)
+    if c in ("like", "unlike"):
+        return _op(f"{prefix}.{c}", app_post=a.post)
+    if c in ("comment", "reply"):
+        return _op(f"{prefix}.{c}", app_post=a.post, text=_text(a))
+    if c == "send":
+        return _op(f"{prefix}.send", user=a.user, text=_text(a))
+    if c == "publish":
+        return _op(f"{prefix}.publish", text=_text(a))
+    raise SystemExit(f"unknown command app {c}")
+
+
 def threads_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="threads", description="The owner's Threads account (and, in social mode, "
                                 "Threads through their own web session).")
@@ -1117,11 +1174,14 @@ def threads_parser() -> argparse.ArgumentParser:
         sub.add_parser(name, help="needs approval").add_argument("target")
     sub.add_parser("apply", help="run a JSON plan of operations as one request").add_argument("file")
     sub.add_parser("approvals", help="recent approval requests and their outcome")
+    _app_parser(sub, "Threads")
     return p
 
 
 def threads_ops(a: argparse.Namespace) -> list[dict]:
     c = a.cmd
+    if c == "app":
+        return _app_ops(a, "thapp")
     if c == "profile":
         return _op("thweb.profile", user=a.user) if a.user else _op("threads.profile")
     if c == "posts":
@@ -1191,11 +1251,14 @@ def instagram_parser() -> argparse.ArgumentParser:
         sub.add_parser(name, help="needs approval").add_argument("comment")
     sub.add_parser("apply", help="run a JSON plan of operations as one request").add_argument("file")
     sub.add_parser("approvals", help="recent approval requests and their outcome")
+    _app_parser(sub, "Instagram")
     return p
 
 
 def instagram_ops(a: argparse.Namespace) -> list[dict]:
     c = a.cmd
+    if c == "app":
+        return _app_ops(a, "igapp")
     if c in ("profile",):
         return _op("igweb.profile", user=a.user) if a.user else _op("instagram.profile")
     if c == "media":

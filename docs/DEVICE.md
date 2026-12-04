@@ -257,6 +257,38 @@ subscribes to window changes only, so without it a bar that slid in (Wolt's **Vi
 Don't run `uiautomator dump` on Ampi's phone: UiAutomation suspends the other accessibility services, and Ampi
 Device's hands stop answering until its accessibility setting is turned off and on again.
 
+## Instagram and Threads in their apps (ops_meta_app.py)
+
+The owner's own accounts through the Instagram (`com.instagram.android`) and Threads (`com.instagram.barcelona`)
+apps, signed in with `signin app instagram|threads` (docs/COMPANION.md). Commands: `instagram app …` and `threads
+app …` (`igapp.*`, `thapp.*`), beside the web-session adapter (`igweb.*`/`thweb.*`), with the same gating
+(ops_social_session.check_origin): reads only in social mode, `igapp.inbox`/`igapp.dm` only in a watcher's own
+step, changes only from social mode, never for watchers.
+
+- What asks: comments, direct messages, new threads and replies, always (even with auto_approve), with the exact
+  text, and the post or conversation is opened again right before and compared (author and caption; for a post
+  without text, its age). Likes and follows don't ask (the owner's choice), at most 60 a day per app, and only press
+  when they change something; each is checked afterwards (the button's label or selected state).
+- Posts are their link (Instagram `/p/` and `/reel/`, Threads `/@user/post/`) opened as an intent, or `@user#N`: the
+  Nth post of the profile's grid (Instagram, top to bottom, left to right; only whole tiles) or the Nth of the
+  profile's own posts (Threads).
+- Each press goes through `at` first and must find the element's own label there (`Moving` otherwise). Text goes
+  in with `set_text` and is read back from the field before Send/Post is pressed; a field that doesn't hold exactly
+  the text is cleared and nothing is sent. "Sent" is the field no longer holding the text (composers show their
+  hint again).
+- Instagram: the comments sheet doesn't expose the comments' text to accessibility, only who commented. Opening a
+  conversation (`igapp.dm`, a link `ig.me/m/USER`) marks it seen. A message to someone who doesn't follow the
+  owner goes as a request (one message only).
+- Threads: a post header's own node has no label; "X posted" is on its child. Header buttons are taller than their
+  row, so rows are ordered by their middles. Its search is opened through `threads.com/search?q=` (results: top
+  posts, sometimes profiles first).
+- Text the apps show next to a name ends in a no-break space. Mapped on Instagram and Threads of 2 Dec 2026 (English),
+  Pixel 6, Android 17.
+- Modes: off and read refuse (moving through an app is acting there).
+- Writes were mapped but not pressed on the real account during development (nothing was liked, followed, posted
+  or sent): the label of a liked button and Threads' reply Post button are inferred; a mismatch stops the action
+  with what is on screen.
+
 ## Firefox (ops_firefox.py)
 
 The web through the Firefox app on Ampi's phone (from the Play Store, not signed in anywhere): `device firefox open

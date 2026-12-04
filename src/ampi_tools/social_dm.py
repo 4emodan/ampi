@@ -176,6 +176,11 @@ FIXTURE_THREAD: dict = {"status": "ok", "thread": FIXTURE_INBOX["inbox"]["thread
 
 def stub_reply(op: str, args: dict | None = None) -> dict:
     """What a watcher's test run sees instead of the owner's real messages."""
+    if op == "igapp.inbox":  # (the app adapter, ops_meta_app.py: text only)
+        return {"text": "(test data, not your real messages)\n" + inbox_text(inbox_threads(FIXTURE_INBOX, FIXTURE_OWNER)),
+                "test": True}
+    if op == "igapp.dm":
+        return {"text": "(test data, not your real messages)\n" + thread_text(FIXTURE_THREAD, FIXTURE_OWNER), "test": True}
     if op == "igweb.inbox":
         threads = inbox_threads(FIXTURE_INBOX, FIXTURE_OWNER)
         return {"text": "(test data, not your real messages)\n" + inbox_text(threads), "key": inbox_key(threads),

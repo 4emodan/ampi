@@ -73,6 +73,8 @@ src/ampi_tools/         optional Todoist, Gmail, YouTube, Threads, Instagram wit
                         (resolved address checked, then pinned); `feeds new` is per reader; never asks
   ops_wolt_app.py       its screens, checkout and picks; `wolt.order` (Place order) is the one that asks, with the
                         order in full, and is pressed only if checkout reads the same again (docs/DEVICE.md)
+  ops_meta_app.py       Instagram/Threads apps on Ampi's phone (`instagram app`, `threads app`; igapp.*/thapp.*):
+                        social mode only; likes/follows don't ask, comments/DMs/posts/replies always do (docs/DEVICE.md)
   ops_captcha.py        a bot check on Firefox's screen, streamed live to the owner's phone to solve there (never by Ampi)
   ops_firefox.py        Firefox on Ampi's phone (`device firefox`): open, search, read pages from the screen, follow
                         links, Back, a cookie box's free Reject (docs/DEVICE.md)

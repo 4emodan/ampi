@@ -54,3 +54,22 @@ threads like LINK    threads unlike LINK    threads follow USER    threads unfol
 - "Threads wants you to confirm it's you…" means the session is paused: tell the owner, don't try another way.
 - In social mode there is no Bash: the `mcp__social__threads` tool takes these arguments as a list. No `apply`, no
   `--text-file`; long results are cut (use `-n`), nothing is saved or written to the chat logs.
+
+## Social mode: the Threads app on Ampi's phone (if the owner signed it in)
+
+The owner's account through the real app on Ampi's phone (`signin app threads`). Social mode only, one at a time;
+each command moves the app on the phone. A post is its link or `@user#N`, the Nth post on user's profile.
+
+```
+threads app feed [-n 5]              threads app profile USER         threads app search WORDS (profiles, top posts)
+threads app post POST                the post and the replies on screen
+threads app like POST                threads app unlike POST          at once, no approval (60 a day)
+threads app follow USER              threads app unfollow USER        at once, no approval
+threads app publish "TEXT"           threads app reply POST "TEXT"    the owner approves exactly this text
+```
+
+- Like or follow only when the owner asked for that very post or account: they happen at once.
+- `app publish` / `app reply` work for any post (unlike `threads publish --reply-to`, which only answers under the
+  owner's own posts). Up to 500 characters, plain text. Show the owner the draft in chat first.
+- "isn't signed in" means the owner has to run `signin app threads`; "is off/read for Ampi" is the owner's [device]
+  setting: tell them, don't look for another way.

@@ -62,3 +62,24 @@ instagram delete-comment COMMENT_ID --post LINK         the owner's own, or anyo
 - "Instagram wants you to confirm it's you…" means the session is paused: tell the owner, don't try another way.
 - In social mode there is no Bash: the `mcp__social__instagram` tool takes these arguments as a list. No `apply`, no
   `--text-file`; long results are cut (use `-n`), nothing is saved or written to the chat logs.
+
+## Social mode: the Instagram app on Ampi's phone (if the owner signed it in)
+
+The same account through the real app on Ampi's phone (`signin app instagram`). Social mode only, one at a time; each
+command moves the app on the phone, so it takes a few seconds. A post is its link or `@user#N`, the Nth post on
+user's profile (as `instagram app profile USER` numbers them).
+
+```
+instagram app feed [-n 5]            instagram app profile USER       instagram app search WORDS
+instagram app post POST [--comments] (comment texts can't be read in the app: only who commented)
+instagram app like POST              instagram app unlike POST        at once, no approval (60 a day)
+instagram app follow USER            instagram app unfollow USER      at once, no approval
+instagram app comment POST "TEXT"    instagram app send USER "TEXT"   the owner approves exactly this text
+```
+
+- Like or follow only when the owner asked for that very post or account: they happen at once.
+- Comments and direct messages are approved by the owner; right before, the post (or the conversation) is opened
+  again and nothing is sent if it changed. Show the owner the draft in chat first.
+- Direct messages are still never read here (the DM watcher does that).
+- "isn't signed in" means the owner has to run `signin app instagram`; "is off/read for Ampi" is the owner's
+  [device] setting: tell them, don't look for another way.
