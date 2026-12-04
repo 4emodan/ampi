@@ -184,6 +184,8 @@ async def serve(config: Config) -> None:
         engines: dict[str, WatchEngine] = {}
         for b in bots:
             b.own_bot_ids = set(own_bots)
+            # Voice messages get Telegram's transcript through tg-reader (Ampi is told why when it isn't running).
+            b.tg_socket = config.tools.tg_reader_socket or None
             engine = WatchEngine(b, wdb, tools_socket=config.tools.socket, tg_socket=config.tools.tg_reader_socket,
                                  data_dir=config.db_path.parent)
             engines[b.profile.name] = engine

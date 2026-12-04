@@ -164,7 +164,13 @@ async def _serve() -> None:
     me = await client.get_me()
     log.info("logged in as %s (id %s)", getattr(me, "first_name", "?"), me.id)
     deny = frozenset(int(x) for x in os.environ.get("TG_READER_DENY", "").replace(" ", "").split(",") if x)
-    reader_obj = Reader(client, deny=deny)
+    from telethon import functions
+
+    async def transcribe(entity, msg_id: int):
+        # Telegram's own speech-to-text (Premium; a few free tries a week without it). Reads, changes nothing.
+        return await client(functions.messages.TranscribeAudioRequest(peer=entity, msg_id=msg_id))
+
+    reader_obj = Reader(client, deny=deny, transcribe=transcribe)
     reader_obj.self_id = me.id
     reader_obj.guard(Path.home() / "tg-reader-own-bots.json", required=writer_identity() is not None)
     server = await serve_socket(reader_obj, socket_path())

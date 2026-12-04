@@ -293,3 +293,58 @@ def test_login_code_chat_is_never_readable():
     assert not run(r.handle({"cmd": "history", "chat": "Telegram"}))["ok"]
     assert not run(r.handle({"cmd": "history", "chat": "777000"}))["ok"]
     assert "12345" not in run(r.search("Login code"))
+
+
+AMPI_BOT = NS(id=777, first_name="Ampi", last_name=None, username="ampi_bot", bot=True)
+
+
+def _voice_reader(msgs, got):
+    d = dialog(AMPI_BOT, "Ampi", is_user=True)
+    asked = []
+
+    async def transcribe(entity, msg_id):
+        asked.append((entity, msg_id))
+        return got
+
+    r = Reader(FakeClient([d], {AMPI_BOT.id: msgs}), transcribe=transcribe)
+    r.wall = lambda: T0.timestamp() + 60
+    r.set_own_bots([AMPI_BOT.id], social=True)  # Ampi's own chat is off limits for reading
+    return r, asked
+
+
+def voice_msg(i, *, out=True, seconds=4, **extra):
+    return message(i, minutes=0, out=out, voice=NS(), file=NS(duration=seconds), **extra)
+
+
+def test_voice_transcribes_the_owners_own_voice_even_in_ampis_chat():
+    r, asked = _voice_reader([message(1, "hi"), voice_msg(2)], NS(pending=False, text="buy milk", trial_remains_num=None))
+    got = run(r.handle({"cmd": "voice", "chat": 777, "date": int(T0.timestamp()), "duration": 4}))
+    assert got == {"ok": True, "pending": False, "text": "buy milk"}
+    assert asked == [(AMPI_BOT, 2)]
+    assert not run(r.handle({"cmd": "history", "chat": "777"}))["ok"]  # reading that chat stays refused
+
+
+def test_voice_reports_pending_and_free_tries_left():
+    r, _ = _voice_reader([voice_msg(2)], NS(pending=True, text="", trial_remains_num=1))
+    got = run(r.handle({"cmd": "voice", "chat": 777, "date": int(T0.timestamp()), "duration": 4}))
+    assert got == {"ok": True, "pending": True, "text": "", "trial_left": 1}
+
+
+@pytest.mark.parametrize("msg", [
+    voice_msg(2, out=False),                                     # someone else's voice
+    voice_msg(2, forward=NS(sender_id=11, chat_id=None)),        # forwarded by the owner
+    voice_msg(2, seconds=30),                                    # another length
+    message(2, "text only", out=True),                           # no voice
+])
+def test_voice_only_for_the_owners_own_matching_voice(msg):
+    r, asked = _voice_reader([msg], NS(pending=False, text="x"))
+    got = run(r.handle({"cmd": "voice", "chat": 777, "date": int(T0.timestamp()), "duration": 4}))
+    assert not got["ok"] and asked == []
+
+
+def test_voice_refuses_old_messages_and_denied_chats():
+    r, asked = _voice_reader([voice_msg(2)], NS(pending=False, text="x"))
+    old = run(r.handle({"cmd": "voice", "chat": 777, "date": int(T0.timestamp()) - 10 * 86400, "duration": 4}))
+    assert "recent" in old["error"]
+    assert not run(r.handle({"cmd": "voice", "chat": 777000, "date": int(T0.timestamp()), "duration": 4}))["ok"]
+    assert asked == []

@@ -22,10 +22,13 @@ from .config import Group, Profile, Watcher
 from .store import Conversation, Store, now_iso
 from .telegram import TelegramError
 from .text import markdown_to_html, split_markdown
+from tg_reader.client import request as tg_request
 
 log = logging.getLogger(__name__)
 
 MAX_DOWNLOAD_BYTES = 20 * 1024 * 1024  # Bot API download limit on Telegram's servers
+TRANSCRIPT_WAIT = 60  # seconds to wait for Telegram's transcript of a voice message
+TRANSCRIPT_POLL = 3
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 MAX_PHOTO_BYTES = 10 * 1024 * 1024
 PHOTO_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp"}
@@ -206,6 +209,8 @@ class ProfileBot:
         self.watch_ui: Any = None  # WatchUI (watchers v2), set by main
         self.info_ui: Any = None  # InfoUI (/info), set by main
         self.topics: Any = None  # Topics (/topic), set by main
+        self.tg_socket: str | None = None  # tg-reader's socket, for voice transcripts; set by main when it exists
+        self.tg_request = tg_request
 
     # --- polling --------------------------------------------------------------------
 
@@ -907,8 +912,29 @@ class ProfileBot:
                 log.warning("[%s] could not download %s: %s", self.profile.name, name, e)
                 notes.append(f"- {name} ({kind}): download failed")
                 continue
-            notes.append(f"- {rel.as_posix()} ({kind})")
+            line = f"- {rel.as_posix()} ({kind})"
+            if kind in ("voice message", "video message") and self.tg_socket:
+                line += "\n  " + await self._transcript(msg, obj)
+            notes.append(line)
         return notes
+
+    async def _transcript(self, msg: dict, obj: dict) -> str:
+        """Telegram's own transcript of the owner's voice message, asked for through tg-reader (as the owner's
+        account). In a private chat the account sees it in its chat with this bot."""
+        chat = msg.get("chat") or {}
+        peer = self.bot_id if chat.get("type") == "private" else chat.get("id")
+        ask = {"cmd": "voice", "chat": peer, "date": msg.get("date"), "duration": obj.get("duration") or 0}
+        deadline = asyncio.get_running_loop().time() + TRANSCRIPT_WAIT
+        while True:
+            resp = await asyncio.to_thread(self.tg_request, ask, self.tg_socket, 30)
+            if not resp.get("ok"):
+                return f"(no transcript: {str(resp.get('error') or 'failed')[:300]})"
+            if not resp.get("pending"):
+                text = (resp.get("text") or "").strip()
+                return f"Telegram's transcript: {text}" if text else "(Telegram's transcript is empty)"
+            if asyncio.get_running_loop().time() + TRANSCRIPT_POLL > deadline:
+                return f"(no transcript: Telegram hadn't finished it after {TRANSCRIPT_WAIT} s)"
+            await asyncio.sleep(TRANSCRIPT_POLL)
 
     # --- outgoing content ---------------------------------------------------------------
 

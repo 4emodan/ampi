@@ -1,7 +1,7 @@
 """Answers read requests against a Telethon client (writing lives in writer.py, for ampi-tools only).
 
 Reading only calls `iter_dialogs`, `iter_messages` and `get_messages`, none of which marks anything as
-read. Messages the assistant itself sent are labelled "Me (sent by Ampi)", so they are never mistaken for
+read, plus `messages.transcribeAudio` for the owner's own voice messages (`voice`). Messages the assistant itself sent are labelled "Me (sent by Ampi)", so they are never mistaken for
 the owner's own words. The client is duck-typed so tests can pass a fake.
 """
 
@@ -26,6 +26,9 @@ WATCHER_UNITS_PER_MINUTE = 20  # separate budget for the bridge's watchers ("sin
 MAX_SEARCH = 200
 RESOLVES_PER_DAY = 20  # lookups of @usernames that are not in the chat list
 SINCE_BATCH = 200
+VOICE_UNITS_PER_MINUTE = 40  # the bridge's voice transcriptions (it asks again every few seconds while pending)
+VOICE_SCAN = 30  # how far back in the chat to look for the voice message
+VOICE_MAX_AGE = 2 * 86400  # only recent voice messages (seconds)
 # Chats the assistant may never read: 777000 is Telegram's own service chat with login codes.
 # More can be added with TG_READER_DENY (comma-separated ids, e.g. a bank's OTP bot).
 ALWAYS_DENIED = frozenset({777000})
@@ -187,13 +190,17 @@ class Reader:
     """All requests are served one at a time and rate-limited: Telegram's flood limits apply to the
     owner's whole account, so a looping or hijacked caller must not be able to get it restricted."""
 
-    def __init__(self, client: Any, clock: Callable[[], float] = time.monotonic, deny: frozenset[int] = frozenset()):
+    def __init__(self, client: Any, clock: Callable[[], float] = time.monotonic, deny: frozenset[int] = frozenset(),
+                 transcribe: Callable[[Any, int], Any] | None = None):
         self.client = client
+        # (entity, message id) -> Telegram's TranscribedAudio (messages.transcribeAudio); set by server.py
+        self.transcribe = transcribe
         self.deny = ALWAYS_DENIED | deny
         self.clock = clock
+        self.wall: Callable[[], float] = time.time  # unix time (how old a voice message is)
         self._lock = asyncio.Lock()
         self._dialogs: tuple[float, list] | None = None
-        self._calls: dict[str, deque[float]] = {"assistant": deque(), "watchers": deque()}
+        self._calls: dict[str, deque[float]] = {"assistant": deque(), "watchers": deque(), "voice": deque()}
         self._cooldown_until = 0.0
         self._resolves: deque[float] = deque()
         self._resolved: dict[str, int] = {}  # @username -> peer id, so repeat lookups cost nothing
@@ -282,7 +289,9 @@ class Reader:
         if cmd == "search":
             limit = min(limit, MAX_SEARCH)
         cost = max(1, min(-(-limit // 100), MAX_LIMIT // 100)) if cmd in ("history", "search") else 1
+        cost = 2 if cmd == "voice" else cost  # finding the message, then asking Telegram for its text
         bucket, budget = (("watchers", WATCHER_UNITS_PER_MINUTE) if cmd == "since"
+                          else ("voice", VOICE_UNITS_PER_MINUTE) if cmd == "voice"
                           else ("assistant", REQUESTS_PER_MINUTE))
         calls = self._calls[bucket]
         while calls and now - calls[0] > 60:
@@ -313,6 +322,8 @@ class Reader:
             elif not isinstance(chat, str):
                 raise UserError("chat must be a name or id")
             return {"ok": True, **await self.since(chat, request.get("after_id"))}
+        elif cmd == "voice":
+            return {"ok": True, **await self.voice(request.get("chat"), request.get("date"), request.get("duration"))}
         else:
             raise UserError(f"unknown command {cmd!r}")
         return {"ok": True, "text": text}
@@ -481,6 +492,42 @@ class Reader:
         if not found:
             return f'Nothing found for "{query}".'
         return "\n\n".join([f'# {len(found)} messages matching "{query}" (newest first)'] + found)
+
+    async def voice(self, chat: Any, date: Any, duration: Any) -> dict:
+        """Telegram's transcript of a voice or video message the owner sent (not forwarded), found by chat id,
+        send time (unix seconds) and length. Bot API message ids differ from the account's in private chats, so
+        the bridge names the message this way. It works in Ampi's own bot chat too: what it returns there is only
+        the owner's own words, which Ampi got anyway. Answers {"pending": true} until Telegram has the text."""
+        if self.transcribe is None:
+            raise UserError("transcribing isn't available here")
+        for value, key in ((chat, "chat"), (date, "date"), (duration, "duration")):
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise UserError(f"{key} must be a number")
+        if abs(self.wall() - date) > VOICE_MAX_AGE:
+            raise UserError("only recent voice messages can be transcribed")
+        if chat in ALWAYS_DENIED or (chat in self.deny and chat not in self.own_bots):
+            raise UserError("that chat is off limits")
+        entity = next((d.entity for d in await self.dialogs() if d.id == chat), None)
+        if entity is None:
+            raise UserError(f"no chat with id {chat} in your chat list")
+        async for m in self.client.iter_messages(entity, limit=VOICE_SCAN):
+            if int(m.date.timestamp()) != date:
+                continue
+            note = getattr(m, "voice", None) or getattr(m, "video_note", None)
+            length = getattr(getattr(m, "file", None), "duration", None)
+            if not note or not getattr(m, "out", False) or forwarded_from(m) or \
+                    getattr(m, "forward", None) or getattr(m, "fwd_from", None):
+                continue
+            if isinstance(length, (int, float)) and abs(length - duration) > 1:
+                continue
+            got = await self.transcribe(entity, m.id)
+            text = getattr(got, "text", "") or ""
+            out: dict = {"pending": bool(getattr(got, "pending", False)), "text": text}
+            left = getattr(got, "trial_remains_num", None)
+            if isinstance(left, int):
+                out["trial_left"] = left
+            return out
+        raise UserError("no voice message of yours with that time and length in that chat")
 
 
 def _opt_str(request: dict, key: str) -> str | None:

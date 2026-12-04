@@ -92,6 +92,11 @@ The login session could do anything your account can, so it is kept away from th
 4. `systemctl restart tg-reader && journalctl -u tg-reader -n 20` (should say "listening"). If Telegram ever ends the login, the service stops (exit status 3) instead of restarting every 30 s; log in again with step 3, then this step.
 5. In `config.toml`, add `"Skill"` and `"Bash(tg-read:*)"` to `allowed_tools`, then `systemctl restart claude-assistant`.
 
+With tg-reader running, your voice and video messages to Ampi come with Telegram's own transcript: the bridge asks
+tg-reader, which asks Telegram as your account (the same as the transcribe button in the app). That needs Telegram
+Premium; without it Telegram allows a few a week, and Ampi is told why a transcript is missing. tg-reader only
+transcribes your own recent, non-forwarded voice messages, so this doesn't open Ampi's own chat to reading.
+
 To revoke it: Telegram → Settings → Devices → **Ampi reader (read-only)** → Terminate session, and `systemctl disable --now tg-reader`.
 (Telegram keeps showing that device name from the original login, even now that it can also write; see 7b.)
 

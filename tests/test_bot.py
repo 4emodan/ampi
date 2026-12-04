@@ -190,6 +190,33 @@ def test_photo_is_downloaded_into_inbox(setup):
     assert rel.startswith("inbox/") and (bot.profile.workspace / rel).is_file()
 
 
+def test_voice_message_gets_telegrams_transcript_once_ready(setup, monkeypatch):
+    monkeypatch.setattr("assistant_bridge.bot.TRANSCRIPT_POLL", 0)
+    bot, _, runner, _ = setup()
+    bot.bot_id, bot.tg_socket = 777, "/run/tg-reader/tg-reader.sock"
+    asked = []
+
+    def tg(payload, path, timeout):
+        asked.append((payload, path))
+        return {"ok": True, "pending": len(asked) < 2, "text": "купи молоко" if len(asked) >= 2 else ""}
+
+    bot.tg_request = tg
+    voice = {"file_id": "v", "file_unique_id": "vu", "duration": 4}
+    run(bot.handle_message(msg(voice=voice, date=1_800_000_000)))
+    prompt = runner.calls[-1]["prompt"]
+    assert "(voice message)\n  Telegram's transcript: купи молоко" in prompt
+    # In a private chat the owner's account sees the message in its chat with this bot.
+    assert asked[0][0] == {"cmd": "voice", "chat": 777, "date": 1_800_000_000, "duration": 4}
+
+
+def test_voice_message_without_transcript_says_why(setup):
+    bot, _, runner, _ = setup()
+    bot.bot_id, bot.tg_socket = 777, "/x.sock"
+    bot.tg_request = lambda payload, path, timeout: {"ok": False, "error": "the Telegram reader isn't running"}
+    run(bot.handle_message(msg(voice={"file_id": "v", "duration": 2}, date=1)))
+    assert "(no transcript: the Telegram reader isn't running)" in runner.calls[-1]["prompt"]
+
+
 def test_too_large_file_is_not_downloaded(setup):
     bot, _, runner, _ = setup()
     doc = {"file_id": "f", "file_name": "huge.zip", "file_size": 100_000_000}
