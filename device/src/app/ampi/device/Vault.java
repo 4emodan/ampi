@@ -570,7 +570,10 @@ final class Vault {
     private boolean quiet() {
         android.content.ContentResolver cr = s.getContentResolver();
         String autofill = android.provider.Settings.Secure.getString(cr, "autofill_service");
-        if (autofill != null && !autofill.isEmpty()) return false;
+        // The setting keeps naming a service after DISALLOW_AUTOFILL (Admin.setUp); the restriction turns it off all the same.
+        boolean noAutofill = s.getSystemService(android.os.UserManager.class)
+                .hasUserRestriction(android.os.UserManager.DISALLOW_AUTOFILL);
+        if (!noAutofill && autofill != null && !autofill.isEmpty()) return false;
         String ime = android.provider.Settings.Secure.getString(cr, android.provider.Settings.Secure.DEFAULT_INPUT_METHOD);
         if (ime == null || !ime.contains("/")) return false;
         try {
