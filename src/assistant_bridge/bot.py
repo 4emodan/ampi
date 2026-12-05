@@ -561,7 +561,8 @@ class ProfileBot:
                         label = (f'group "{group.name}"' if group is not None
                                  else "private chat (social mode)" if social else "private chat")
                         token = stack.enter_context(self.permissions.run(
-                            label, outside_content=group is not None or social or outside))
+                            label, outside_content=group is not None or social or outside,
+                            thread_id=thread_id if group is None else 0))
                         mcp_args, extra_env = self.permissions.mcp_setup(token, sys.executable)
                         extra_args = (*extra_args, *mcp_args)
                         allowed = (*allowed, "mcp__ampi__install_system_packages")

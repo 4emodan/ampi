@@ -23,11 +23,14 @@ class FakeAPI:
         self.edits: list[tuple[int, str]] = []
         self.answers: list[str | None] = []
         self.fail_send = False
+        self.gone_topics: set[int] = set()
 
-    async def send_buttons(self, chat_id, text, buttons):
+    async def send_buttons(self, chat_id, text, buttons, thread_id=None):
         if self.fail_send:
             raise TelegramError("sendMessage", "blocked", 403)
-        self.buttons.append({"chat_id": chat_id, "text": text, "buttons": buttons})
+        if thread_id and thread_id in self.gone_topics:
+            raise TelegramError("sendMessage", "message thread not found", 400)
+        self.buttons.append({"chat_id": chat_id, "text": text, "buttons": buttons, "thread_id": thread_id})
         return {"message_id": 100 + len(self.buttons)}
 
     async def edit_message_text(self, chat_id, message_id, text):
@@ -107,6 +110,33 @@ def test_approve_allows(tmp_path):
             assert await task == {"allow": True}
         assert bot.api.edits[-1][1].endswith("✅ Allowed")
         assert bot.api.answers == ["Allowed"]
+    asyncio.run(go())
+
+
+def test_request_shown_in_the_runs_topic(tmp_path):
+    async def go():
+        broker, bot = make(tmp_path)
+        with broker.run("private chat", outside_content=False, thread_id=7) as token:
+            task = asyncio.create_task(broker.dispatch(
+                {"cmd": "permission", "run": token, "tool": "Bash", "input": {"command": "ls"}}))
+            await until(lambda: bot.api.buttons)
+            assert bot.api.buttons[0]["thread_id"] == 7
+            await broker.handle_callback(tap(bot, message_thread_id=7, is_topic_message=True))
+            assert await task == {"allow": True}
+    asyncio.run(go())
+
+
+def test_request_goes_to_main_chat_if_topic_is_gone(tmp_path):
+    async def go():
+        broker, bot = make(tmp_path)
+        bot.api.gone_topics.add(7)
+        with broker.run("private chat", outside_content=False, thread_id=7) as token:
+            task = asyncio.create_task(broker.dispatch(
+                {"cmd": "permission", "run": token, "tool": "Bash", "input": {"command": "ls"}}))
+            await until(lambda: bot.api.buttons)
+            assert bot.api.buttons[0]["thread_id"] is None
+            await broker.handle_callback(tap(bot))
+            assert await task == {"allow": True}
     asyncio.run(go())
 
 

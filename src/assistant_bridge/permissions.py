@@ -83,6 +83,7 @@ class Run:
     label: str  # where the request comes from, e.g. "private chat" or 'group "Clipboard"'
     outside_content: bool  # the run handles text written by others (a group)
     pending: set[int] = field(default_factory=set)
+    thread_id: int = 0  # the topic of the owner's private chat it runs in: its requests are shown there
 
 
 @dataclass
@@ -123,10 +124,11 @@ class PermissionBroker:
             self._server.close()
 
     @contextlib.contextmanager
-    def run(self, label: str, outside_content: bool):
-        """Registers one Claude run; yields its token. Requests still open when it ends are withdrawn."""
+    def run(self, label: str, outside_content: bool, thread_id: int = 0):
+        """Registers one Claude run; yields its token. Requests still open when it ends are withdrawn.
+        thread_id: its topic in the owner's private chat (0: the main chat, groups too)."""
         token = secrets.token_hex(16)
-        self.runs[token] = Run(label, outside_content)
+        self.runs[token] = Run(label, outside_content, thread_id=max(thread_id, 0))
         try:
             yield token
         finally:
@@ -260,7 +262,7 @@ class PermissionBroker:
             {"text": "❌ Reject", "callback_data": f"pm:{pid}:{nonce}:n"},
         ]]
         try:
-            sent = await self.bot.api.send_buttons(self.bot.profile.owner_chat_id, text, buttons)
+            sent = await self._send(run, text, buttons)
         except TelegramError as e:
             log.warning("could not show permission request #%s: %s", pid, e)
             return None, pid
@@ -282,6 +284,18 @@ class PermissionBroker:
         elif answer is False:
             await self._finish(pid, "❌ Rejected")
         return answer, pid
+
+    async def _send(self, run: Run, text: str, buttons: list[list[dict]]) -> dict:
+        """In the run's topic; the main chat if it has none or Telegram refuses it (the topic was deleted)."""
+        owner = self.bot.profile.owner_chat_id
+        if run.thread_id:
+            try:
+                return await self.bot.api.send_buttons(owner, text, buttons, thread_id=run.thread_id)
+            except TelegramError as e:
+                if e.error_code != 400:
+                    raise
+                log.info("permission request: topic %s refused (%s), main chat instead", run.thread_id, e.description)
+        return await self.bot.api.send_buttons(owner, text, buttons)
 
     async def _finish(self, pid: int, outcome: str, keep: bool = False) -> None:
         """Writes the outcome under the request (and removes the buttons)."""
