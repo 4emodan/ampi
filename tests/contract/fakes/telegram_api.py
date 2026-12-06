@@ -54,6 +54,7 @@ class Call:
     params: dict[str, Any]  # JSON bodies as sent; form and multipart fields as strings (see param())
     files: dict[str, tuple[str, bytes]] = field(default_factory=dict)  # multipart file parts: field -> (filename, bytes)
     status: int = 200  # what the fake answered (a scripted fault shows here)
+    result: Any = None  # what the fake answered as "result" (None for a fault)
     at: float = field(default_factory=time.monotonic)
 
     def param(self, name: str, default: Any = None) -> Any:
@@ -417,6 +418,7 @@ class _Handler(BaseHTTPRequestHandler):
             if fault is not None:
                 raise _Error({"429": 429, "400": 400, "500": 500}[fault.kind], "")
             result = owner._answer(call)
+            call.result = result
             payload: dict[str, Any] = {"ok": True, "result": result}
             status = 200
         except _Error as e:

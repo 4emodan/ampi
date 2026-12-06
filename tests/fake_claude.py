@@ -7,9 +7,14 @@ Behaviour is chosen with FAKE_CLAUDE_MODE:
   error    return an is_error result
   garbage  print non-JSON output and exit 1
   sleep    sleep for a long time
-Every invocation appends its arguments to FAKE_CLAUDE_LOG (one JSON line) if set. The line also holds `env_names`: the
+  stubborn like sleep, but ignores SIGTERM (only SIGKILL stops it)
+Every invocation appends its arguments to FAKE_CLAUDE_LOG (one JSON line) if set. The line also holds its `pid`, `home`
+and `path` (the HOME and PATH it was given), and `env_names`: the
 sorted names (never the values) of environment variables that look like secrets or Ampi's own (ANTHROPIC_*, CLAUDE_*,
 *_TOKEN, *_KEY, *_SECRET, AMPI_*).
+
+Before it reads its prompt a run appends {"started": pid} to FAKE_CLAUDE_LOG + ".started" (a separate file, so the main
+log keeps one line per finished read of a prompt).
 
 `--version` prints a version and exits. Standard input is read only when it is a pipe or file (nothing is waited for on a
 terminal or a closed descriptor).
@@ -18,7 +23,9 @@ Script mode: FAKE_CLAUDE_SCRIPT names a JSON file with a list of actions, run in
   {"socket": PATH_OR_ENVNAME, "send": OBJECT_OR_STRING}  connect to a Unix socket, send one line, read until it closes
   {"run": [ARGV...]}                                     run a command, capture its output and exit code
 Paths and arguments may use $NAME (an environment variable), and "socket" may be just the name of one, like
-"AMPI_TOOLS_SOCKET". Each answer goes into the log line under "script" (a list, one entry per action).
+"AMPI_TOOLS_SOCKET". Strings inside "send" may use $NAME too. In script mode the environment of the MCP servers named by
+--mcp-config is added to the script's own (as Claude Code would give it to them), but not to the logged `env_names`.
+Each answer goes into the log line under "script" (a list, one entry per action).
 """
 
 import fnmatch
@@ -46,6 +53,22 @@ def env_names() -> list[str]:
     return sorted(n for n in os.environ if any(fnmatch.fnmatchcase(n, p) for p in SECRET_PATTERNS))
 
 
+REAL_ENV_NAMES = env_names()  # (before any MCP environment is added)
+
+
+def add_mcp_env() -> None:
+    """The variables a --mcp-config gives its servers: the script uses them (an MCP server would have them)."""
+    if "--mcp-config" not in args:
+        return
+    try:
+        servers = json.loads(args[args.index("--mcp-config") + 1]).get("mcpServers", {})
+        for server in servers.values():
+            for name, value in (server.get("env") or {}).items():
+                os.environ.setdefault(name, str(value))
+    except (ValueError, IndexError, AttributeError):
+        pass
+
+
 def socket_path(value: str) -> str:
     path = os.path.expandvars(value)
     if "/" not in value and value in os.environ:
@@ -53,9 +76,19 @@ def socket_path(value: str) -> str:
     return path
 
 
+def expand(value):
+    if isinstance(value, str):
+        return os.path.expandvars(value) if "$" in value else value
+    if isinstance(value, list):
+        return [expand(v) for v in value]
+    if isinstance(value, dict):
+        return {k: expand(v) for k, v in value.items()}
+    return value
+
+
 def run_socket(action: dict) -> dict:
     path = socket_path(str(action["socket"]))
-    sent = action.get("send")
+    sent = expand(action.get("send"))
     out = {"socket": path, "send": sent}
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
@@ -91,6 +124,7 @@ def run_command(action: dict) -> dict:
 
 
 def run_script(path: str) -> list[dict]:
+    add_mcp_env()
     results = []
     try:
         with open(path, encoding="utf-8") as f:
@@ -124,7 +158,8 @@ def log_call(prompt, script=None):
     if not log_path:
         return
     line = {"args": args, "prompt": prompt, "cwd": os.getcwd(), "env_has_api_key": "ANTHROPIC_API_KEY" in os.environ,
-            "origin": os.environ.get("AMPI_ORIGIN"), "env_names": env_names()}
+            "origin": os.environ.get("AMPI_ORIGIN"), "env_names": REAL_ENV_NAMES, "pid": os.getpid(),
+            "home": os.environ.get("HOME"), "path": os.environ.get("PATH")}
     if script is not None:
         line["script"] = script
     with open(log_path, "a", encoding="utf-8") as f:
@@ -136,12 +171,20 @@ if "--version" in args:
     print("0.0.0 (fake claude)")
     sys.exit(0)
 
+if os.environ.get("FAKE_CLAUDE_LOG"):  # "started" (its pid), before it reads its prompt: tests wait on it, not on a sleep
+    with open(os.environ["FAKE_CLAUDE_LOG"] + ".started", "a", encoding="utf-8") as f:
+        f.write(json.dumps({"started": os.getpid()}) + "\n")
+
 prompt = read_stdin()
 mode = os.environ.get("FAKE_CLAUDE_MODE", "echo")
 script_file = os.environ.get("FAKE_CLAUDE_SCRIPT")
 log_call(prompt, run_script(script_file) if script_file else None)
 
 if mode == "sleep":
+    time.sleep(60)
+elif mode == "stubborn":
+    import signal
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
     time.sleep(60)
 elif mode == "garbage":
     print("something went wrong", file=sys.stderr)

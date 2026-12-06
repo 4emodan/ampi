@@ -6,9 +6,11 @@ JSON line to AMPI_CT_ADB_LOG (default: the state file's name plus ".log"). A fre
 
     {"serial": "28A1XY0042", "state": "device", "model": "Pixel 6", "maker": "Google", "release": "16", "sdk": 36,
      "patch": "2026-10-05", "accounts": 0, "owner": "", "installed": false, "installed_sha": "", "hands": "",
-     "forwards": [], "refuse_owner": ""}
+     "forwards": [], "refuse_owner": "", "agent": ""}
 
-owner is the device owner's package ("" none); refuse_owner is the text `dpm set-device-owner` fails with.
+owner is the device owner's package ("" none); refuse_owner is the text `dpm set-device-owner` fails with; agent is the path
+of a Unix socket where the phone's app listens (the fake Ampi Device): `forward localfilesystem:PATH ...` then makes PATH
+a symlink to it, as adb would bridge them (ampi-adb removes PATH before it forwards, so a plain socket there would be lost).
 """
 
 import hashlib
@@ -21,7 +23,7 @@ ADMIN = "app.ampi.device/.Admin"
 APK_PATH = "/data/app/~~Bm==/app.ampi.device-OD==/base.apk"
 DEFAULTS = {"serial": "28A1XY0042", "state": "device", "model": "Pixel 6", "maker": "Google", "release": "16", "sdk": 36,
             "patch": "2026-10-05", "accounts": 0, "owner": "", "installed": False, "installed_sha": "", "hands": "",
-            "forwards": [], "refuse_owner": ""}
+            "forwards": [], "refuse_owner": "", "agent": ""}
 
 state_path = os.environ.get("AMPI_CT_ADB_STATE", "")
 log_path = os.environ.get("AMPI_CT_ADB_LOG") or (state_path + ".log" if state_path else "")
@@ -79,6 +81,13 @@ if args[:1] == ["install"]:
     out("Performing Streamed Install\nSuccess\n")
 if args[:1] == ["forward"] and len(args) == 3:
     st["forwards"] = [f for f in st["forwards"] if f[0] != args[1]] + [[args[1], args[2]]]
+    if st["agent"] and args[1].startswith("localfilesystem:"):
+        link = args[1].split(":", 1)[1]
+        try:
+            os.unlink(link)
+        except OSError:
+            pass
+        os.symlink(st["agent"], link)
     save(st)
     out("")
 if args[:1] == ["shell"] and len(args) >= 2:

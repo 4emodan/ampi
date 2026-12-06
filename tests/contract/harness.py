@@ -222,6 +222,13 @@ class ContractEnv:
             return []
         return [json.loads(line) for line in self.claude_log.read_text().splitlines()]
 
+    def claude_started(self) -> list[int]:
+        """The pids of fake claude runs that have started (logged before they read their prompt), in order."""
+        path = self.claude_log.with_name(self.claude_log.name + ".started")
+        if not path.exists():
+            return []
+        return [json.loads(line)["started"] for line in path.read_text().splitlines()]
+
     @property
     def fake_claude(self) -> list[str]:
         return list(FAKE_CLAUDE)
