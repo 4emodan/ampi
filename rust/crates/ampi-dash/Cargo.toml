@@ -1,0 +1,29 @@
+[package]
+name = "ampi-dash"
+description = "Ampi's dashboard on the web: server-rendered Leptos behind the ampi-dash socket (stage 1b pilot)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+axum = { version = "0.8", default-features = false }
+http = "1"
+hyper = { version = "1", default-features = false, features = ["http1", "server"] }
+hyper-util = { version = "0.1", default-features = false, features = ["tokio", "server", "service"] }
+leptos = { version = "=0.8.23", default-features = false, features = ["ssr"] }
+log = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_urlencoded = "0.7"
+tokio = { version = "1", default-features = false, features = ["rt", "net", "time", "sync", "macros"] }
+unix-rpc = { git = "ssh://git@shared-crates.invalid/shared-crates.git", rev = "631f34c4978346679902d4010dcabe3a72999854", features = ["tokio"] }
+web-session = { git = "ssh://git@shared-crates.invalid/shared-crates.git", rev = "631f34c4978346679902d4010dcabe3a72999854" }
+
+[dev-dependencies]
+scraper = "0.23"
+tokio = { version = "1", default-features = false, features = ["rt", "macros", "net", "time", "io-util"] }
+tower = { version = "0.5", default-features = false, features = ["util"] }
