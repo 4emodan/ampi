@@ -1,0 +1,1369 @@
+{
+ "python": "3.12.3",
+ "generator": "tests/vectors/gen_vectors.py",
+ "function": "Active.origin; the origin passed for a step's claude run; keeper.ORIGIN_RE.fullmatch; keeper.parse_origin; the daemon's runs.register origin check",
+ "source": "src/assistant_bridge/watch/pipeline.py:Active.origin, Pipeline._agent; src/ampi_tools/keeper.py:ORIGIN_RE, parse_origin; src/ampi_tools/server.py:Daemon.handle (cmd runs.register)",
+ "note": "daemon_register output: the daemon's whole reply, plus the origins left registered (a fake /proc holds one process)",
+ "cases": [
+  {
+   "input": {
+    "kind": "watcher_origin",
+    "value": {
+     "profile": "main",
+     "name": "pascal-school-mail",
+     "hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    }
+   },
+   "output": "watcher:main/pascal-school-mail@0123456789ab"
+  },
+  {
+   "input": {
+    "kind": "watcher_origin",
+    "value": {
+     "profile": "p",
+     "name": "n",
+     "hash": "0000000000000000000000000000000000000000000000000000000000000000"
+    }
+   },
+   "output": "watcher:p/n@000000000000"
+  },
+  {
+   "input": {
+    "kind": "watcher_origin",
+    "value": {
+     "profile": "a-b_c",
+     "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "hash": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+    }
+   },
+   "output": "watcher:a-b_c/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx@ffffffffffff"
+  },
+  {
+   "input": {
+    "kind": "watcher_origin",
+    "value": {
+     "profile": "9",
+     "name": "9",
+     "hash": "abcdef0123450000000000000000000000000000000000000000000000000000"
+    }
+   },
+   "output": "watcher:9/9@abcdef012345"
+  },
+  {
+   "input": {
+    "kind": "step_origin",
+    "value": {
+     "profile": "main",
+     "name": "pascal-school-mail",
+     "hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+     "step": "a"
+    }
+   },
+   "output": "watcher:main/pascal-school-mail@0123456789ab#a"
+  },
+  {
+   "input": {
+    "kind": "step_origin",
+    "value": {
+     "profile": "main",
+     "name": "pascal-school-mail",
+     "hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+     "step": "summary"
+    }
+   },
+   "output": "watcher:main/pascal-school-mail@0123456789ab#summary"
+  },
+  {
+   "input": {
+    "kind": "step_origin",
+    "value": {
+     "profile": "main",
+     "name": "pascal-school-mail",
+     "hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+     "step": "send_it"
+    }
+   },
+   "output": "watcher:main/pascal-school-mail@0123456789ab#send_it"
+  },
+  {
+   "input": {
+    "kind": "step_origin",
+    "value": {
+     "profile": "main",
+     "name": "pascal-school-mail",
+     "hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+     "step": "ssssssssssssssssssssssssssssssss"
+    }
+   },
+   "output": "watcher:main/pascal-school-mail@0123456789ab#ssssssssssssssssssssssssssssssss"
+  },
+  {
+   "input": {
+    "kind": "origin_re",
+    "value": "private"
+   },
+   "output": {
+    "match": false,
+    "groups": null
+   }
+  },
+  {
+   "input": {
+    "kind": "parse_origin",
+    "value": "private"
+   },
+   "output": null
+  },
+  {
+   "input": {
+    "kind": "daemon_register",
+    "value": "private"
+   },
+   "output": {
+    "ok": true,
+    "registered": [
+     "private"
+    ]
+   }
+  },
+  {
+   "input": {
+    "kind": "origin_re",
+    "value": "unknown"
+   },
+   "output": {
+    "match": false,
+    "groups": null
+   }
+  },
+  {
+   "input": {
+    "kind": "parse_origin",
+    "value": "unknown"
+   },
+   "output": null
+  },
+  {
+   "input": {
+    "kind": "daemon_register",
+    "value": "unknown"
+   },
+   "output": {
+    "ok": false,
+    "error": "origin must be private, group:NAME, watcher:NAME or forwarded:\u2026",
+    "registered": []
+   }
+  },
+  {
+   "input": {
+    "kind": "origin_re",
+    "value": "group:family"
+   },
+   "output": {
+    "match": false,
+    "groups": null
+   }
+  },
+  {
+   "input": {
+    "kind": "parse_origin",
+    "value": "group:family"
+   },
+   "output": null
+  },
+  {
+   "input": {
+    "kind": "daemon_register",
+    "value": "group:family"
+   },
+   "output": {
+    "ok": true,
+    "registered": [
+     "group:family"
+    ]
+   }
+  },
+  {
+   "input": {
+    "kind": "origin_re",
+    "value": "forwarded:social"
+   },
+   "output": {
+    "match": false,
+    "groups": null
+   }
+  },
+  {
+   "input": {
+    "kind": "parse_origin",
+    "value": "forwarded:social"
+   },
+   "output": null
+  },
+  {
+   "input": {
+    "kind": "daemon_register",
+    "value": "forwarded:social"
+   },
+   "output": {
+    "ok": true,
+    "registered": [
+     "forwarded:social"
+    ]
+   }
+  },
+  {
+   "input": {
+    "kind": "origin_re",
+    "value": "forwarded:chat"
+   },
+   "output": {
+    "match": false,
+    "groups": null
+   }
+  },
+  {
+   "input": {
+    "kind": "parse_origin",
+    "value": "forwarded:chat"
+   },
+   "output": null
+  },
+  {
+   "input": {
+    "kind": "daemon_register",
+    "value": "forwarded:chat"
+   },
+   "output": {
+    "ok": true,
+    "registered": [
+     "forwarded:chat"
+    ]
+   }
+  },
+  {
+   "input": {
+    "kind": "origin_re",
+    "value": "watcher:main/pascal-school-mail@0123456789ab"
+   },
+   "output": {
+    "match": true,
+    "groups": [
+     "main",
+     "pascal-school-mail",
+     "0123456789ab",
+     null
+    ]
+   }
+  },
+  {
+   "input": {
+    "kind": "parse_origin",
+    "value": "watcher:main/pascal-school-mail@0123456789ab"
+   },
+   "output": [
+    "main",
+    "pascal-school-mail",
+    "0123456789ab",
+    null
+   ]
+  },
+  {
+   "input": {
+    "kind": "daemon_register",
+    "value": "watcher:main/pascal-school-mail@0123456789ab"
+   },
+   "output": {
+    "ok": true,
+    "registered": [
+     "watcher:main/pascal-school-mail@0123456789ab"
+    ]
+   }
+  },
+  {
+   "input": {
+    "kind": "origin_re",
+    "value": "watcher:main/pascal-school-mail@0123456789ab#summary"
+   },
+   "output": {
+    "match": true,
+    "groups": [
+     "main",
+     "pascal-school-mail",
+     "0123456789ab",
+     "summary"
+    ]
+   }
+  },
+  {
+   "input": {
+    "kind": "parse_origin",
+    "value": "watcher:main/pascal-school-mail@0123456789ab#summary"
+   },
+   "output": [
+    "main",
+    "pascal-school-mail",
+    "0123456789ab",
+    "summary"
+   ]
+  },
+  {
+   "input": {
+    "kind": "daemon_register",
+    "value": "watcher:main/pascal-school-mail@0123456789ab#summary"
+   },
+   "output": {
+    "ok": true,
+    "registered": [
+     "watcher:main/pascal-school-mail@0123456789ab#summary"
+    ]
+   }
+  },
+  {
+   "input": {
+    "kind": "origin_re",
+    "value": "watcher:p/n@0123456789ab#a"
+   },
+   "output": {
+    "match": true,
+    "groups": [
+     "p",
+     "n",
+     "0123456789ab",
+     "a"
+    ]
+   }
+  },
+  {
+   "input": {
+    "kind": "parse_origin",
+    "value": "watcher:p/n@0123456789ab#a"
+   },
+   "output": [
+    "p",
+    "n",
+    "0123456789ab",
+    "a"
+   ]
+  },
+  {
+   "input": {
+    "kind": "daemon_register",
+    "value": "watcher:p/n@0123456789ab#a"
+   },
+   "output": {
+    "ok": true,
+    "registered": [
+     "watcher:p/n@0123456789ab#a"
+    ]
+   }
+  },
+  {
+   "input": {
+    "kind": "origin_re",
+    "value": "watcher:p/n@0123456789ab#A"
+   },
+   "output": {
+    "match": false,
+    "groups": null
+   }
+  },
+  {
+   "input": {
+    "kind": "parse_origin",
+    "value": "watcher:p/n@0123456789ab#A"
+   },
+   "output": null
+  },
+  {
+   "input": {
+    "kind": "daemon_register",
+    "value": "watcher:p/n@0123456789ab#A"
+   },
+   "output": {
+    "ok": false,
+    "error": "bad watcher origin (watcher:<profile>/<name>@<hash12>#<step>)",
+    "registered": []
+   }
+  },
+  {
+   "input": {
+    "kind": "origin_re",
+    "value": "watcher:p/n@0123456789ab#1x"
+   },
+   "output": {
+    "match": false,
+    "groups": null
+   }
+  },
+  {
+   "input": {
+    "kind": "parse_origin",
+    "value": "watcher:p/n@0123456789ab#1x"
+   },
+   "output": null
+  },
+  {
+   "input": {
+    "kind": "daemon_register",
+    "value": "watcher:p/n@0123456789ab#1x"
+   },
+   "output": {
+    "ok": false,
+    "error": "bad watcher origin (watcher:<profile>/<name>@<hash12>#<step>)",
+    "registered": []
+   }
+  },
+  {
+   "input": {
+    "kind": "origin_re",
+    "value": "watcher:p/n@0123456789ab#"
+   },
+   "output": {
+    "match": false,
+    "groups": null
+   }
+  },
+  {
+   "input": {
+    "kind": "parse_origin",
+    "value": "watcher:p/n@0123456789ab#"
+   },
+   "output": null
+  },
+  {
+   "input": {
+    "kind": "daemon_register",
+    "value": "watcher:p/n@0123456789ab#"
+   },
+   "output": {
+    "ok": false,
+    "error": "bad watcher origin (watcher:<profile>/<name>@<hash12>#<step>)",
+    "registered": []
+   }
+  },
+  {
+   "input": {
+    "kind": "origin_re",
+    "value": "watcher:p/n@0123456789ab#a#b"
+   },
+   "output": {
+    "match": false,
+    "groups": null
+   }
+  },
+  {
+   "input": {
+    "kind": "parse_origin",
+    "value": "watcher:p/n@0123456789ab#a#b"
+   },
+   "output": null
+  },
+  {
+   "input": {
+    "kind": "daemon_register",
+    "value": "watcher:p/n@0123456789ab#a#b"
+   },
+   "output": {
+    "ok": false,
+    "error": "bad watcher origin (watcher:<profile>/<name>@<hash12>#<step>)",
+    "registered": []
+   }
+  },
+  {
+   "input": {
+    "kind": "origin_re",
+    "value": "watcher:p/n@0123456789ab#a_b_9"
+   },
+   "output": {
+    "match": true,
+    "groups": [
+     "p",
+     "n",
+     "0123456789ab",
+     "a_b_9"
+    ]
+   }
+  },
+  {
+   "input": {
+    "kind": "parse_origin",
+    "value": "watcher:p/n@0123456789ab#a_b_9"
+   },
+   "output": [
+    "p",
+    "n",
+    "0123456789ab",
+    "a_b_9"
+   ]
+  },
+  {
+   "input": {
+    "kind": "daemon_register",
+    "value": "watcher:p/n@0123456789ab#a_b_9"
+   },
+   "output": {
+    "ok": true,
+    "registered": [
+     "watcher:p/n@0123456789ab#a_b_9"
+    ]
+   }
+  },
+  {
+   "input": {
+    "kind": "origin_re",
+    "value": "watcher:p/n@0123456789ab#aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   },
+   "output": {
+    "match": true,
+    "groups": [
+     "p",
+     "n",
+     "0123456789ab",
+     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ]
+   }
+  },
+  {
+   "input": {
+    "kind": "parse_origin",
+    "value": "watcher:p/n@0123456789ab#aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   },
+   "output": [
+    "p",
+    "n",
+    "0123456789ab",
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   ]
+  },
+  {
+   "input": {
+    "kind": "daemon_register",
+    "value": "watcher:p/n@0123456789ab#aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   },
+   "output": {
+    "ok": true,
+    "registered": [
+     "watcher:p/n@0123456789ab#aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ]
+   }
+  },
+  {
+   "input": {
+    "kind": "origin_re",
+    "value": "watcher:p/n@0123456789ab#aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   },
+   "output": {
+    "match": true,
+    "groups": [
+     "p",
+     "n",
+     "0123456789ab",
+     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ]
+   }
+  },
+  {
+   "input": {
+    "kind": "parse_origin",
+    "value": "watcher:p/n@0123456789ab#aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   },
+   "output": [
+    "p",
+    "n",
+    "0123456789ab",
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   ]
+  },
+  {
+   "input": {
+    "kind": "daemon_register",
+    "value": "watcher:p/n@0123456789ab#aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   },
+   "output": {
+    "ok": true,
+    "registered": [
+     "watcher:p/n@0123456789ab#aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ]
+   }
+  },
+  {
+   "input": {
+    "kind": "origin_re",
+    "value": "watcher:p/n@0123456789a"
+   },
+   "output": {
+    "match": false,
+    "groups": null
+   }
+  },
+  {
+   "input": {
+    "kind": "parse_origin",
+    "value": "watcher:p/n@0123456789a"
+   },
+   "output": null
+  },
+  {
+   "input": {
+    "kind": "daemon_register",
+    "value": "watcher:p/n@0123456789a"
+   },
+   "output": {
+    "ok": false,
+    "error": "bad watcher origin (watcher:<profile>/<name>@<hash12>#<step>)",
+    "registered": []
+   }
+  },
+  {
+   "input": {
+    "kind": "origin_re",
+    "value": "watcher:p/n@0123456789abc"
+   },
+   "output": {
+    "match": false,
+    "groups": null
+   }
+  },
+  {
+   "input": {
+    "kind": "parse_origin",
+    "value": "watcher:p/n@0123456789abc"
+   },
+   "output": null
+  },
+  {
+   "input": {
+    "kind": "daemon_register",
+    "value": "watcher:p/n@0123456789abc"
+   },
+   "output": {
+    "ok": false,
+    "error": "bad watcher origin (watcher:<profile>/<name>@<hash12>#<step>)",
+    "registered": []
+   }
+  },
+  {
+   "input": {
+    "kind": "origin_re",
+    "value": "watcher:p/n@0123456789AB"
+   },
+   "output": {
+    "match": false,
+    "groups": null
+   }
+  },
+  {
+   "input": {
+    "kind": "parse_origin",
+    "value": "watcher:p/n@0123456789AB"
+   },
+   "output": null
+  },
+  {
+   "input": {
+    "kind": "daemon_register",
+    "value": "watcher:p/n@0123456789AB"
+   },
+   "output": {
+    "ok": false,
+    "error": "bad watcher origin (watcher:<profile>/<name>@<hash12>#<step>)",
+    "registered": []
+   }
+  },
+  {
+   "input": {
+    "kind": "origin_re",
+    "value": "watcher:p/n@0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+   },
+   "output": {
+    "match": false,
+    "groups": null
+   }
+  },
+  {
+   "input": {
+    "kind": "parse_origin",
+    "value": "watcher:p/n@0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+   },
+   "output": null
+  },
+  {
+   "input": {
+    "kind": "daemon_register",
+    "value": "watcher:p/n@0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+   },
+   "output": {
+    "ok": false,
+    "error": "bad watcher origin (watcher:<profile>/<name>@<hash12>#<step>)",
+    "registered": []
+   }
+  },
+  {
+   "input": {
+    "kind": "origin_re",
+    "value": "watcher:-p/n@0123456789ab"
+   },
+   "output": {
+    "match": false,
+    "groups": null
+   }
+  },
+  {
+   "input": {
+    "kind": "parse_origin",
+    "value": "watcher:-p/n@0123456789ab"
+   },
+   "output": null
+  },
+  {
+   "input": {
+    "kind": "daemon_register",
+    "value": "watcher:-p/n@0123456789ab"
+   },
+   "output": {
+    "ok": false,
+    "error": "bad watcher origin (watcher:<profile>/<name>@<hash12>#<step>)",
+    "registered": []
+   }
+  },
+  {
+   "input": {
+    "kind": "origin_re",
+    "value": "watcher:p_q-1/n_2-x@0123456789ab"
+   },
+   "output": {
+    "match": true,
+    "groups": [
+     "p_q-1",
+     "n_2-x",
+     "0123456789ab",
+     null
+    ]
+   }
+  },
+  {
+   "input": {
+    "kind": "parse_origin",
+    "value": "watcher:p_q-1/n_2-x@0123456789ab"
+   },
+   "output": [
+    "p_q-1",
+    "n_2-x",
+    "0123456789ab",
+    null
+   ]
+  },
+  {
+   "input": {
+    "kind": "daemon_register",
+    "value": "watcher:p_q-1/n_2-x@0123456789ab"
+   },
+   "output": {
+    "ok": true,
+    "registered": [
+     "watcher:p_q-1/n_2-x@0123456789ab"
+    ]
+   }
+  },
+  {
+   "input": {
+    "kind": "origin_re",
+    "value": "watcher:pppppppppppppppppppppppppppppppp/n@0123456789ab"
+   },
+   "output": {
+    "match": true,
+    "groups": [
+     "pppppppppppppppppppppppppppppppp",
+     "n",
+     "0123456789ab",
+     null
+    ]
+   }
+  },
+  {
+   "input": {
+    "kind": "parse_origin",
+    "value": "watcher:pppppppppppppppppppppppppppppppp/n@0123456789ab"
+   },
+   "output": [
+    "pppppppppppppppppppppppppppppppp",
+    "n",
+    "0123456789ab",
+    null
+   ]
+  },
+  {
+   "input": {
+    "kind": "daemon_register",
+    "value": "watcher:pppppppppppppppppppppppppppppppp/n@0123456789ab"
+   },
+   "output": {
+    "ok": true,
+    "registered": [
+     "watcher:pppppppppppppppppppppppppppppppp/n@0123456789ab"
+    ]
+   }
+  },
+  {
+   "input": {
+    "kind": "origin_re",
+    "value": "watcher:ppppppppppppppppppppppppppppppppp/n@0123456789ab"
+   },
+   "output": {
+    "match": false,
+    "groups": null
+   }
+  },
+  {
+   "input": {
+    "kind": "parse_origin",
+    "value": "watcher:ppppppppppppppppppppppppppppppppp/n@0123456789ab"
+   },
+   "output": null
+  },
+  {
+   "input": {
+    "kind": "daemon_register",
+    "value": "watcher:ppppppppppppppppppppppppppppppppp/n@0123456789ab"
+   },
+   "output": {
+    "ok": false,
+    "error": "bad watcher origin (watcher:<profile>/<name>@<hash12>#<step>)",
+    "registered": []
+   }
+  },
+  {
+   "input": {
+    "kind": "origin_re",
+    "value": "watcher:p/nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn@0123456789ab"
+   },
+   "output": {
+    "match": true,
+    "groups": [
+     "p",
+     "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+     "0123456789ab",
+     null
+    ]
+   }
+  },
+  {
+   "input": {
+    "kind": "parse_origin",
+    "value": "watcher:p/nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn@0123456789ab"
+   },
+   "output": [
+    "p",
+    "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+    "0123456789ab",
+    null
+   ]
+  },
+  {
+   "input": {
+    "kind": "daemon_register",
+    "value": "watcher:p/nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn@0123456789ab"
+   },
+   "output": {
+    "ok": true,
+    "registered": [
+     "watcher:p/nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn@0123456789ab"
+    ]
+   }
+  },
+  {
+   "input": {
+    "kind": "origin_re",
+    "value": "watcher:p/nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn@0123456789ab"
+   },
+   "output": {
+    "match": false,
+    "groups": null
+   }
+  },
+  {
+   "input": {
+    "kind": "parse_origin",
+    "value": "watcher:p/nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn@0123456789ab"
+   },
+   "output": null
+  },
+  {
+   "input": {
+    "kind": "daemon_register",
+    "value": "watcher:p/nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn@0123456789ab"
+   },
+   "output": {
+    "ok": false,
+    "error": "bad watcher origin (watcher:<profile>/<name>@<hash12>#<step>)",
+    "registered": []
+   }
+  },
+  {
+   "input": {
+    "kind": "origin_re",
+    "value": "watcher:p/n@0123456789ab\n"
+   },
+   "output": {
+    "match": false,
+    "groups": null
+   }
+  },
+  {
+   "input": {
+    "kind": "parse_origin",
+    "value": "watcher:p/n@0123456789ab\n"
+   },
+   "output": null
+  },
+  {
+   "input": {
+    "kind": "daemon_register",
+    "value": "watcher:p/n@0123456789ab\n"
+   },
+   "output": {
+    "ok": false,
+    "error": "bad watcher origin (watcher:<profile>/<name>@<hash12>#<step>)",
+    "registered": []
+   }
+  },
+  {
+   "input": {
+    "kind": "origin_re",
+    "value": "watcher:p/n@0123456789ab#step\n"
+   },
+   "output": {
+    "match": false,
+    "groups": null
+   }
+  },
+  {
+   "input": {
+    "kind": "parse_origin",
+    "value": "watcher:p/n@0123456789ab#step\n"
+   },
+   "output": null
+  },
+  {
+   "input": {
+    "kind": "daemon_register",
+    "value": "watcher:p/n@0123456789ab#step\n"
+   },
+   "output": {
+    "ok": false,
+    "error": "bad watcher origin (watcher:<profile>/<name>@<hash12>#<step>)",
+    "registered": []
+   }
+  },
+  {
+   "input": {
+    "kind": "origin_re",
+    "value": " watcher:p/n@0123456789ab"
+   },
+   "output": {
+    "match": false,
+    "groups": null
+   }
+  },
+  {
+   "input": {
+    "kind": "parse_origin",
+    "value": " watcher:p/n@0123456789ab"
+   },
+   "output": null
+  },
+  {
+   "input": {
+    "kind": "daemon_register",
+    "value": " watcher:p/n@0123456789ab"
+   },
+   "output": {
+    "ok": false,
+    "error": "origin must be private, group:NAME, watcher:NAME or forwarded:\u2026",
+    "registered": []
+   }
+  },
+  {
+   "input": {
+    "kind": "origin_re",
+    "value": "Watcher:p/n@0123456789ab"
+   },
+   "output": {
+    "match": false,
+    "groups": null
+   }
+  },
+  {
+   "input": {
+    "kind": "parse_origin",
+    "value": "Watcher:p/n@0123456789ab"
+   },
+   "output": null
+  },
+  {
+   "input": {
+    "kind": "daemon_register",
+    "value": "Watcher:p/n@0123456789ab"
+   },
+   "output": {
+    "ok": false,
+    "error": "origin must be private, group:NAME, watcher:NAME or forwarded:\u2026",
+    "registered": []
+   }
+  },
+  {
+   "input": {
+    "kind": "origin_re",
+    "value": "watcher:p/n"
+   },
+   "output": {
+    "match": false,
+    "groups": null
+   }
+  },
+  {
+   "input": {
+    "kind": "parse_origin",
+    "value": "watcher:p/n"
+   },
+   "output": null
+  },
+  {
+   "input": {
+    "kind": "daemon_register",
+    "value": "watcher:p/n"
+   },
+   "output": {
+    "ok": false,
+    "error": "bad watcher origin (watcher:<profile>/<name>@<hash12>#<step>)",
+    "registered": []
+   }
+  },
+  {
+   "input": {
+    "kind": "origin_re",
+    "value": "watcher:p@0123456789ab"
+   },
+   "output": {
+    "match": false,
+    "groups": null
+   }
+  },
+  {
+   "input": {
+    "kind": "parse_origin",
+    "value": "watcher:p@0123456789ab"
+   },
+   "output": null
+  },
+  {
+   "input": {
+    "kind": "daemon_register",
+    "value": "watcher:p@0123456789ab"
+   },
+   "output": {
+    "ok": false,
+    "error": "bad watcher origin (watcher:<profile>/<name>@<hash12>#<step>)",
+    "registered": []
+   }
+  },
+  {
+   "input": {
+    "kind": "origin_re",
+    "value": "watcher:p/n@0123456789ab/extra"
+   },
+   "output": {
+    "match": false,
+    "groups": null
+   }
+  },
+  {
+   "input": {
+    "kind": "parse_origin",
+    "value": "watcher:p/n@0123456789ab/extra"
+   },
+   "output": null
+  },
+  {
+   "input": {
+    "kind": "daemon_register",
+    "value": "watcher:p/n@0123456789ab/extra"
+   },
+   "output": {
+    "ok": false,
+    "error": "bad watcher origin (watcher:<profile>/<name>@<hash12>#<step>)",
+    "registered": []
+   }
+  },
+  {
+   "input": {
+    "kind": "origin_re",
+    "value": "watcher:pr\u00f6/n@0123456789ab"
+   },
+   "output": {
+    "match": false,
+    "groups": null
+   }
+  },
+  {
+   "input": {
+    "kind": "parse_origin",
+    "value": "watcher:pr\u00f6/n@0123456789ab"
+   },
+   "output": null
+  },
+  {
+   "input": {
+    "kind": "daemon_register",
+    "value": "watcher:pr\u00f6/n@0123456789ab"
+   },
+   "output": {
+    "ok": false,
+    "error": "bad watcher origin (watcher:<profile>/<name>@<hash12>#<step>)",
+    "registered": []
+   }
+  },
+  {
+   "input": {
+    "kind": "origin_re",
+    "value": "watcher:p/n\u0661@0123456789ab"
+   },
+   "output": {
+    "match": false,
+    "groups": null
+   }
+  },
+  {
+   "input": {
+    "kind": "parse_origin",
+    "value": "watcher:p/n\u0661@0123456789ab"
+   },
+   "output": null
+  },
+  {
+   "input": {
+    "kind": "daemon_register",
+    "value": "watcher:p/n\u0661@0123456789ab"
+   },
+   "output": {
+    "ok": false,
+    "error": "bad watcher origin (watcher:<profile>/<name>@<hash12>#<step>)",
+    "registered": []
+   }
+  },
+  {
+   "input": {
+    "kind": "origin_re",
+    "value": "watcher:p/n@0123456789\uff41\uff42"
+   },
+   "output": {
+    "match": false,
+    "groups": null
+   }
+  },
+  {
+   "input": {
+    "kind": "parse_origin",
+    "value": "watcher:p/n@0123456789\uff41\uff42"
+   },
+   "output": null
+  },
+  {
+   "input": {
+    "kind": "daemon_register",
+    "value": "watcher:p/n@0123456789\uff41\uff42"
+   },
+   "output": {
+    "ok": false,
+    "error": "bad watcher origin (watcher:<profile>/<name>@<hash12>#<step>)",
+    "registered": []
+   }
+  },
+  {
+   "input": {
+    "kind": "origin_re",
+    "value": "watcher:daily-summary"
+   },
+   "output": {
+    "match": false,
+    "groups": null
+   }
+  },
+  {
+   "input": {
+    "kind": "parse_origin",
+    "value": "watcher:daily-summary"
+   },
+   "output": null
+  },
+  {
+   "input": {
+    "kind": "daemon_register",
+    "value": "watcher:daily-summary"
+   },
+   "output": {
+    "ok": true,
+    "registered": [
+     "watcher:daily-summary"
+    ]
+   }
+  },
+  {
+   "input": {
+    "kind": "origin_re",
+    "value": "watcher:"
+   },
+   "output": {
+    "match": false,
+    "groups": null
+   }
+  },
+  {
+   "input": {
+    "kind": "parse_origin",
+    "value": "watcher:"
+   },
+   "output": null
+  },
+  {
+   "input": {
+    "kind": "daemon_register",
+    "value": "watcher:"
+   },
+   "output": {
+    "ok": true,
+    "registered": [
+     "watcher:"
+    ]
+   }
+  },
+  {
+   "input": {
+    "kind": "origin_re",
+    "value": ""
+   },
+   "output": {
+    "match": false,
+    "groups": null
+   }
+  },
+  {
+   "input": {
+    "kind": "parse_origin",
+    "value": ""
+   },
+   "output": null
+  },
+  {
+   "input": {
+    "kind": "daemon_register",
+    "value": ""
+   },
+   "output": {
+    "ok": false,
+    "error": "origin must be private, group:NAME, watcher:NAME or forwarded:\u2026",
+    "registered": []
+   }
+  },
+  {
+   "input": {
+    "kind": "origin_re",
+    "value": "group:"
+   },
+   "output": {
+    "match": false,
+    "groups": null
+   }
+  },
+  {
+   "input": {
+    "kind": "parse_origin",
+    "value": "group:"
+   },
+   "output": null
+  },
+  {
+   "input": {
+    "kind": "daemon_register",
+    "value": "group:"
+   },
+   "output": {
+    "ok": true,
+    "registered": [
+     "group:"
+    ]
+   }
+  },
+  {
+   "input": {
+    "kind": "origin_re",
+    "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+   },
+   "output": {
+    "match": false,
+    "groups": null
+   }
+  },
+  {
+   "input": {
+    "kind": "parse_origin",
+    "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+   },
+   "output": null
+  },
+  {
+   "input": {
+    "kind": "daemon_register",
+    "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+   },
+   "output": {
+    "ok": false,
+    "error": "origin must be private, group:NAME, watcher:NAME or forwarded:\u2026",
+    "registered": []
+   }
+  },
+  {
+   "input": {
+    "kind": "parse_origin",
+    "value": null
+   },
+   "output": null
+  },
+  {
+   "input": {
+    "kind": "daemon_register",
+    "value": null
+   },
+   "output": {
+    "ok": false,
+    "error": "origin must be private, group:NAME, watcher:NAME or forwarded:\u2026",
+    "registered": []
+   }
+  },
+  {
+   "input": {
+    "kind": "daemon_register",
+    "value": 5
+   },
+   "output": {
+    "ok": false,
+    "error": "origin must be private, group:NAME, watcher:NAME or forwarded:\u2026",
+    "registered": []
+   }
+  },
+  {
+   "input": {
+    "kind": "daemon_register",
+    "value": [
+     "private"
+    ]
+   },
+   "output": {
+    "ok": false,
+    "error": "origin must be private, group:NAME, watcher:NAME or forwarded:\u2026",
+    "registered": []
+   }
+  }
+ ]
+}

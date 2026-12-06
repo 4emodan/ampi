@@ -1,0 +1,922 @@
+{
+ "python": "3.12.3",
+ "generator": "tests/vectors/gen_vectors.py",
+ "function": "the json.dumps text stored in JSON columns, read back raw from SQLite",
+ "source": "src/ampi_tools/ops.py:Approvals.add; keeper.py:Keeper; store.py:Store; watch/db.py:WatchDB; permissions.py:Permissions.remember; ops_telegram.py:TelegramStore.log_write",
+ "note": "R1: SQL LIKE and Python substring tests run against this text, so spacing, key order and escaping are the contract. approvals/permissions/bridge state use json.dumps defaults (ensure_ascii=True); audit.detail, wt_items.item, wt_parked.ctx use ensure_ascii=False",
+ "cases": [
+  {
+   "input": {
+    "writer": "approvals.add",
+    "args": {
+     "ops": [
+      {
+       "op": "todoist.add",
+       "args": {
+        "content": "x"
+       }
+      }
+     ]
+    }
+   },
+   "output": {
+    "ops": "[{\"op\": \"todoist.add\", \"args\": {\"content\": \"x\"}}]",
+    "grants": null,
+    "choices": null,
+    "confirm_keys": null,
+    "meta": null,
+    "card": null,
+    "matches_like_telegram": false
+   }
+  },
+  {
+   "input": {
+    "writer": "approvals.add",
+    "args": {
+     "ops": [
+      {
+       "op": "telegram.send",
+       "args": {
+        "chat": 1,
+        "text": "hi"
+       }
+      }
+     ]
+    }
+   },
+   "output": {
+    "ops": "[{\"op\": \"telegram.send\", \"args\": {\"chat\": 1, \"text\": \"hi\"}}]",
+    "grants": null,
+    "choices": null,
+    "confirm_keys": null,
+    "meta": null,
+    "card": null,
+    "matches_like_telegram": true
+   }
+  },
+  {
+   "input": {
+    "writer": "approvals.add",
+    "args": {
+     "ops": [
+      {
+       "op": "telegram.send",
+       "args": {
+        "chat": "caf\u00e9",
+        "text": "\ud83d\ude00"
+       }
+      },
+      {
+       "op": "gmail.send",
+       "args": {
+        "to": [
+         "a@b.c"
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "output": {
+    "ops": "[{\"op\": \"telegram.send\", \"args\": {\"chat\": \"caf\\u00e9\", \"text\": \"\\ud83d\\ude00\"}}, {\"op\": \"gmail.send\", \"args\": {\"to\": [\"a@b.c\"]}}]",
+    "grants": null,
+    "choices": null,
+    "confirm_keys": null,
+    "meta": null,
+    "card": null,
+    "matches_like_telegram": true
+   }
+  },
+  {
+   "input": {
+    "writer": "approvals.add",
+    "args": {
+     "ops": [
+      {
+       "op": "telegram.send",
+       "args": {
+        "chat": 123,
+        "text": "caf\u00e9 \ud83d\ude00 \u2028 \"q\" \\ /",
+        "z": 1,
+        "a": [
+         1,
+         2.5,
+         null,
+         true
+        ],
+        "e": {},
+        "l": []
+       }
+      }
+     ]
+    }
+   },
+   "output": {
+    "ops": "[{\"op\": \"telegram.send\", \"args\": {\"chat\": 123, \"text\": \"caf\\u00e9 \\ud83d\\ude00 \\u2028 \\\"q\\\" \\\\ /\", \"z\": 1, \"a\": [1, 2.5, null, true], \"e\": {}, \"l\": []}}]",
+    "grants": null,
+    "choices": null,
+    "confirm_keys": null,
+    "meta": null,
+    "card": null,
+    "matches_like_telegram": true
+   }
+  },
+  {
+   "input": {
+    "writer": "approvals.add",
+    "args": {
+     "ops": [
+      {
+       "args": {
+        "b": 1,
+        "a": 2
+       },
+       "op": "x.y"
+      }
+     ]
+    }
+   },
+   "output": {
+    "ops": "[{\"args\": {\"b\": 1, \"a\": 2}, \"op\": \"x.y\"}]",
+    "grants": null,
+    "choices": null,
+    "confirm_keys": null,
+    "meta": null,
+    "card": null,
+    "matches_like_telegram": false
+   }
+  },
+  {
+   "input": {
+    "writer": "approvals.add",
+    "args": {
+     "ops": []
+    }
+   },
+   "output": {
+    "ops": "[]",
+    "grants": null,
+    "choices": null,
+    "confirm_keys": null,
+    "meta": null,
+    "card": null,
+    "matches_like_telegram": false
+   }
+  },
+  {
+   "input": {
+    "writer": "approvals.add",
+    "args": {
+     "ops": [
+      {
+       "op": "telegram.send",
+       "args": {
+        "chat": 123,
+        "text": "caf\u00e9 \ud83d\ude00 \u2028 \"q\" \\ /",
+        "z": 1,
+        "a": [
+         1,
+         2.5,
+         null,
+         true
+        ],
+        "e": {},
+        "l": []
+       }
+      }
+     ],
+     "grants": [
+      {
+       "kind": "site",
+       "origin": "https://shop.example",
+       "fields": [
+        "name",
+        "street"
+       ]
+      }
+     ],
+     "kind": "watch.action",
+     "choices": [
+      {
+       "id": "ok",
+       "label": "Yes \u2705"
+      },
+      {
+       "id": "no",
+       "label": "No"
+      }
+     ],
+     "confirm_keys": [
+      "a",
+      "b"
+     ],
+     "meta": {
+      "watcher": "main/pascal",
+      "where": [
+       "main",
+       "topic-7"
+      ],
+      "origin": "private"
+     },
+     "card": {
+      "title": "Pay \u20ac12.50",
+      "rows": [
+       [
+        "Item",
+        "caf\u00e9"
+       ],
+       [
+        "Total",
+        12.5
+       ]
+      ]
+     }
+    }
+   },
+   "output": {
+    "ops": "[{\"op\": \"telegram.send\", \"args\": {\"chat\": 123, \"text\": \"caf\\u00e9 \\ud83d\\ude00 \\u2028 \\\"q\\\" \\\\ /\", \"z\": 1, \"a\": [1, 2.5, null, true], \"e\": {}, \"l\": []}}]",
+    "grants": "[{\"kind\": \"site\", \"origin\": \"https://shop.example\", \"fields\": [\"name\", \"street\"]}]",
+    "choices": "[{\"id\": \"ok\", \"label\": \"Yes \\u2705\"}, {\"id\": \"no\", \"label\": \"No\"}]",
+    "confirm_keys": "[\"a\", \"b\"]",
+    "meta": "{\"watcher\": \"main/pascal\", \"where\": [\"main\", \"topic-7\"], \"origin\": \"private\"}",
+    "card": "{\"title\": \"Pay \\u20ac12.50\", \"rows\": [[\"Item\", \"caf\\u00e9\"], [\"Total\", 12.5]]}",
+    "matches_like_telegram": true
+   }
+  },
+  {
+   "input": {
+    "writer": "approvals.add",
+    "args": {
+     "ops": [
+      {
+       "op": "todoist.add",
+       "args": {}
+      }
+     ],
+     "grants": [],
+     "choices": [],
+     "confirm_keys": [],
+     "meta": {},
+     "card": {}
+    }
+   },
+   "output": {
+    "ops": "[{\"op\": \"todoist.add\", \"args\": {}}]",
+    "grants": null,
+    "choices": null,
+    "confirm_keys": null,
+    "meta": null,
+    "card": null,
+    "matches_like_telegram": false
+   }
+  },
+  {
+   "input": {
+    "writer": "permissions.remember",
+    "args": {
+     "value": {}
+    }
+   },
+   "output": {
+    "notes.value": "{}"
+   }
+  },
+  {
+   "input": {
+    "writer": "permissions.remember",
+    "args": {
+     "value": []
+    }
+   },
+   "output": {
+    "notes.value": "[]"
+   }
+  },
+  {
+   "input": {
+    "writer": "permissions.remember",
+    "args": {
+     "value": null
+    }
+   },
+   "output": {
+    "notes.value": "null"
+   }
+  },
+  {
+   "input": {
+    "writer": "permissions.remember",
+    "args": {
+     "value": true
+    }
+   },
+   "output": {
+    "notes.value": "true"
+   }
+  },
+  {
+   "input": {
+    "writer": "permissions.remember",
+    "args": {
+     "value": 0
+    }
+   },
+   "output": {
+    "notes.value": "0"
+   }
+  },
+  {
+   "input": {
+    "writer": "permissions.remember",
+    "args": {
+     "value": -1
+    }
+   },
+   "output": {
+    "notes.value": "-1"
+   }
+  },
+  {
+   "input": {
+    "writer": "permissions.remember",
+    "args": {
+     "value": 1.0
+    }
+   },
+   "output": {
+    "notes.value": "1.0"
+   }
+  },
+  {
+   "input": {
+    "writer": "permissions.remember",
+    "args": {
+     "value": 2.5
+    }
+   },
+   "output": {
+    "notes.value": "2.5"
+   }
+  },
+  {
+   "input": {
+    "writer": "permissions.remember",
+    "args": {
+     "value": 1e+22
+    }
+   },
+   "output": {
+    "notes.value": "1e+22"
+   }
+  },
+  {
+   "input": {
+    "writer": "permissions.remember",
+    "args": {
+     "value": 1e-07
+    }
+   },
+   "output": {
+    "notes.value": "1e-07"
+   }
+  },
+  {
+   "input": {
+    "writer": "permissions.remember",
+    "args": {
+     "value": 0.1
+    }
+   },
+   "output": {
+    "notes.value": "0.1"
+   }
+  },
+  {
+   "input": {
+    "writer": "permissions.remember",
+    "args": {
+     "value": ""
+    }
+   },
+   "output": {
+    "notes.value": "\"\""
+   }
+  },
+  {
+   "input": {
+    "writer": "permissions.remember",
+    "args": {
+     "value": "plain"
+    }
+   },
+   "output": {
+    "notes.value": "\"plain\""
+   }
+  },
+  {
+   "input": {
+    "writer": "permissions.remember",
+    "args": {
+     "value": "caf\u00e9"
+    }
+   },
+   "output": {
+    "notes.value": "\"caf\\u00e9\""
+   }
+  },
+  {
+   "input": {
+    "writer": "permissions.remember",
+    "args": {
+     "value": "\ud83d\ude00"
+    }
+   },
+   "output": {
+    "notes.value": "\"\\ud83d\\ude00\""
+   }
+  },
+  {
+   "input": {
+    "writer": "permissions.remember",
+    "args": {
+     "value": "\u2028\u2029"
+    }
+   },
+   "output": {
+    "notes.value": "\"\\u2028\\u2029\""
+   }
+  },
+  {
+   "input": {
+    "writer": "permissions.remember",
+    "args": {
+     "value": "quote\" back\\ slash/ tab\t nl\n cr\r ctl\u0001\u001f del\u007f"
+    }
+   },
+   "output": {
+    "notes.value": "\"quote\\\" back\\\\ slash/ tab\\t nl\\n cr\\r ctl\\u0001\\u001f del\\u007f\""
+   }
+  },
+  {
+   "input": {
+    "writer": "permissions.remember",
+    "args": {
+     "value": {
+      "b": 1,
+      "a": 2
+     }
+    }
+   },
+   "output": {
+    "notes.value": "{\"b\": 1, \"a\": 2}"
+   }
+  },
+  {
+   "input": {
+    "writer": "permissions.remember",
+    "args": {
+     "value": {
+      "a": {
+       "c": 1,
+       "b": [
+        1,
+        {
+         "y": null,
+         "x": 0.5
+        }
+       ]
+      }
+     }
+    }
+   },
+   "output": {
+    "notes.value": "{\"a\": {\"c\": 1, \"b\": [1, {\"y\": null, \"x\": 0.5}]}}"
+   }
+  },
+  {
+   "input": {
+    "writer": "permissions.remember",
+    "args": {
+     "value": {
+      "k\u00e9y": "v\u00e9",
+      "\ud83d\ude00": [
+       "\ud83d\ude00"
+      ]
+     }
+    }
+   },
+   "output": {
+    "notes.value": "{\"k\\u00e9y\": \"v\\u00e9\", \"\\ud83d\\ude00\": [\"\\ud83d\\ude00\"]}"
+   }
+  },
+  {
+   "input": {
+    "writer": "permissions.remember",
+    "args": {
+     "value": [
+      1,
+      "2",
+      3.0,
+      null,
+      true,
+      false,
+      [],
+      {}
+     ]
+    }
+   },
+   "output": {
+    "notes.value": "[1, \"2\", 3.0, null, true, false, [], {}]"
+   }
+  },
+  {
+   "input": {
+    "writer": "permissions.remember",
+    "args": {
+     "value": 123456789012345678901234567890
+    }
+   },
+   "output": {
+    "notes.value": "123456789012345678901234567890"
+   }
+  },
+  {
+   "input": {
+    "writer": "permissions.remember",
+    "args": {
+     "value": {
+      "n": -0.0
+     }
+    }
+   },
+   "output": {
+    "notes.value": "{\"n\": -0.0}"
+   }
+  },
+  {
+   "input": {
+    "writer": "telegram_store.log_write",
+    "args": {
+     "ids": []
+    }
+   },
+   "output": {
+    "writes.message_ids": "[]"
+   }
+  },
+  {
+   "input": {
+    "writer": "telegram_store.log_write",
+    "args": {
+     "ids": [
+      1
+     ]
+    }
+   },
+   "output": {
+    "writes.message_ids": "[1]"
+   }
+  },
+  {
+   "input": {
+    "writer": "telegram_store.log_write",
+    "args": {
+     "ids": [
+      1,
+      2,
+      3
+     ]
+    }
+   },
+   "output": {
+    "writes.message_ids": "[1, 2, 3]"
+   }
+  },
+  {
+   "input": {
+    "writer": "telegram_store.log_write",
+    "args": {
+     "ids": [
+      99999999999
+     ]
+    }
+   },
+   "output": {
+    "writes.message_ids": "[99999999999]"
+   }
+  },
+  {
+   "input": {
+    "writer": "bridge_store",
+    "args": {
+     "skills": {},
+     "state": {}
+    }
+   },
+   "output": {
+    "conversations.skills": "{}",
+    "watch_state.state": "{}"
+   }
+  },
+  {
+   "input": {
+    "writer": "watchdb",
+    "args": {
+     "state": {},
+     "item": {},
+     "ctx": {}
+    }
+   },
+   "output": {
+    "wt_triggers.state": "{}",
+    "wt_items.item": "{}",
+    "wt_items.item after disown": "{\"owner\": false}",
+    "wt_parked.ctx": "{}"
+   }
+  },
+  {
+   "input": {
+    "writer": "bridge_store",
+    "args": {
+     "skills": {
+      "a": "b"
+     },
+     "state": {
+      "a": "b"
+     }
+    }
+   },
+   "output": {
+    "conversations.skills": "{\"a\": \"b\"}",
+    "watch_state.state": "{\"a\": \"b\"}"
+   }
+  },
+  {
+   "input": {
+    "writer": "watchdb",
+    "args": {
+     "state": {
+      "a": "b"
+     },
+     "item": {
+      "a": "b"
+     },
+     "ctx": {
+      "a": "b"
+     }
+    }
+   },
+   "output": {
+    "wt_triggers.state": "{\"a\": \"b\"}",
+    "wt_items.item": "{\"a\": \"b\"}",
+    "wt_items.item after disown": "{\"a\": \"b\", \"owner\": false}",
+    "wt_parked.ctx": "{\"a\": \"b\"}"
+   }
+  },
+  {
+   "input": {
+    "writer": "bridge_store",
+    "args": {
+     "skills": {
+      "b": 1,
+      "a": "caf\u00e9 \ud83d\ude00",
+      "n": null,
+      "f": 1.5
+     },
+     "state": {
+      "b": 1,
+      "a": "caf\u00e9 \ud83d\ude00",
+      "n": null,
+      "f": 1.5
+     }
+    }
+   },
+   "output": {
+    "conversations.skills": "{\"b\": 1, \"a\": \"caf\\u00e9 \\ud83d\\ude00\", \"n\": null, \"f\": 1.5}",
+    "watch_state.state": "{\"b\": 1, \"a\": \"caf\\u00e9 \\ud83d\\ude00\", \"n\": null, \"f\": 1.5}"
+   }
+  },
+  {
+   "input": {
+    "writer": "watchdb",
+    "args": {
+     "state": {
+      "b": 1,
+      "a": "caf\u00e9 \ud83d\ude00",
+      "n": null,
+      "f": 1.5
+     },
+     "item": {
+      "b": 1,
+      "a": "caf\u00e9 \ud83d\ude00",
+      "n": null,
+      "f": 1.5
+     },
+     "ctx": {
+      "b": 1,
+      "a": "caf\u00e9 \ud83d\ude00",
+      "n": null,
+      "f": 1.5
+     }
+    }
+   },
+   "output": {
+    "wt_triggers.state": "{\"b\": 1, \"a\": \"caf\\u00e9 \\ud83d\\ude00\", \"n\": null, \"f\": 1.5}",
+    "wt_items.item": "{\"b\": 1, \"a\": \"caf\u00e9 \ud83d\ude00\", \"n\": null, \"f\": 1.5}",
+    "wt_items.item after disown": "{\"b\": 1, \"a\": \"caf\u00e9 \ud83d\ude00\", \"n\": null, \"f\": 1.5, \"owner\": false}",
+    "wt_parked.ctx": "{\"b\": 1, \"a\": \"caf\u00e9 \ud83d\ude00\", \"n\": null, \"f\": 1.5}"
+   }
+  },
+  {
+   "input": {
+    "writer": "watchdb",
+    "args": {
+     "item": {
+      "id": "m1",
+      "subject": "Gr\u00fc\u00dfe \ud83d\ude00",
+      "owner": true,
+      "n": 1.0
+     }
+    }
+   },
+   "output": {
+    "wt_items.item": "{\"id\": \"m1\", \"subject\": \"Gr\u00fc\u00dfe \ud83d\ude00\", \"owner\": true, \"n\": 1.0}",
+    "wt_items.item after disown": "{\"id\": \"m1\", \"subject\": \"Gr\u00fc\u00dfe \ud83d\ude00\", \"owner\": false, \"n\": 1.0}"
+   }
+  },
+  {
+   "input": {
+    "writer": "keeper",
+    "args": {
+     "entries": [
+      {
+       "kind": "trigger",
+       "type": "gmail.new",
+       "query": "in:inbox",
+       "every_minutes": 5.0,
+       "batch": false
+      },
+      {
+       "kind": "action",
+       "step": "send",
+       "op": "todoist.add",
+       "write": true,
+       "route": {
+        "project": "Inbox",
+        "section": null
+       },
+       "subject": {},
+       "declared_by": "step"
+      }
+     ]
+    }
+   },
+   "output": {
+    "proposals.manifest": "[{\"kind\": \"trigger\", \"type\": \"gmail.new\", \"query\": \"in:inbox\", \"every_minutes\": 5.0, \"batch\": false}, {\"kind\": \"action\", \"step\": \"send\", \"op\": \"todoist.add\", \"write\": true, \"route\": {\"project\": \"Inbox\", \"section\": null}, \"subject\": {}, \"declared_by\": \"step\"}]",
+    "snapshots.files": "{\"watcher.toml\": \"bmFtZSA9ICJwYXNjYWwtc2Nob29sLW1haWwiCmRlc2NyaXB0aW9uID0gIlN1bW1hcnkgb2YgZXZlcnkgZW1haWwgZnJvbSBQYXNjYWwgc2Nob29sIgoKW1t0cmlnZ2Vyc11dCnR5cGUgPSAiZ21haWwubmV3IgpxdWVyeSA9ICJpbjppbmJveCIKCltbc3RlcHNdXQppZCA9ICJmcm9tX3Bhc2NhbCIKdHlwZSA9ICJzY3JpcHQiCnJ1biA9ICJsaWIvbWF0Y2hfc2VuZGVyIgphcmdzID0geyBwYXR0ZXJucyA9IFsicGFzY2FsIl0sIGxpc3QgPSAicGFzY2FsLWFkZHJlc3Nlcy50eHQiIH0KCltbc3RlcHNdXQppZCA9ICJtYWlsIgp0eXBlID0gImFkYXB0ZXIiCm9wID0gImdtYWlsLnNob3ciCmFyZ3MgPSB7IGlkcyA9IFsie3tpdGVtLmlkfX0iXSB9CgpbW3N0ZXBzXV0KaWQgPSAic3VtbWFyeSIKdHlwZSA9ICJsbG0iCm1vZGVsID0gImhhaWt1Igpwcm9tcHQgPSAicHJvbXB0cy9zdW1tYXJ5Lm1kIgppbnB1dCA9ICJ7e3N0ZXBzLm1haWwudGV4dH19IgpzY2hlbWEgPSB7IG91dGNvbWUgPSBbImluZm8iLCAiYWN0aW9uX25lZWRlZCIsICJ1cmdlbnQiXSwgc3VtbWFyeSA9ICJ0ZXh0OjcwMCIsIGR1ZSA9ICJ0ZXh0OjQwPyIgfQoKW1tzdGVwc11dCmlkID0gInNlbmQiCnR5cGUgPSAibm90aWZ5Igp0ZW1wbGF0ZSA9ICJ0ZW1wbGF0ZXMvc3VtbWFyeS50eHQiCg==\", \"lib/match_sender.py\": \"cHJpbnQoKQ==\", \"prompts/summary.md\": \"U3VtbWFyaXplLg==\", \"templates/summary.txt\": \"e3tpdGVtLnN1YmplY3R9fQp7e3N0ZXBzLnN1bW1hcnkuc3VtbWFyeX19\"}",
+    "watchers.manifest": "[{\"kind\": \"trigger\", \"type\": \"gmail.new\", \"query\": \"in:inbox\", \"every_minutes\": 5.0, \"batch\": false}, {\"kind\": \"action\", \"step\": \"send\", \"op\": \"todoist.add\", \"write\": true, \"route\": {\"project\": \"Inbox\", \"section\": null}, \"subject\": {}, \"declared_by\": \"step\"}]",
+    "grants": []
+   }
+  },
+  {
+   "input": {
+    "writer": "keeper",
+    "args": {
+     "entries": [
+      {
+       "kind": "trigger",
+       "type": "gmail.new",
+       "query": "in:inbox",
+       "every_minutes": 5.0,
+       "batch": false
+      },
+      {
+       "kind": "action",
+       "step": "send",
+       "op": "todoist.add",
+       "write": true,
+       "route": {
+        "project": "Inbox",
+        "section": null
+       },
+       "subject": {},
+       "declared_by": "step"
+      }
+     ],
+     "mode": "all",
+     "detail": {
+      "items": [
+       {
+        "subject": "Gr\u00fc\u00dfe \ud83d\ude00",
+        "who": "z\u00f6e"
+       }
+      ],
+      "n": 2
+     }
+    }
+   },
+   "output": {
+    "proposals.manifest": "[{\"kind\": \"trigger\", \"type\": \"gmail.new\", \"query\": \"in:inbox\", \"every_minutes\": 5.0, \"batch\": false}, {\"kind\": \"action\", \"step\": \"send\", \"op\": \"todoist.add\", \"write\": true, \"route\": {\"project\": \"Inbox\", \"section\": null}, \"subject\": {}, \"declared_by\": \"step\"}]",
+    "snapshots.files": "{\"watcher.toml\": \"bmFtZSA9ICJwYXNjYWwtc2Nob29sLW1haWwiCmRlc2NyaXB0aW9uID0gIlN1bW1hcnkgb2YgZXZlcnkgZW1haWwgZnJvbSBQYXNjYWwgc2Nob29sIgoKW1t0cmlnZ2Vyc11dCnR5cGUgPSAiZ21haWwubmV3IgpxdWVyeSA9ICJpbjppbmJveCIKCltbc3RlcHNdXQppZCA9ICJmcm9tX3Bhc2NhbCIKdHlwZSA9ICJzY3JpcHQiCnJ1biA9ICJsaWIvbWF0Y2hfc2VuZGVyIgphcmdzID0geyBwYXR0ZXJucyA9IFsicGFzY2FsIl0sIGxpc3QgPSAicGFzY2FsLWFkZHJlc3Nlcy50eHQiIH0KCltbc3RlcHNdXQppZCA9ICJtYWlsIgp0eXBlID0gImFkYXB0ZXIiCm9wID0gImdtYWlsLnNob3ciCmFyZ3MgPSB7IGlkcyA9IFsie3tpdGVtLmlkfX0iXSB9CgpbW3N0ZXBzXV0KaWQgPSAic3VtbWFyeSIKdHlwZSA9ICJsbG0iCm1vZGVsID0gImhhaWt1Igpwcm9tcHQgPSAicHJvbXB0cy9zdW1tYXJ5Lm1kIgppbnB1dCA9ICJ7e3N0ZXBzLm1haWwudGV4dH19IgpzY2hlbWEgPSB7IG91dGNvbWUgPSBbImluZm8iLCAiYWN0aW9uX25lZWRlZCIsICJ1cmdlbnQiXSwgc3VtbWFyeSA9ICJ0ZXh0OjcwMCIsIGR1ZSA9ICJ0ZXh0OjQwPyIgfQoKW1tzdGVwc11dCmlkID0gInNlbmQiCnR5cGUgPSAibm90aWZ5Igp0ZW1wbGF0ZSA9ICJ0ZW1wbGF0ZXMvc3VtbWFyeS50eHQiCg==\", \"lib/match_sender.py\": \"cHJpbnQoKQ==\", \"prompts/summary.md\": \"U3VtbWFyaXplLg==\", \"templates/summary.txt\": \"e3tpdGVtLnN1YmplY3R9fQp7e3N0ZXBzLnN1bW1hcnkuc3VtbWFyeX19\"}",
+    "watchers.manifest": "[{\"kind\": \"trigger\", \"type\": \"gmail.new\", \"query\": \"in:inbox\", \"every_minutes\": 5.0, \"batch\": false}, {\"kind\": \"action\", \"step\": \"send\", \"op\": \"todoist.add\", \"write\": true, \"route\": {\"project\": \"Inbox\", \"section\": null}, \"subject\": {}, \"declared_by\": \"step\"}]",
+    "grants": [
+     [
+      "{\"project\": \"Inbox\", \"section\": null}",
+      "null"
+     ]
+    ],
+    "audit.detail": "{\"items\": [{\"subject\": \"Gr\u00fc\u00dfe \ud83d\ude00\", \"who\": \"z\u00f6e\"}], \"n\": 2}"
+   }
+  },
+  {
+   "input": {
+    "writer": "keeper",
+    "args": {
+     "entries": [
+      {
+       "kind": "action",
+       "step": "pay",
+       "op": "checkout.pay",
+       "write": true,
+       "route": {
+        "site": "https://shop.example"
+       },
+       "subject": {},
+       "declared_by": "script",
+       "limits": {
+        "max_amount": 50.0,
+        "per_week": 1,
+        "card": "card-main"
+       }
+      }
+     ],
+     "mode": "all"
+    }
+   },
+   "output": {
+    "proposals.manifest": "[{\"kind\": \"action\", \"step\": \"pay\", \"op\": \"checkout.pay\", \"write\": true, \"route\": {\"site\": \"https://shop.example\"}, \"subject\": {}, \"declared_by\": \"script\", \"limits\": {\"max_amount\": 50.0, \"per_week\": 1, \"card\": \"card-main\"}}]",
+    "snapshots.files": "{\"watcher.toml\": \"bmFtZSA9ICJwYXNjYWwtc2Nob29sLW1haWwiCmRlc2NyaXB0aW9uID0gIlN1bW1hcnkgb2YgZXZlcnkgZW1haWwgZnJvbSBQYXNjYWwgc2Nob29sIgoKW1t0cmlnZ2Vyc11dCnR5cGUgPSAiZ21haWwubmV3IgpxdWVyeSA9ICJpbjppbmJveCIKCltbc3RlcHNdXQppZCA9ICJmcm9tX3Bhc2NhbCIKdHlwZSA9ICJzY3JpcHQiCnJ1biA9ICJsaWIvbWF0Y2hfc2VuZGVyIgphcmdzID0geyBwYXR0ZXJucyA9IFsicGFzY2FsIl0sIGxpc3QgPSAicGFzY2FsLWFkZHJlc3Nlcy50eHQiIH0KCltbc3RlcHNdXQppZCA9ICJtYWlsIgp0eXBlID0gImFkYXB0ZXIiCm9wID0gImdtYWlsLnNob3ciCmFyZ3MgPSB7IGlkcyA9IFsie3tpdGVtLmlkfX0iXSB9CgpbW3N0ZXBzXV0KaWQgPSAic3VtbWFyeSIKdHlwZSA9ICJsbG0iCm1vZGVsID0gImhhaWt1Igpwcm9tcHQgPSAicHJvbXB0cy9zdW1tYXJ5Lm1kIgppbnB1dCA9ICJ7e3N0ZXBzLm1haWwudGV4dH19IgpzY2hlbWEgPSB7IG91dGNvbWUgPSBbImluZm8iLCAiYWN0aW9uX25lZWRlZCIsICJ1cmdlbnQiXSwgc3VtbWFyeSA9ICJ0ZXh0OjcwMCIsIGR1ZSA9ICJ0ZXh0OjQwPyIgfQoKW1tzdGVwc11dCmlkID0gInNlbmQiCnR5cGUgPSAibm90aWZ5Igp0ZW1wbGF0ZSA9ICJ0ZW1wbGF0ZXMvc3VtbWFyeS50eHQiCg==\", \"lib/match_sender.py\": \"cHJpbnQoKQ==\", \"prompts/summary.md\": \"U3VtbWFyaXplLg==\", \"templates/summary.txt\": \"e3tpdGVtLnN1YmplY3R9fQp7e3N0ZXBzLnN1bW1hcnkuc3VtbWFyeX19\"}",
+    "watchers.manifest": "[{\"kind\": \"action\", \"step\": \"pay\", \"op\": \"checkout.pay\", \"write\": true, \"route\": {\"site\": \"https://shop.example\"}, \"subject\": {}, \"declared_by\": \"script\", \"limits\": {\"max_amount\": 50.0, \"per_week\": 1, \"card\": \"card-main\"}}]",
+    "grants": [
+     [
+      "{\"site\": \"https://shop.example\"}",
+      "{\"max_amount\": 50.0, \"per_week\": 1, \"card\": \"card-main\"}"
+     ]
+    ]
+   }
+  },
+  {
+   "input": {
+    "writer": "keeper",
+    "args": {
+     "entries": [
+      {
+       "kind": "trigger",
+       "type": "gmail.new",
+       "query": "in:inbox",
+       "every_minutes": 5.0,
+       "batch": false
+      },
+      {
+       "kind": "action",
+       "step": "send",
+       "op": "todoist.add",
+       "write": true,
+       "route": {
+        "project": "Inbox",
+        "section": null
+       },
+       "subject": {},
+       "declared_by": "step"
+      }
+     ],
+     "grants": [
+      {
+       "step": "send",
+       "op": "todoist.add",
+       "route": {
+        "project": [
+         "Home",
+         "Sch\u00f6ol"
+        ],
+        "b": "*",
+        "a": null
+       }
+      }
+     ]
+    }
+   },
+   "output": {
+    "proposals.manifest": "[{\"kind\": \"trigger\", \"type\": \"gmail.new\", \"query\": \"in:inbox\", \"every_minutes\": 5.0, \"batch\": false}, {\"kind\": \"action\", \"step\": \"send\", \"op\": \"todoist.add\", \"write\": true, \"route\": {\"project\": \"Inbox\", \"section\": null}, \"subject\": {}, \"declared_by\": \"step\"}]",
+    "snapshots.files": "{\"watcher.toml\": \"bmFtZSA9ICJwYXNjYWwtc2Nob29sLW1haWwiCmRlc2NyaXB0aW9uID0gIlN1bW1hcnkgb2YgZXZlcnkgZW1haWwgZnJvbSBQYXNjYWwgc2Nob29sIgoKW1t0cmlnZ2Vyc11dCnR5cGUgPSAiZ21haWwubmV3IgpxdWVyeSA9ICJpbjppbmJveCIKCltbc3RlcHNdXQppZCA9ICJmcm9tX3Bhc2NhbCIKdHlwZSA9ICJzY3JpcHQiCnJ1biA9ICJsaWIvbWF0Y2hfc2VuZGVyIgphcmdzID0geyBwYXR0ZXJucyA9IFsicGFzY2FsIl0sIGxpc3QgPSAicGFzY2FsLWFkZHJlc3Nlcy50eHQiIH0KCltbc3RlcHNdXQppZCA9ICJtYWlsIgp0eXBlID0gImFkYXB0ZXIiCm9wID0gImdtYWlsLnNob3ciCmFyZ3MgPSB7IGlkcyA9IFsie3tpdGVtLmlkfX0iXSB9CgpbW3N0ZXBzXV0KaWQgPSAic3VtbWFyeSIKdHlwZSA9ICJsbG0iCm1vZGVsID0gImhhaWt1Igpwcm9tcHQgPSAicHJvbXB0cy9zdW1tYXJ5Lm1kIgppbnB1dCA9ICJ7e3N0ZXBzLm1haWwudGV4dH19IgpzY2hlbWEgPSB7IG91dGNvbWUgPSBbImluZm8iLCAiYWN0aW9uX25lZWRlZCIsICJ1cmdlbnQiXSwgc3VtbWFyeSA9ICJ0ZXh0OjcwMCIsIGR1ZSA9ICJ0ZXh0OjQwPyIgfQoKW1tzdGVwc11dCmlkID0gInNlbmQiCnR5cGUgPSAibm90aWZ5Igp0ZW1wbGF0ZSA9ICJ0ZW1wbGF0ZXMvc3VtbWFyeS50eHQiCg==\", \"lib/match_sender.py\": \"cHJpbnQoKQ==\", \"prompts/summary.md\": \"U3VtbWFyaXplLg==\", \"templates/summary.txt\": \"e3tpdGVtLnN1YmplY3R9fQp7e3N0ZXBzLnN1bW1hcnkuc3VtbWFyeX19\"}",
+    "watchers.manifest": "[{\"kind\": \"trigger\", \"type\": \"gmail.new\", \"query\": \"in:inbox\", \"every_minutes\": 5.0, \"batch\": false}, {\"kind\": \"action\", \"step\": \"send\", \"op\": \"todoist.add\", \"write\": true, \"route\": {\"project\": \"Inbox\", \"section\": null}, \"subject\": {}, \"declared_by\": \"step\"}]",
+    "grants": [
+     [
+      "{\"project\": [\"Home\", \"Sch\\u00f6ol\"], \"b\": \"*\", \"a\": null}",
+      null
+     ]
+    ]
+   }
+  }
+ ]
+}

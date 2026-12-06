@@ -1,0 +1,273 @@
+{
+ "python": "3.12.3",
+ "generator": "tests/vectors/gen_vectors.py",
+ "function": "Pipeline._action (the watch.run request, incl. idem_key); WatchDB.start_run (run_id shape)",
+ "source": "src/assistant_bridge/watch/pipeline.py:Pipeline._action; src/assistant_bridge/watch/db.py:WatchDB.start_run",
+ "note": "run ids hold a clock and 6 random hex digits: pinned as a regex (run_id_regex below) and by a fixed clock; the random part is never compared",
+ "run_id_regex": "^[0-9]{8}-[0-9]{6}-[0-9a-f]{6}$",
+ "cases": [
+  {
+   "input": {
+    "kind": "action_request",
+    "profile": "main",
+    "name": "pascal-school-mail",
+    "hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "run_id": "20261207-101500-a1b2c3",
+    "step": "send",
+    "index": 3,
+    "op": "todoist.add",
+    "args": {
+     "content": "Buy milk \ud83e\udd5b",
+     "project": "Inbox"
+    }
+   },
+   "output": {
+    "request": {
+     "cmd": "watch.run",
+     "origin": "watcher:main/pascal-school-mail@0123456789ab",
+     "step": "send",
+     "ops": [
+      {
+       "op": "todoist.add",
+       "args": {
+        "content": "Buy milk \ud83e\udd5b",
+        "project": "Inbox"
+       }
+      }
+     ],
+     "idem_key": "20261207-101500-a1b2c3:send",
+     "run": "20261207-101500-a1b2c3",
+     "ttl_seconds": 1800,
+     "reason": "watcher pascal-school-mail, step send"
+    },
+    "actions_counted": 1
+   }
+  },
+  {
+   "input": {
+    "kind": "action_request",
+    "profile": "main",
+    "name": "pascal-school-mail",
+    "hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "run_id": "20261207-101500-a1b2c3",
+    "step": "send",
+    "index": 3,
+    "sub": 0,
+    "op": "todoist.add",
+    "args": {}
+   },
+   "output": {
+    "request": {
+     "cmd": "watch.run",
+     "origin": "watcher:main/pascal-school-mail@0123456789ab",
+     "step": "send",
+     "ops": [
+      {
+       "op": "todoist.add",
+       "args": {}
+      }
+     ],
+     "idem_key": "20261207-101500-a1b2c3:send:0",
+     "run": "20261207-101500-a1b2c3",
+     "ttl_seconds": 1800,
+     "reason": "watcher pascal-school-mail, step send"
+    },
+    "actions_counted": 1
+   }
+  },
+  {
+   "input": {
+    "kind": "action_request",
+    "profile": "main",
+    "name": "pascal-school-mail",
+    "hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "run_id": "20261207-101500-a1b2c3",
+    "step": "send",
+    "index": 3,
+    "sub": 2,
+    "op": "todoist.add",
+    "args": {}
+   },
+   "output": {
+    "request": {
+     "cmd": "watch.run",
+     "origin": "watcher:main/pascal-school-mail@0123456789ab",
+     "step": "send",
+     "ops": [
+      {
+       "op": "todoist.add",
+       "args": {}
+      }
+     ],
+     "idem_key": "20261207-101500-a1b2c3:send:2",
+     "run": "20261207-101500-a1b2c3",
+     "ttl_seconds": 1800,
+     "reason": "watcher pascal-school-mail, step send"
+    },
+    "actions_counted": 1
+   }
+  },
+  {
+   "input": {
+    "kind": "action_request",
+    "profile": "main",
+    "name": "pascal-school-mail",
+    "hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "run_id": "20261207-101500-a1b2c3",
+    "step": "s",
+    "index": 0,
+    "op": "gmail.show",
+    "args": {
+     "ids": [
+      "abc"
+     ]
+    }
+   },
+   "output": {
+    "request": {
+     "cmd": "watch.run",
+     "origin": "watcher:main/pascal-school-mail@0123456789ab",
+     "step": "s",
+     "ops": [
+      {
+       "op": "gmail.show",
+       "args": {
+        "ids": [
+         "abc"
+        ]
+       }
+      }
+     ],
+     "idem_key": "20261207-101500-a1b2c3:s",
+     "run": "20261207-101500-a1b2c3",
+     "ttl_seconds": 1800,
+     "reason": "watcher pascal-school-mail, step s"
+    },
+    "actions_counted": 0
+   }
+  },
+  {
+   "input": {
+    "kind": "action_request",
+    "profile": "main",
+    "name": "pascal-school-mail",
+    "hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "run_id": "x",
+    "step": "step_9",
+    "index": 1,
+    "sub": 11,
+    "op": "todoist.add",
+    "args": {
+     "content": "caf\u00e9",
+     "nested": {
+      "b": 1,
+      "a": [
+       1.5,
+       null,
+       true
+      ]
+     }
+    }
+   },
+   "output": {
+    "request": {
+     "cmd": "watch.run",
+     "origin": "watcher:main/pascal-school-mail@0123456789ab",
+     "step": "step_9",
+     "ops": [
+      {
+       "op": "todoist.add",
+       "args": {
+        "content": "caf\u00e9",
+        "nested": {
+         "b": 1,
+         "a": [
+          1.5,
+          null,
+          true
+         ]
+        }
+       }
+      }
+     ],
+     "idem_key": "x:step_9:11",
+     "run": "x",
+     "ttl_seconds": 1800,
+     "reason": "watcher pascal-school-mail, step step_9"
+    },
+    "actions_counted": 1
+   }
+  },
+  {
+   "input": {
+    "kind": "run_id",
+    "now": "2026-12-07T10:15:00+00:00"
+   },
+   "output": {
+    "prefix": "20261207-101500-",
+    "length": 22,
+    "regex_ok": true,
+    "started": "2026-12-07T10:15:00+00:00",
+    "test": 0,
+    "status": "running"
+   }
+  },
+  {
+   "input": {
+    "kind": "run_id",
+    "now": "2026-01-02T03:04:05+00:00"
+   },
+   "output": {
+    "prefix": "20260102-030405-",
+    "length": 22,
+    "regex_ok": true,
+    "started": "2026-01-02T03:04:05+00:00",
+    "test": 0,
+    "status": "running"
+   }
+  },
+  {
+   "input": {
+    "kind": "run_id",
+    "now": "2027-12-31T23:59:59+00:00"
+   },
+   "output": {
+    "prefix": "20271231-235959-",
+    "length": 22,
+    "regex_ok": true,
+    "started": "2027-12-31T23:59:59+00:00",
+    "test": 0,
+    "status": "running"
+   }
+  },
+  {
+   "input": {
+    "kind": "run_id",
+    "now": "2026-12-07T10:15:00.987654+00:00"
+   },
+   "output": {
+    "prefix": "20261207-101500-",
+    "length": 22,
+    "regex_ok": true,
+    "started": "2026-12-07T10:15:00+00:00",
+    "test": 0,
+    "status": "running"
+   }
+  },
+  {
+   "input": {
+    "kind": "run_id",
+    "now": "2026-12-07T10:15:00+00:00",
+    "test": true
+   },
+   "output": {
+    "prefix": "20261207-101500-",
+    "length": 22,
+    "regex_ok": true,
+    "started": "2026-12-07T10:15:00+00:00",
+    "test": 1,
+    "status": "running"
+   }
+  }
+ ]
+}

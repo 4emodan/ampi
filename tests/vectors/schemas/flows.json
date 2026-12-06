@@ -1,0 +1,219 @@
+{
+ "python": "3.12.3",
+ "generator": "tests/vectors/gen_vectors.py",
+ "database": "flows.sqlite3",
+ "owner": "ampi-tools daemon (ops_flow.py Journal; opened with PRAGMA synchronous=FULL and isolation_level=None)",
+ "created_by": "today's constructor on an empty folder",
+ "structure": {
+  "user_version": 0,
+  "journal_mode": "delete",
+  "uses_sqlite_sequence": true,
+  "tables": {
+   "open": {
+    "columns": [
+     {
+      "cid": 0,
+      "name": "session",
+      "type": "TEXT",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     }
+    ],
+    "indexes": [],
+    "foreign_keys": [],
+    "autoincrement": false,
+    "without_rowid": false
+   },
+   "runs": {
+    "columns": [
+     {
+      "cid": 0,
+      "name": "id",
+      "type": "INTEGER",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 1,
+      "hidden": 0
+     },
+     {
+      "cid": 1,
+      "name": "flow",
+      "type": "TEXT",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 2,
+      "name": "site",
+      "type": "TEXT",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 3,
+      "name": "slot",
+      "type": "TEXT",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 4,
+      "name": "status",
+      "type": "TEXT",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 5,
+      "name": "created",
+      "type": "REAL",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 6,
+      "name": "changed",
+      "type": "REAL",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 7,
+      "name": "approval",
+      "type": "INTEGER",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 8,
+      "name": "note",
+      "type": "TEXT",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 9,
+      "name": "old",
+      "type": "INTEGER",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 10,
+      "name": "was",
+      "type": "TEXT",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 11,
+      "name": "unclear",
+      "type": "INTEGER",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     }
+    ],
+    "indexes": [
+     {
+      "name": "one_per_slot",
+      "unique": true,
+      "origin": "c",
+      "partial": true,
+      "where": "status IN ('reserved','pressing','done','unknown')",
+      "columns": [
+       {
+        "seqno": 0,
+        "cid": 2,
+        "name": "site",
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 1
+       },
+       {
+        "seqno": 1,
+        "cid": 3,
+        "name": "slot",
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 1
+       },
+       {
+        "seqno": 2,
+        "cid": -1,
+        "name": null,
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 0
+       }
+      ]
+     }
+    ],
+    "foreign_keys": [],
+    "autoincrement": true,
+    "without_rowid": false
+   }
+  }
+ },
+ "connection": {
+  "Journal": {
+   "synchronous": 2,
+   "foreign_keys": 0,
+   "busy_timeout_ms": 5000,
+   "isolation_level": null
+  }
+ },
+ "documented_facts": [
+  "no WAL: the default rollback journal (journal_mode delete)",
+  "foreign keys are not used and PRAGMA foreign_keys stays off",
+  "flows: `PRAGMA synchronous=FULL` is set on the connection, not a property of the file; the other databases use the SQLite default (also FULL, 2); a port must keep FULL on flows",
+  "bridge timestamps are ISO-8601 UTC text `YYYY-MM-DDTHH:MM:SS+00:00`; the tools daemon's are REAL epoch seconds"
+ ],
+ "info": {
+  "sqlite_master": [
+   [
+    "index",
+    "one_per_slot",
+    "CREATE UNIQUE INDEX one_per_slot ON runs (site, slot) WHERE status IN ('reserved','pressing','done','unknown')"
+   ],
+   [
+    "table",
+    "open",
+    "CREATE TABLE open (session TEXT)"
+   ],
+   [
+    "table",
+    "runs",
+    "CREATE TABLE runs (id INTEGER PRIMARY KEY AUTOINCREMENT, flow TEXT, site TEXT, slot TEXT, status TEXT, created REAL,\n                                             changed REAL, approval INTEGER, note TEXT, old INTEGER, was TEXT, unclear INTEGER)"
+   ],
+   [
+    "table",
+    "sqlite_sequence",
+    "CREATE TABLE sqlite_sequence(name,seq)"
+   ]
+  ]
+ }
+}

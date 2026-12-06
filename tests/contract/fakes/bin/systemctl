@@ -1,0 +1,23 @@
+#!/usr/bin/env python3
+"""Fake systemctl for the contract tests.
+
+Only `systemctl show -p MainPID --value UNIT` is answered: from the JSON map {unit: pid} in the file named by
+AMPI_CT_SYSTEMCTL_MAP (ct.fake_tool_env; read at every call, so a test can change it while processes run). An unknown unit gives 0, as
+systemd does. Anything else exits 1.
+"""
+
+import json
+import os
+import sys
+
+args = sys.argv[1:]
+if len(args) == 5 and args[:4] == ["show", "-p", "MainPID", "--value"]:
+    try:
+        with open(os.environ["AMPI_CT_SYSTEMCTL_MAP"], encoding="utf-8") as f:
+            pids = json.load(f)
+    except (KeyError, OSError, ValueError):
+        pids = {}
+    print(int(pids.get(args[4], 0)))
+    sys.exit(0)
+print("fake systemctl: unsupported arguments", file=sys.stderr)
+sys.exit(1)

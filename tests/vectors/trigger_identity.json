@@ -1,0 +1,253 @@
+{
+ "python": "3.12.3",
+ "generator": "tests/vectors/gen_vectors.py",
+ "function": "trigger_identity(t)",
+ "source": "src/ampi_tools/watch_spec.py:trigger_identity",
+ "cases": [
+  {
+   "input": {
+    "type": "manual"
+   },
+   "output": "dc0d68835494d711"
+  },
+  {
+   "input": {
+    "type": "time.every",
+    "minutes": 15.0
+   },
+   "output": "242441f3eaabe176"
+  },
+  {
+   "input": {
+    "type": "time.every",
+    "minutes": 1440.0,
+    "batch": true
+   },
+   "output": "242441f3eaabe176"
+  },
+  {
+   "input": {
+    "type": "time.at",
+    "at": [
+     "08:00"
+    ],
+    "days": [
+     "mon",
+     "tue",
+     "wed",
+     "thu",
+     "fri",
+     "sat",
+     "sun"
+    ]
+   },
+   "output": "7d29a3a3b1beb0b7"
+  },
+  {
+   "input": {
+    "type": "time.at",
+    "at": [
+     "07:30",
+     "18:45"
+    ],
+    "days": [
+     "mon",
+     "wed",
+     "fri"
+    ]
+   },
+   "output": "d5802c58e80efd18"
+  },
+  {
+   "input": {
+    "type": "time.at",
+    "at": [
+     "07:30",
+     "18:45"
+    ],
+    "days": [
+     "fri",
+     "wed",
+     "mon"
+    ]
+   },
+   "output": "e878afbb1dc0b12f"
+  },
+  {
+   "input": {
+    "type": "time.at",
+    "at": [
+     "18:45",
+     "07:30"
+    ],
+    "days": [
+     "mon",
+     "wed",
+     "fri"
+    ]
+   },
+   "output": "71cdcb38b18b4ff9"
+  },
+  {
+   "input": {
+    "type": "time.at",
+    "at": [
+     "00:00"
+    ],
+    "days": [
+     "sun"
+    ]
+   },
+   "output": "b9e2a5f8756dc25a"
+  },
+  {
+   "input": {
+    "type": "time.at",
+    "at": [
+     "23:59"
+    ],
+    "days": []
+   },
+   "output": "483bbe3337de8caa"
+  },
+  {
+   "input": {
+    "type": "gmail.new",
+    "query": "in:inbox",
+    "every_minutes": 5.0
+   },
+   "output": "49dc3ff8fa04ee07"
+  },
+  {
+   "input": {
+    "type": "gmail.new",
+    "query": "in:inbox",
+    "every_minutes": 30.0
+   },
+   "output": "49dc3ff8fa04ee07"
+  },
+  {
+   "input": {
+    "type": "gmail.new",
+    "query": "from:(zo\u00eb@example.com) subject:\"Gr\u00fc\u00dfe\" is:unread"
+   },
+   "output": "b915976e80f4c07d"
+  },
+  {
+   "input": {
+    "type": "gmail.new",
+    "query": "label:\ud83d\udce7 after:2026/01/01 \u00e9\u0301"
+   },
+   "output": "43031a442f3a732e"
+  },
+  {
+   "input": {
+    "type": "gmail.new",
+    "query": ""
+   },
+   "output": "b453071f6f67565c"
+  },
+  {
+   "input": {
+    "type": "todoist.new",
+    "filter": "today | overdue"
+   },
+   "output": "63cd4aae9d060da8"
+  },
+  {
+   "input": {
+    "type": "todoist.new",
+    "filter": "#Inbox & !subtask"
+   },
+   "output": "d59a683f58c0b8f6"
+  },
+  {
+   "input": {
+    "type": "telegram.new",
+    "chat": "@some_channel"
+   },
+   "output": "d1c3a786f09b7b4e"
+  },
+  {
+   "input": {
+    "type": "telegram.new",
+    "chat": 123456789
+   },
+   "output": "0e6fc67e518c309c"
+  },
+  {
+   "input": {
+    "type": "telegram.new",
+    "chat": -1001234567890
+   },
+   "output": "bdcc2d61be301504"
+  },
+  {
+   "input": {
+    "type": "telegram.new",
+    "chat": "me"
+   },
+   "output": "023792cf61b02a18"
+  },
+  {
+   "input": {
+    "type": "youtube.new",
+    "channels": "UC_x5XG1OV2P6uZZ5FSM9Ttw"
+   },
+   "output": "2ef6905bd9cd45c6"
+  },
+  {
+   "input": {
+    "type": "youtube.new",
+    "channels": [
+     "UC_x5XG1OV2P6uZZ5FSM9Ttw",
+     "UCBJycsmduvYEL83R_U4JriQ"
+    ]
+   },
+   "output": "f0e607891e1bac04"
+  },
+  {
+   "input": {
+    "type": "youtube.new",
+    "channels": []
+   },
+   "output": "274bb0e85448a1c6"
+  },
+  {
+   "input": {
+    "type": "device.notification",
+    "app": "com.wolt.android"
+   },
+   "output": "75b9019ff639f935"
+  },
+  {
+   "input": {
+    "type": "web.change",
+    "url": "https://example.com/preise?monat=M\u00e4rz&x=\ud83d\ude00",
+    "ignore": [
+     "\\d+"
+    ]
+   },
+   "output": "2cd7206487ec3515"
+  },
+  {
+   "input": {
+    "type": "web.change",
+    "url": "https://example.com/a b"
+   },
+   "output": "698d7537695f64a8"
+  },
+  {
+   "input": {
+    "type": "threads.reply"
+   },
+   "output": "643c935f5a450b6e"
+  },
+  {
+   "input": {
+    "type": "instagram.comment"
+   },
+   "output": "2a1650909b88a649"
+  }
+ ]
+}

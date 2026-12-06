@@ -41,7 +41,8 @@ class Refused(Exception):
         self.status, self.message = status, message
 
 
-def ask(request: dict, path: str = "/run/ampi-tools/tools.sock", timeout: float = 20) -> dict:
+def ask(request: dict, path: str | None = None, timeout: float = 20) -> dict:
+    path = path or os.environ.get("AMPI_TOOLS_SOCKET") or "/run/ampi-tools/tools.sock"
     raw = b""
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:

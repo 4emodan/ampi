@@ -86,7 +86,7 @@ async def check(config: Config) -> int:
     async with httpx.AsyncClient() as client:
         for p in config.profiles:
             try:
-                me = await TelegramAPI(p.bot_token, client).get_me()
+                me = await TelegramAPI(p.bot_token, client, config.telegram_api).get_me()
                 print(f"profile {p.name}: bot @{me.get('username')}, workspace {p.workspace}")
             except TelegramError as e:
                 print(f"profile {p.name}: Telegram error: {e}")
@@ -179,7 +179,7 @@ async def serve(config: Config) -> None:
             if hasattr(os, "getuid") and (not dot.is_dir() or dot.stat().st_uid != 0):
                 log.warning("[%s] %s is missing or not owned by root: Claude could give itself settings or hooks. "
                             "Run deploy/install.sh as root.", p.name, dot)
-            bots.append(ProfileBot(p, TelegramAPI(p.bot_token, client), store, runner))
+            bots.append(ProfileBot(p, TelegramAPI(p.bot_token, client, config.telegram_api), store, runner))
         own_bots = sorted({i for b in bots for i in b.own_bot_ids})
         engines: dict[str, WatchEngine] = {}
         for b in bots:

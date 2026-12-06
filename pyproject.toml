@@ -41,7 +41,7 @@ ampi-relay = "ampi_relay.relay:main"
 watchers = "assistant_bridge.watch.cli:main"
 
 [dependency-groups]
-dev = ["pytest>=8", "tzdata>=2024.1"]
+dev = ["pytest>=8", "pytest-timeout>=2.3", "tzdata>=2024.1"]
 
 [build-system]
 requires = ["hatchling"]
@@ -52,3 +52,4 @@ packages = ["src/assistant_bridge", "src/tg_reader", "src/ampi_tools", "src/ampi
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["slow: a contract test that takes several seconds (tests/contract)"]

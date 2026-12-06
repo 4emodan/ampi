@@ -1,0 +1,485 @@
+{
+ "python": "3.12.3",
+ "generator": "tests/vectors/gen_vectors.py",
+ "database": "permissions.sqlite3",
+ "owner": "ampi-tools daemon (permissions.py Permissions)",
+ "created_by": "today's constructor on an empty folder",
+ "structure": {
+  "user_version": 0,
+  "journal_mode": "delete",
+  "uses_sqlite_sequence": true,
+  "tables": {
+   "changes": {
+    "columns": [
+     {
+      "cid": 0,
+      "name": "id",
+      "type": "INTEGER",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 1,
+      "hidden": 0
+     },
+     {
+      "cid": 1,
+      "name": "at",
+      "type": "REAL",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 2,
+      "name": "scope",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 3,
+      "name": "op",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 4,
+      "name": "old",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 5,
+      "name": "new",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 6,
+      "name": "how",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     }
+    ],
+    "indexes": [],
+    "foreign_keys": [],
+    "autoincrement": true,
+    "without_rowid": false
+   },
+   "deliver": {
+    "columns": [
+     {
+      "cid": 0,
+      "name": "watcher",
+      "type": "TEXT",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 1,
+      "hidden": 0
+     },
+     {
+      "cid": 1,
+      "name": "topic",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     }
+    ],
+    "indexes": [
+     {
+      "name": "sqlite_autoindex_deliver_1",
+      "unique": true,
+      "origin": "pk",
+      "partial": false,
+      "where": null,
+      "columns": [
+       {
+        "seqno": 0,
+        "cid": 0,
+        "name": "watcher",
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 1
+       },
+       {
+        "seqno": 1,
+        "cid": -1,
+        "name": null,
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 0
+       }
+      ]
+     }
+    ],
+    "foreign_keys": [],
+    "autoincrement": false,
+    "without_rowid": false
+   },
+   "device_modes": {
+    "columns": [
+     {
+      "cid": 0,
+      "name": "app",
+      "type": "TEXT",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 1,
+      "hidden": 0
+     },
+     {
+      "cid": 1,
+      "name": "mode",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 2,
+      "name": "changed",
+      "type": "REAL",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 3,
+      "name": "base",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": "''",
+      "pk": 0,
+      "hidden": 0
+     }
+    ],
+    "indexes": [
+     {
+      "name": "sqlite_autoindex_device_modes_1",
+      "unique": true,
+      "origin": "pk",
+      "partial": false,
+      "where": null,
+      "columns": [
+       {
+        "seqno": 0,
+        "cid": 0,
+        "name": "app",
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 1
+       },
+       {
+        "seqno": 1,
+        "cid": -1,
+        "name": null,
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 0
+       }
+      ]
+     }
+    ],
+    "foreign_keys": [],
+    "autoincrement": false,
+    "without_rowid": false
+   },
+   "notes": {
+    "columns": [
+     {
+      "cid": 0,
+      "name": "key",
+      "type": "TEXT",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 1,
+      "hidden": 0
+     },
+     {
+      "cid": 1,
+      "name": "value",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     }
+    ],
+    "indexes": [
+     {
+      "name": "sqlite_autoindex_notes_1",
+      "unique": true,
+      "origin": "pk",
+      "partial": false,
+      "where": null,
+      "columns": [
+       {
+        "seqno": 0,
+        "cid": 0,
+        "name": "key",
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 1
+       },
+       {
+        "seqno": 1,
+        "cid": -1,
+        "name": null,
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 0
+       }
+      ]
+     }
+    ],
+    "foreign_keys": [],
+    "autoincrement": false,
+    "without_rowid": false
+   },
+   "settings": {
+    "columns": [
+     {
+      "cid": 0,
+      "name": "scope",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 1,
+      "hidden": 0
+     },
+     {
+      "cid": 1,
+      "name": "op",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 2,
+      "hidden": 0
+     },
+     {
+      "cid": 2,
+      "name": "mode",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 3,
+      "name": "changed",
+      "type": "REAL",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     }
+    ],
+    "indexes": [
+     {
+      "name": "sqlite_autoindex_settings_1",
+      "unique": true,
+      "origin": "pk",
+      "partial": false,
+      "where": null,
+      "columns": [
+       {
+        "seqno": 0,
+        "cid": 0,
+        "name": "scope",
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 1
+       },
+       {
+        "seqno": 1,
+        "cid": 1,
+        "name": "op",
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 1
+       },
+       {
+        "seqno": 2,
+        "cid": -1,
+        "name": null,
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 0
+       }
+      ]
+     }
+    ],
+    "foreign_keys": [],
+    "autoincrement": false,
+    "without_rowid": false
+   },
+   "topics": {
+    "columns": [
+     {
+      "cid": 0,
+      "name": "scope",
+      "type": "TEXT",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 1,
+      "hidden": 0
+     },
+     {
+      "cid": 1,
+      "name": "title",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": "''",
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 2,
+      "name": "role",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": "''",
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 3,
+      "name": "seen",
+      "type": "REAL",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     }
+    ],
+    "indexes": [
+     {
+      "name": "sqlite_autoindex_topics_1",
+      "unique": true,
+      "origin": "pk",
+      "partial": false,
+      "where": null,
+      "columns": [
+       {
+        "seqno": 0,
+        "cid": 0,
+        "name": "scope",
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 1
+       },
+       {
+        "seqno": 1,
+        "cid": -1,
+        "name": null,
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 0
+       }
+      ]
+     }
+    ],
+    "foreign_keys": [],
+    "autoincrement": false,
+    "without_rowid": false
+   }
+  }
+ },
+ "connection": {
+  "Permissions": {
+   "synchronous": 2,
+   "foreign_keys": 0,
+   "busy_timeout_ms": 5000,
+   "isolation_level": ""
+  }
+ },
+ "documented_facts": [
+  "no WAL: the default rollback journal (journal_mode delete)",
+  "foreign keys are not used and PRAGMA foreign_keys stays off",
+  "flows: `PRAGMA synchronous=FULL` is set on the connection, not a property of the file; the other databases use the SQLite default (also FULL, 2); a port must keep FULL on flows",
+  "bridge timestamps are ISO-8601 UTC text `YYYY-MM-DDTHH:MM:SS+00:00`; the tools daemon's are REAL epoch seconds"
+ ],
+ "info": {
+  "sqlite_master": [
+   [
+    "index",
+    "sqlite_autoindex_deliver_1",
+    null
+   ],
+   [
+    "index",
+    "sqlite_autoindex_device_modes_1",
+    null
+   ],
+   [
+    "index",
+    "sqlite_autoindex_notes_1",
+    null
+   ],
+   [
+    "index",
+    "sqlite_autoindex_settings_1",
+    null
+   ],
+   [
+    "index",
+    "sqlite_autoindex_topics_1",
+    null
+   ],
+   [
+    "table",
+    "changes",
+    "CREATE TABLE changes (id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL NOT NULL, scope TEXT NOT NULL,\n    op TEXT NOT NULL, old TEXT NOT NULL, new TEXT NOT NULL, how TEXT NOT NULL)"
+   ],
+   [
+    "table",
+    "deliver",
+    "CREATE TABLE deliver (watcher TEXT PRIMARY KEY, topic TEXT NOT NULL)"
+   ],
+   [
+    "table",
+    "device_modes",
+    "CREATE TABLE device_modes (app TEXT PRIMARY KEY, mode TEXT NOT NULL, changed REAL NOT NULL,\n    base TEXT NOT NULL DEFAULT '')"
+   ],
+   [
+    "table",
+    "notes",
+    "CREATE TABLE notes (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
+   ],
+   [
+    "table",
+    "settings",
+    "CREATE TABLE settings (scope TEXT NOT NULL, op TEXT NOT NULL, mode TEXT NOT NULL, changed REAL NOT NULL,\n    PRIMARY KEY (scope, op))"
+   ],
+   [
+    "table",
+    "sqlite_sequence",
+    "CREATE TABLE sqlite_sequence(name,seq)"
+   ],
+   [
+    "table",
+    "topics",
+    "CREATE TABLE topics (scope TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', role TEXT NOT NULL DEFAULT '',\n    seen REAL NOT NULL)"
+   ]
+  ]
+ }
+}

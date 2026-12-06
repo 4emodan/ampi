@@ -16,6 +16,10 @@ max_concurrent_runs = 2
 # A single run (one message, including long research) is stopped after this many seconds.
 run_timeout_seconds = 1800
 
+# Where the Telegram Bot API is (https:// only). Default: Telegram's. Set it for a self-hosted Bot API
+# server (larger files) or for tests against a fake; a custom CA goes in SSL_CERT_FILE.
+# telegram_api = "https://api.telegram.org"
+
 # Root-owned Claude Code settings passed to every run: blocks all reads and writes outside the
 # profile workspace (Claude's own login, the bot's config, other projects). Strongly recommended.
 claude_settings = "/home/assistant/app/deploy/claude-settings.json"

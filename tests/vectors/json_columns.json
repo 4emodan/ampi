@@ -1,0 +1,264 @@
+{
+ "python": "3.12.3",
+ "generator": "tests/vectors/gen_vectors.py",
+ "function": "json.dumps text of SQLite JSON columns (R1)",
+ "source": "see each column's writer",
+ "default_dumps": "json.dumps defaults (separators ', ' and ': ', ensure_ascii=True, insertion key order)",
+ "columns": [
+  {
+   "db": "approvals.sqlite3",
+   "table": "approvals",
+   "column": "ops",
+   "writer": "src/ampi_tools/ops.py:1326",
+   "also_written_at": [],
+   "dumps_kwargs": {},
+   "text_searched": true,
+   "searched_at": [
+    "src/ampi_tools/ops.py:1354",
+    "src/ampi_tools/ops.py:1362",
+    "src/ampi_tools/ops_attach.py:94",
+    "src/ampi_tools/server.py:1686"
+   ],
+   "search": "SQL LIKE '%\"op\": \"telegram.%' (expiry, pending count); LIKE '%\"<attach op>\"%' (file sweep); Python substring f'\"op\": \"{k}' in row['ops'] for phone./checkout.flow/checkout.submit/todoist.attach (_may_see)",
+   "note": "the list of {op, args}; the search patterns depend on `\"op\": \"` with one space after the colon"
+  },
+  {
+   "db": "approvals.sqlite3",
+   "table": "approvals",
+   "column": "grants",
+   "writer": "src/ampi_tools/ops.py:1327",
+   "also_written_at": [],
+   "dumps_kwargs": {},
+   "text_searched": false,
+   "searched_at": [],
+   "search": "",
+   "note": ""
+  },
+  {
+   "db": "approvals.sqlite3",
+   "table": "approvals",
+   "column": "choices",
+   "writer": "src/ampi_tools/ops.py:1327",
+   "also_written_at": [],
+   "dumps_kwargs": {},
+   "text_searched": false,
+   "searched_at": [],
+   "search": "",
+   "note": ""
+  },
+  {
+   "db": "approvals.sqlite3",
+   "table": "approvals",
+   "column": "confirm_keys",
+   "writer": "src/ampi_tools/ops.py:1328",
+   "also_written_at": [],
+   "dumps_kwargs": {},
+   "text_searched": false,
+   "searched_at": [],
+   "search": "",
+   "note": ""
+  },
+  {
+   "db": "approvals.sqlite3",
+   "table": "approvals",
+   "column": "meta",
+   "writer": "src/ampi_tools/ops.py:1329",
+   "also_written_at": [
+    "src/ampi_tools/server.py:830"
+   ],
+   "dumps_kwargs": {},
+   "text_searched": false,
+   "searched_at": [],
+   "search": "",
+   "note": "read with json.loads; kind='watch.action' rows are matched through meta['watcher'] in Python after loading"
+  },
+  {
+   "db": "approvals.sqlite3",
+   "table": "approvals",
+   "column": "card",
+   "writer": "src/ampi_tools/ops.py:1329",
+   "also_written_at": [],
+   "dumps_kwargs": {},
+   "text_searched": false,
+   "searched_at": [],
+   "search": "",
+   "note": ""
+  },
+  {
+   "db": "watch.sqlite3",
+   "table": "snapshots",
+   "column": "files",
+   "writer": "src/ampi_tools/keeper.py:210",
+   "also_written_at": [],
+   "dumps_kwargs": {},
+   "text_searched": false,
+   "searched_at": [],
+   "search": "",
+   "note": "{path: base64}; the snapshot is re-hashed after loading, the text itself is never compared"
+  },
+  {
+   "db": "watch.sqlite3",
+   "table": "proposals",
+   "column": "manifest",
+   "writer": "src/ampi_tools/keeper.py:214",
+   "also_written_at": [],
+   "dumps_kwargs": {},
+   "text_searched": false,
+   "searched_at": [],
+   "search": "",
+   "note": "copied byte for byte into watchers.manifest on activation (keeper.py:250)"
+  },
+  {
+   "db": "watch.sqlite3",
+   "table": "watchers",
+   "column": "manifest",
+   "writer": "src/ampi_tools/keeper.py:250",
+   "also_written_at": [],
+   "dumps_kwargs": {},
+   "text_searched": false,
+   "searched_at": [],
+   "search": "",
+   "note": "text of proposals.manifest, not re-dumped"
+  },
+  {
+   "db": "watch.sqlite3",
+   "table": "grants",
+   "column": "route",
+   "writer": "src/ampi_tools/keeper.py:258",
+   "also_written_at": [
+    "src/ampi_tools/keeper.py:310"
+   ],
+   "dumps_kwargs": {},
+   "text_searched": false,
+   "searched_at": [],
+   "search": "",
+   "note": "loaded and compared as a value (route_fits), never as text"
+  },
+  {
+   "db": "watch.sqlite3",
+   "table": "grants",
+   "column": "limits",
+   "writer": "src/ampi_tools/keeper.py:259",
+   "also_written_at": [],
+   "dumps_kwargs": {},
+   "text_searched": false,
+   "searched_at": [],
+   "search": "",
+   "note": "NULL, or json.dumps(null) when a grant has no limits"
+  },
+  {
+   "db": "watch.sqlite3",
+   "table": "audit",
+   "column": "detail",
+   "writer": "src/ampi_tools/keeper.py:328",
+   "also_written_at": [],
+   "dumps_kwargs": {
+    "ensure_ascii": false
+   },
+   "text_searched": false,
+   "searched_at": [],
+   "search": "",
+   "note": ""
+  },
+  {
+   "db": "bridge.sqlite3",
+   "table": "conversations",
+   "column": "skills",
+   "writer": "src/assistant_bridge/store.py:188",
+   "also_written_at": [],
+   "dumps_kwargs": {},
+   "text_searched": false,
+   "searched_at": [],
+   "search": "",
+   "note": ""
+  },
+  {
+   "db": "bridge.sqlite3",
+   "table": "watch_state",
+   "column": "state",
+   "writer": "src/assistant_bridge/store.py:284",
+   "also_written_at": [],
+   "dumps_kwargs": {},
+   "text_searched": false,
+   "searched_at": [],
+   "search": "",
+   "note": ""
+  },
+  {
+   "db": "bridge.sqlite3",
+   "table": "wt_triggers",
+   "column": "state",
+   "writer": "src/assistant_bridge/watch/db.py:75",
+   "also_written_at": [],
+   "dumps_kwargs": {},
+   "text_searched": false,
+   "searched_at": [],
+   "search": "",
+   "note": ""
+  },
+  {
+   "db": "bridge.sqlite3",
+   "table": "wt_items",
+   "column": "item",
+   "writer": "src/assistant_bridge/watch/db.py:93",
+   "also_written_at": [
+    "src/assistant_bridge/watch/db.py:142"
+   ],
+   "dumps_kwargs": {
+    "ensure_ascii": false
+   },
+   "text_searched": false,
+   "searched_at": [],
+   "search": "",
+   "note": ""
+  },
+  {
+   "db": "bridge.sqlite3",
+   "table": "wt_parked",
+   "column": "ctx",
+   "writer": "src/assistant_bridge/watch/db.py:217",
+   "also_written_at": [],
+   "dumps_kwargs": {
+    "ensure_ascii": false
+   },
+   "text_searched": false,
+   "searched_at": [],
+   "search": "",
+   "note": ""
+  },
+  {
+   "db": "permissions.sqlite3",
+   "table": "notes",
+   "column": "value",
+   "writer": "src/ampi_tools/permissions.py:237",
+   "also_written_at": [],
+   "dumps_kwargs": {},
+   "text_searched": false,
+   "searched_at": [],
+   "search": "",
+   "note": ""
+  },
+  {
+   "db": "telegram.sqlite3",
+   "table": "writes",
+   "column": "message_ids",
+   "writer": "src/ampi_tools/ops_telegram.py:293",
+   "also_written_at": [],
+   "dumps_kwargs": {},
+   "text_searched": false,
+   "searched_at": [],
+   "search": "",
+   "note": ""
+  }
+ ],
+ "not_json_like": [
+  {
+   "at": "src/ampi_tools/ops.py:1360",
+   "what": "kind NOT LIKE 'watch.%' (approvals.kind, plain text)"
+  },
+  {
+   "at": "src/ampi_tools/permissions.py:219",
+   "what": "scope LIKE 'topic:%' (settings.scope, plain text)"
+  }
+ ]
+}

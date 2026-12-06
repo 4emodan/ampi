@@ -9,6 +9,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import timezone, tzinfo
 from pathlib import Path
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 DEFAULT_ALLOWED_TOOLS = ("Read", "Glob", "Grep", "Edit", "Write", "WebSearch", "WebFetch")
@@ -108,6 +109,23 @@ class Config:
     # Root-owned Claude Code settings passed to every run (deploy/claude-settings.json: blocks reads and
     # writes outside the workspace). None = not passed.
     claude_settings: Path | None = None
+    # Where the Bot API lives: a test seam (the contract tests' fake) and a self-hosted Bot API server. https only.
+    telegram_api: str = "https://api.telegram.org"
+
+
+def _telegram_api(raw: object) -> str:
+    if raw is None:
+        return Config.telegram_api
+    if not isinstance(raw, str) or not raw.startswith("https://"):
+        raise ConfigError("telegram_api must be an https:// URL")
+    try:
+        parts = urlsplit(raw)
+        parts.port  # noqa: B018 - raises ValueError on a bad port
+    except ValueError:
+        raise ConfigError("telegram_api is not a valid URL") from None
+    if not parts.hostname or parts.username is not None or parts.query or parts.fragment or re.search(r"\s", raw):
+        raise ConfigError("telegram_api must be https://HOST[:PORT][/PATH], without credentials, query or spaces")
+    return raw
 
 
 def _str_list(value: object, field: str) -> tuple[str, ...]:
@@ -345,4 +363,5 @@ def load_config(path: str | os.PathLike[str], environ: Mapping[str, str] | None 
         profiles=tuple(profiles),
         tools=tools,
         claude_settings=_settings_path(raw.get("claude_settings"), resolve),
+        telegram_api=_telegram_api(raw.get("telegram_api")),
     )

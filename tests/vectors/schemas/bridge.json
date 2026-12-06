@@ -1,0 +1,1500 @@
+{
+ "python": "3.12.3",
+ "generator": "tests/vectors/gen_vectors.py",
+ "database": "bridge.sqlite3",
+ "owner": "assistant_bridge (Store and WatchDB open the same file, db_path in the bridge config, default data/bridge.sqlite3)",
+ "created_by": "today's constructor on an empty folder",
+ "structure": {
+  "user_version": 0,
+  "journal_mode": "delete",
+  "uses_sqlite_sequence": true,
+  "tables": {
+   "conversations": {
+    "columns": [
+     {
+      "cid": 0,
+      "name": "profile",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 1,
+      "hidden": 0
+     },
+     {
+      "cid": 1,
+      "name": "chat_id",
+      "type": "INTEGER",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 2,
+      "hidden": 0
+     },
+     {
+      "cid": 2,
+      "name": "thread_id",
+      "type": "INTEGER",
+      "notnull": 1,
+      "dflt_value": "0",
+      "pk": 3,
+      "hidden": 0
+     },
+     {
+      "cid": 3,
+      "name": "session_id",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 4,
+      "name": "started",
+      "type": "INTEGER",
+      "notnull": 1,
+      "dflt_value": "0",
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 5,
+      "name": "title",
+      "type": "TEXT",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 6,
+      "name": "model",
+      "type": "TEXT",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 7,
+      "name": "created_at",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 8,
+      "name": "updated_at",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 9,
+      "name": "social",
+      "type": "INTEGER",
+      "notnull": 1,
+      "dflt_value": "0",
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 10,
+      "name": "skills",
+      "type": "TEXT",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     }
+    ],
+    "indexes": [
+     {
+      "name": "sqlite_autoindex_conversations_1",
+      "unique": true,
+      "origin": "pk",
+      "partial": false,
+      "where": null,
+      "columns": [
+       {
+        "seqno": 0,
+        "cid": 0,
+        "name": "profile",
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 1
+       },
+       {
+        "seqno": 1,
+        "cid": 1,
+        "name": "chat_id",
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 1
+       },
+       {
+        "seqno": 2,
+        "cid": 2,
+        "name": "thread_id",
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 1
+       },
+       {
+        "seqno": 3,
+        "cid": -1,
+        "name": null,
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 0
+       }
+      ]
+     }
+    ],
+    "foreign_keys": [],
+    "autoincrement": false,
+    "without_rowid": false
+   },
+   "offsets": {
+    "columns": [
+     {
+      "cid": 0,
+      "name": "profile",
+      "type": "TEXT",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 1,
+      "hidden": 0
+     },
+     {
+      "cid": 1,
+      "name": "next_update_id",
+      "type": "INTEGER",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     }
+    ],
+    "indexes": [
+     {
+      "name": "sqlite_autoindex_offsets_1",
+      "unique": true,
+      "origin": "pk",
+      "partial": false,
+      "where": null,
+      "columns": [
+       {
+        "seqno": 0,
+        "cid": 0,
+        "name": "profile",
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 1
+       },
+       {
+        "seqno": 1,
+        "cid": -1,
+        "name": null,
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 0
+       }
+      ]
+     }
+    ],
+    "foreign_keys": [],
+    "autoincrement": false,
+    "without_rowid": false
+   },
+   "owner_messages": {
+    "columns": [
+     {
+      "cid": 0,
+      "name": "profile",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 1,
+      "hidden": 0
+     },
+     {
+      "cid": 1,
+      "name": "chat_id",
+      "type": "INTEGER",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 2,
+      "hidden": 0
+     },
+     {
+      "cid": 2,
+      "name": "thread_id",
+      "type": "INTEGER",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 3,
+      "name": "message_id",
+      "type": "INTEGER",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 3,
+      "hidden": 0
+     }
+    ],
+    "indexes": [
+     {
+      "name": "sqlite_autoindex_owner_messages_1",
+      "unique": true,
+      "origin": "pk",
+      "partial": false,
+      "where": null,
+      "columns": [
+       {
+        "seqno": 0,
+        "cid": 0,
+        "name": "profile",
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 1
+       },
+       {
+        "seqno": 1,
+        "cid": 1,
+        "name": "chat_id",
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 1
+       },
+       {
+        "seqno": 2,
+        "cid": 3,
+        "name": "message_id",
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 1
+       },
+       {
+        "seqno": 3,
+        "cid": -1,
+        "name": null,
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 0
+       }
+      ]
+     }
+    ],
+    "foreign_keys": [],
+    "autoincrement": false,
+    "without_rowid": false
+   },
+   "runs": {
+    "columns": [
+     {
+      "cid": 0,
+      "name": "id",
+      "type": "INTEGER",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 1,
+      "hidden": 0
+     },
+     {
+      "cid": 1,
+      "name": "profile",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 2,
+      "name": "chat_id",
+      "type": "INTEGER",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 3,
+      "name": "thread_id",
+      "type": "INTEGER",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 4,
+      "name": "session_id",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 5,
+      "name": "started_at",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 6,
+      "name": "finished_at",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 7,
+      "name": "ok",
+      "type": "INTEGER",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 8,
+      "name": "cost_usd",
+      "type": "REAL",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 9,
+      "name": "duration_ms",
+      "type": "INTEGER",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 10,
+      "name": "error",
+      "type": "TEXT",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 11,
+      "name": "prompt_preview",
+      "type": "TEXT",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     }
+    ],
+    "indexes": [],
+    "foreign_keys": [],
+    "autoincrement": true,
+    "without_rowid": false
+   },
+   "settings": {
+    "columns": [
+     {
+      "cid": 0,
+      "name": "profile",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 1,
+      "hidden": 0
+     },
+     {
+      "cid": 1,
+      "name": "key",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 2,
+      "hidden": 0
+     },
+     {
+      "cid": 2,
+      "name": "value",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     }
+    ],
+    "indexes": [
+     {
+      "name": "sqlite_autoindex_settings_1",
+      "unique": true,
+      "origin": "pk",
+      "partial": false,
+      "where": null,
+      "columns": [
+       {
+        "seqno": 0,
+        "cid": 0,
+        "name": "profile",
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 1
+       },
+       {
+        "seqno": 1,
+        "cid": 1,
+        "name": "key",
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 1
+       },
+       {
+        "seqno": 2,
+        "cid": -1,
+        "name": null,
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 0
+       }
+      ]
+     }
+    ],
+    "foreign_keys": [],
+    "autoincrement": false,
+    "without_rowid": false
+   },
+   "social_messages": {
+    "columns": [
+     {
+      "cid": 0,
+      "name": "chat_id",
+      "type": "INTEGER",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 1,
+      "hidden": 0
+     },
+     {
+      "cid": 1,
+      "name": "message_id",
+      "type": "INTEGER",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 2,
+      "hidden": 0
+     }
+    ],
+    "indexes": [
+     {
+      "name": "sqlite_autoindex_social_messages_1",
+      "unique": true,
+      "origin": "pk",
+      "partial": false,
+      "where": null,
+      "columns": [
+       {
+        "seqno": 0,
+        "cid": 0,
+        "name": "chat_id",
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 1
+       },
+       {
+        "seqno": 1,
+        "cid": 1,
+        "name": "message_id",
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 1
+       },
+       {
+        "seqno": 2,
+        "cid": -1,
+        "name": null,
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 0
+       }
+      ]
+     }
+    ],
+    "foreign_keys": [],
+    "autoincrement": false,
+    "without_rowid": false
+   },
+   "social_texts": {
+    "columns": [
+     {
+      "cid": 0,
+      "name": "hash",
+      "type": "TEXT",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 1,
+      "hidden": 0
+     }
+    ],
+    "indexes": [
+     {
+      "name": "sqlite_autoindex_social_texts_1",
+      "unique": true,
+      "origin": "pk",
+      "partial": false,
+      "where": null,
+      "columns": [
+       {
+        "seqno": 0,
+        "cid": 0,
+        "name": "hash",
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 1
+       },
+       {
+        "seqno": 1,
+        "cid": -1,
+        "name": null,
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 0
+       }
+      ]
+     }
+    ],
+    "foreign_keys": [],
+    "autoincrement": false,
+    "without_rowid": false
+   },
+   "watch_state": {
+    "columns": [
+     {
+      "cid": 0,
+      "name": "profile",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 1,
+      "hidden": 0
+     },
+     {
+      "cid": 1,
+      "name": "name",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 2,
+      "hidden": 0
+     },
+     {
+      "cid": 2,
+      "name": "state",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     }
+    ],
+    "indexes": [
+     {
+      "name": "sqlite_autoindex_watch_state_1",
+      "unique": true,
+      "origin": "pk",
+      "partial": false,
+      "where": null,
+      "columns": [
+       {
+        "seqno": 0,
+        "cid": 0,
+        "name": "profile",
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 1
+       },
+       {
+        "seqno": 1,
+        "cid": 1,
+        "name": "name",
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 1
+       },
+       {
+        "seqno": 2,
+        "cid": -1,
+        "name": null,
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 0
+       }
+      ]
+     }
+    ],
+    "foreign_keys": [],
+    "autoincrement": false,
+    "without_rowid": false
+   },
+   "wt_builders": {
+    "columns": [
+     {
+      "cid": 0,
+      "name": "profile",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 1,
+      "hidden": 0
+     },
+     {
+      "cid": 1,
+      "name": "name",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 2,
+      "hidden": 0
+     },
+     {
+      "cid": 2,
+      "name": "session_id",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 3,
+      "name": "started",
+      "type": "INTEGER",
+      "notnull": 1,
+      "dflt_value": "0",
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 4,
+      "name": "request",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 5,
+      "name": "requester",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 6,
+      "name": "chat_id",
+      "type": "INTEGER",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 7,
+      "name": "thread_id",
+      "type": "INTEGER",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 8,
+      "name": "created",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     }
+    ],
+    "indexes": [
+     {
+      "name": "sqlite_autoindex_wt_builders_1",
+      "unique": true,
+      "origin": "pk",
+      "partial": false,
+      "where": null,
+      "columns": [
+       {
+        "seqno": 0,
+        "cid": 0,
+        "name": "profile",
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 1
+       },
+       {
+        "seqno": 1,
+        "cid": 1,
+        "name": "name",
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 1
+       },
+       {
+        "seqno": 2,
+        "cid": -1,
+        "name": null,
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 0
+       }
+      ]
+     }
+    ],
+    "foreign_keys": [],
+    "autoincrement": false,
+    "without_rowid": false
+   },
+   "wt_items": {
+    "columns": [
+     {
+      "cid": 0,
+      "name": "id",
+      "type": "INTEGER",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 1,
+      "hidden": 0
+     },
+     {
+      "cid": 1,
+      "name": "profile",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 2,
+      "name": "name",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 3,
+      "name": "ident",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 4,
+      "name": "trigger",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 5,
+      "name": "item",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 6,
+      "name": "status",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 7,
+      "name": "created",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 8,
+      "name": "expires",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 9,
+      "name": "attempts",
+      "type": "INTEGER",
+      "notnull": 1,
+      "dflt_value": "0",
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 10,
+      "name": "not_before",
+      "type": "TEXT",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 11,
+      "name": "run_id",
+      "type": "TEXT",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     }
+    ],
+    "indexes": [
+     {
+      "name": "wt_items_queue",
+      "unique": false,
+      "origin": "c",
+      "partial": false,
+      "where": null,
+      "columns": [
+       {
+        "seqno": 0,
+        "cid": 1,
+        "name": "profile",
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 1
+       },
+       {
+        "seqno": 1,
+        "cid": 2,
+        "name": "name",
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 1
+       },
+       {
+        "seqno": 2,
+        "cid": 6,
+        "name": "status",
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 1
+       },
+       {
+        "seqno": 3,
+        "cid": -1,
+        "name": null,
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 0
+       }
+      ]
+     }
+    ],
+    "foreign_keys": [],
+    "autoincrement": true,
+    "without_rowid": false
+   },
+   "wt_parked": {
+    "columns": [
+     {
+      "cid": 0,
+      "name": "run_id",
+      "type": "TEXT",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 1,
+      "hidden": 0
+     },
+     {
+      "cid": 1,
+      "name": "profile",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 2,
+      "name": "name",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 3,
+      "name": "step",
+      "type": "INTEGER",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 4,
+      "name": "approval",
+      "type": "INTEGER",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 5,
+      "name": "ctx",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 6,
+      "name": "until",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     }
+    ],
+    "indexes": [
+     {
+      "name": "sqlite_autoindex_wt_parked_1",
+      "unique": true,
+      "origin": "pk",
+      "partial": false,
+      "where": null,
+      "columns": [
+       {
+        "seqno": 0,
+        "cid": 0,
+        "name": "run_id",
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 1
+       },
+       {
+        "seqno": 1,
+        "cid": -1,
+        "name": null,
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 0
+       }
+      ]
+     }
+    ],
+    "foreign_keys": [],
+    "autoincrement": false,
+    "without_rowid": false
+   },
+   "wt_runs": {
+    "columns": [
+     {
+      "cid": 0,
+      "name": "id",
+      "type": "TEXT",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 1,
+      "hidden": 0
+     },
+     {
+      "cid": 1,
+      "name": "profile",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 2,
+      "name": "name",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 3,
+      "name": "hash",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 4,
+      "name": "item_id",
+      "type": "INTEGER",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 5,
+      "name": "trigger",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 6,
+      "name": "started",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 7,
+      "name": "ended",
+      "type": "TEXT",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 8,
+      "name": "status",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 9,
+      "name": "steps_done",
+      "type": "INTEGER",
+      "notnull": 0,
+      "dflt_value": "0",
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 10,
+      "name": "llm_calls",
+      "type": "INTEGER",
+      "notnull": 0,
+      "dflt_value": "0",
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 11,
+      "name": "actions",
+      "type": "INTEGER",
+      "notnull": 0,
+      "dflt_value": "0",
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 12,
+      "name": "error",
+      "type": "TEXT",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 13,
+      "name": "summary",
+      "type": "TEXT",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 14,
+      "name": "test",
+      "type": "INTEGER",
+      "notnull": 0,
+      "dflt_value": "0",
+      "pk": 0,
+      "hidden": 0
+     }
+    ],
+    "indexes": [
+     {
+      "name": "sqlite_autoindex_wt_runs_1",
+      "unique": true,
+      "origin": "pk",
+      "partial": false,
+      "where": null,
+      "columns": [
+       {
+        "seqno": 0,
+        "cid": 0,
+        "name": "id",
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 1
+       },
+       {
+        "seqno": 1,
+        "cid": -1,
+        "name": null,
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 0
+       }
+      ]
+     },
+     {
+      "name": "wt_runs_by_watcher",
+      "unique": false,
+      "origin": "c",
+      "partial": false,
+      "where": null,
+      "columns": [
+       {
+        "seqno": 0,
+        "cid": 1,
+        "name": "profile",
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 1
+       },
+       {
+        "seqno": 1,
+        "cid": 2,
+        "name": "name",
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 1
+       },
+       {
+        "seqno": 2,
+        "cid": 6,
+        "name": "started",
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 1
+       },
+       {
+        "seqno": 3,
+        "cid": -1,
+        "name": null,
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 0
+       }
+      ]
+     }
+    ],
+    "foreign_keys": [],
+    "autoincrement": false,
+    "without_rowid": false
+   },
+   "wt_triggers": {
+    "columns": [
+     {
+      "cid": 0,
+      "name": "profile",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 1,
+      "hidden": 0
+     },
+     {
+      "cid": 1,
+      "name": "name",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 2,
+      "hidden": 0
+     },
+     {
+      "cid": 2,
+      "name": "ident",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 3,
+      "hidden": 0
+     },
+     {
+      "cid": 3,
+      "name": "state",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 4,
+      "name": "updated",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     }
+    ],
+    "indexes": [
+     {
+      "name": "sqlite_autoindex_wt_triggers_1",
+      "unique": true,
+      "origin": "pk",
+      "partial": false,
+      "where": null,
+      "columns": [
+       {
+        "seqno": 0,
+        "cid": 0,
+        "name": "profile",
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 1
+       },
+       {
+        "seqno": 1,
+        "cid": 1,
+        "name": "name",
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 1
+       },
+       {
+        "seqno": 2,
+        "cid": 2,
+        "name": "ident",
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 1
+       },
+       {
+        "seqno": 3,
+        "cid": -1,
+        "name": null,
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 0
+       }
+      ]
+     }
+    ],
+    "foreign_keys": [],
+    "autoincrement": false,
+    "without_rowid": false
+   }
+  }
+ },
+ "connection": {
+  "Store": {
+   "synchronous": 2,
+   "foreign_keys": 0,
+   "busy_timeout_ms": 5000,
+   "isolation_level": ""
+  },
+  "WatchDB": {
+   "synchronous": 2,
+   "foreign_keys": 0,
+   "busy_timeout_ms": 5000,
+   "isolation_level": ""
+  }
+ },
+ "documented_facts": [
+  "no WAL: the default rollback journal (journal_mode delete)",
+  "foreign keys are not used and PRAGMA foreign_keys stays off",
+  "flows: `PRAGMA synchronous=FULL` is set on the connection, not a property of the file; the other databases use the SQLite default (also FULL, 2); a port must keep FULL on flows",
+  "bridge timestamps are ISO-8601 UTC text `YYYY-MM-DDTHH:MM:SS+00:00`; the tools daemon's are REAL epoch seconds"
+ ],
+ "info": {
+  "sqlite_master": [
+   [
+    "index",
+    "sqlite_autoindex_conversations_1",
+    null
+   ],
+   [
+    "index",
+    "sqlite_autoindex_offsets_1",
+    null
+   ],
+   [
+    "index",
+    "sqlite_autoindex_owner_messages_1",
+    null
+   ],
+   [
+    "index",
+    "sqlite_autoindex_settings_1",
+    null
+   ],
+   [
+    "index",
+    "sqlite_autoindex_social_messages_1",
+    null
+   ],
+   [
+    "index",
+    "sqlite_autoindex_social_texts_1",
+    null
+   ],
+   [
+    "index",
+    "sqlite_autoindex_watch_state_1",
+    null
+   ],
+   [
+    "index",
+    "sqlite_autoindex_wt_builders_1",
+    null
+   ],
+   [
+    "index",
+    "sqlite_autoindex_wt_parked_1",
+    null
+   ],
+   [
+    "index",
+    "sqlite_autoindex_wt_runs_1",
+    null
+   ],
+   [
+    "index",
+    "sqlite_autoindex_wt_triggers_1",
+    null
+   ],
+   [
+    "index",
+    "wt_items_queue",
+    "CREATE INDEX wt_items_queue ON wt_items (profile, name, status)"
+   ],
+   [
+    "index",
+    "wt_runs_by_watcher",
+    "CREATE INDEX wt_runs_by_watcher ON wt_runs (profile, name, started)"
+   ],
+   [
+    "table",
+    "conversations",
+    "CREATE TABLE conversations (\n    profile    TEXT    NOT NULL,\n    chat_id    INTEGER NOT NULL,\n    thread_id  INTEGER NOT NULL DEFAULT 0,\n    session_id TEXT    NOT NULL,\n    started    INTEGER NOT NULL DEFAULT 0,\n    title      TEXT,\n    model      TEXT,\n    created_at TEXT    NOT NULL,\n    updated_at TEXT    NOT NULL, social INTEGER NOT NULL DEFAULT 0, skills TEXT,\n    PRIMARY KEY (profile, chat_id, thread_id)\n)"
+   ],
+   [
+    "table",
+    "offsets",
+    "CREATE TABLE offsets (\n    profile TEXT PRIMARY KEY,\n    next_update_id INTEGER NOT NULL\n)"
+   ],
+   [
+    "table",
+    "owner_messages",
+    "CREATE TABLE owner_messages (\n    profile    TEXT    NOT NULL,\n    chat_id    INTEGER NOT NULL,\n    thread_id  INTEGER NOT NULL,\n    message_id INTEGER NOT NULL,\n    PRIMARY KEY (profile, chat_id, message_id)\n)"
+   ],
+   [
+    "table",
+    "runs",
+    "CREATE TABLE runs (\n    id             INTEGER PRIMARY KEY AUTOINCREMENT,\n    profile        TEXT    NOT NULL,\n    chat_id        INTEGER NOT NULL,\n    thread_id      INTEGER NOT NULL,\n    session_id     TEXT    NOT NULL,\n    started_at     TEXT    NOT NULL,\n    finished_at    TEXT    NOT NULL,\n    ok             INTEGER NOT NULL,\n    cost_usd       REAL,\n    duration_ms    INTEGER,\n    error          TEXT,\n    prompt_preview TEXT\n)"
+   ],
+   [
+    "table",
+    "settings",
+    "CREATE TABLE settings (\n    profile TEXT NOT NULL,\n    key     TEXT NOT NULL,\n    value   TEXT NOT NULL,\n    PRIMARY KEY (profile, key)\n)"
+   ],
+   [
+    "table",
+    "social_messages",
+    "CREATE TABLE social_messages (\n    chat_id    INTEGER NOT NULL,\n    message_id INTEGER NOT NULL,\n    PRIMARY KEY (chat_id, message_id)\n)"
+   ],
+   [
+    "table",
+    "social_texts",
+    "CREATE TABLE social_texts (hash TEXT PRIMARY KEY)"
+   ],
+   [
+    "table",
+    "sqlite_sequence",
+    "CREATE TABLE sqlite_sequence(name,seq)"
+   ],
+   [
+    "table",
+    "watch_state",
+    "CREATE TABLE watch_state (\n    profile TEXT NOT NULL,\n    name    TEXT NOT NULL,\n    state   TEXT NOT NULL,\n    PRIMARY KEY (profile, name)\n)"
+   ],
+   [
+    "table",
+    "wt_builders",
+    "CREATE TABLE wt_builders (\n    profile TEXT NOT NULL, name TEXT NOT NULL, session_id TEXT NOT NULL, started INTEGER NOT NULL DEFAULT 0,\n    request TEXT NOT NULL, requester TEXT NOT NULL, chat_id INTEGER NOT NULL, thread_id INTEGER NOT NULL,\n    created TEXT NOT NULL, PRIMARY KEY (profile, name)\n)"
+   ],
+   [
+    "table",
+    "wt_items",
+    "CREATE TABLE wt_items (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    profile TEXT NOT NULL, name TEXT NOT NULL, ident TEXT NOT NULL, trigger TEXT NOT NULL,\n    item TEXT NOT NULL, status TEXT NOT NULL, created TEXT NOT NULL, expires TEXT NOT NULL,\n    attempts INTEGER NOT NULL DEFAULT 0, not_before TEXT, run_id TEXT\n)"
+   ],
+   [
+    "table",
+    "wt_parked",
+    "CREATE TABLE wt_parked (\n    run_id TEXT PRIMARY KEY, profile TEXT NOT NULL, name TEXT NOT NULL, step INTEGER NOT NULL,\n    approval INTEGER NOT NULL, ctx TEXT NOT NULL, until TEXT NOT NULL\n)"
+   ],
+   [
+    "table",
+    "wt_runs",
+    "CREATE TABLE wt_runs (\n    id TEXT PRIMARY KEY, profile TEXT NOT NULL, name TEXT NOT NULL, hash TEXT NOT NULL, item_id INTEGER,\n    trigger TEXT NOT NULL, started TEXT NOT NULL, ended TEXT, status TEXT NOT NULL, steps_done INTEGER DEFAULT 0,\n    llm_calls INTEGER DEFAULT 0, actions INTEGER DEFAULT 0, error TEXT, summary TEXT, test INTEGER DEFAULT 0\n)"
+   ],
+   [
+    "table",
+    "wt_triggers",
+    "CREATE TABLE wt_triggers (\n    profile TEXT NOT NULL, name TEXT NOT NULL, ident TEXT NOT NULL, state TEXT NOT NULL, updated TEXT NOT NULL,\n    PRIMARY KEY (profile, name, ident)\n)"
+   ]
+  ]
+ }
+}

@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+"""Fake adb for the contract tests: one phone, the subset ampi-adb uses (mirrors FakeAdb in tests/test_adopt.py).
+
+State is a JSON file named by AMPI_CT_ADB_STATE (read and rewritten on every call); every call's argv is appended as a
+JSON line to AMPI_CT_ADB_LOG (default: the state file's name plus ".log"). A fresh phone, all keys optional:
+
+    {"serial": "28A1XY0042", "state": "device", "model": "Pixel 6", "maker": "Google", "release": "16", "sdk": 36,
+     "patch": "2026-10-05", "accounts": 0, "owner": "", "installed": false, "installed_sha": "", "hands": "",
+     "forwards": [], "refuse_owner": ""}
+
+owner is the device owner's package ("" none); refuse_owner is the text `dpm set-device-owner` fails with.
+"""
+
+import hashlib
+import json
+import os
+import sys
+
+PACKAGE = "app.ampi.device"
+ADMIN = "app.ampi.device/.Admin"
+APK_PATH = "/data/app/~~Bm==/app.ampi.device-OD==/base.apk"
+DEFAULTS = {"serial": "28A1XY0042", "state": "device", "model": "Pixel 6", "maker": "Google", "release": "16", "sdk": 36,
+            "patch": "2026-10-05", "accounts": 0, "owner": "", "installed": False, "installed_sha": "", "hands": "",
+            "forwards": [], "refuse_owner": ""}
+
+state_path = os.environ.get("AMPI_CT_ADB_STATE", "")
+log_path = os.environ.get("AMPI_CT_ADB_LOG") or (state_path + ".log" if state_path else "")
+argv = sys.argv[1:]
+
+
+def load() -> dict:
+    try:
+        with open(state_path, encoding="utf-8") as f:
+            return {**DEFAULTS, **json.load(f)}
+    except (OSError, ValueError):
+        print("fake adb: AMPI_CT_ADB_STATE is not a readable JSON file", file=sys.stderr)
+        sys.exit(1)
+
+
+def save(st: dict) -> None:
+    tmp = state_path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(st, f)
+    os.replace(tmp, state_path)
+
+
+def out(text: str, code: int = 0) -> None:
+    sys.stdout.write(text)
+    sys.exit(code)
+
+
+if log_path:
+    with open(log_path, "a", encoding="utf-8") as f:
+        f.write(json.dumps({"argv": argv}) + "\n")
+
+st = load()
+serial = None
+args = list(argv)
+if args[:1] == ["-s"]:
+    serial, args = args[1], args[2:]
+
+if args[:2] == ["devices", "-l"]:
+    out("List of devices attached\n"
+        f"{st['serial']}  {st['state']} usb:1-1 product:oriole model:{st['model'].replace(' ', '_')} device:oriole "
+        "transport_id:3\n")
+if args == ["forward", "--list"]:
+    out("".join(f"{st['serial']} {a} {b}\n" for a, b in st["forwards"]))
+if serial != st["serial"]:
+    out(f"error: device '{serial}' not found\n", 1)
+
+if args[:1] == ["install"]:
+    try:
+        with open(args[-1], "rb") as f:
+            st["installed_sha"] = hashlib.sha256(f.read()).hexdigest()
+    except OSError:
+        out("adb: failed to stat " + args[-1] + "\n", 1)
+    st["installed"] = True
+    save(st)
+    out("Performing Streamed Install\nSuccess\n")
+if args[:1] == ["forward"] and len(args) == 3:
+    st["forwards"] = [f for f in st["forwards"] if f[0] != args[1]] + [[args[1], args[2]]]
+    save(st)
+    out("")
+if args[:1] == ["shell"] and len(args) >= 2:
+    cmd = " ".join(args[1:])
+    if cmd.startswith("getprop"):
+        out(f"{st['maker']}\n{st['model']}\n{st['release']}\n{st['sdk']}\n{st['patch']}\n")
+    if cmd == "dumpsys account":
+        out(f"User UserInfo{{0:Owner:4c13}}:\n  Accounts: {st['accounts']}\n")
+    if cmd == "dumpsys device_policy":
+        out(f"  Device Owner: \n    admin=ComponentInfo{{{st['owner']}/{st['owner']}.Admin}}\n" if st["owner"]
+            else "Current Device Policy Manager state:\n")
+    if cmd == f"pm path {PACKAGE}":
+        out(f"package:{APK_PATH}\n" if st["installed"] else "")
+    if cmd == f"sha256sum {APK_PATH}":
+        out(f"{st['installed_sha']}  {APK_PATH}\n")
+    if cmd == f"dpm set-device-owner {ADMIN}":
+        if st["refuse_owner"]:
+            out(st["refuse_owner"], 255)
+        st["owner"] = PACKAGE
+        save(st)
+        out("Success: Device owner set to package app.ampi.device\n")
+    if cmd.startswith("settings put secure enabled_accessibility_services "):
+        st["hands"] = cmd.rsplit(" ", 1)[1]
+        save(st)
+        out("")
+    if cmd == "settings put secure accessibility_enabled 1":
+        out("")
+    if cmd == "settings get secure enabled_accessibility_services":
+        out(st["hands"] + "\n")
+print("fake adb: unsupported: " + " ".join(argv), file=sys.stderr)
+sys.exit(1)

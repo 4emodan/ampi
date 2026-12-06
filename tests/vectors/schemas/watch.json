@@ -1,0 +1,888 @@
+{
+ "python": "3.12.3",
+ "generator": "tests/vectors/gen_vectors.py",
+ "database": "watch.sqlite3",
+ "owner": "ampi-tools daemon (keeper.py Keeper)",
+ "created_by": "today's constructor on an empty folder",
+ "structure": {
+  "user_version": 0,
+  "journal_mode": "delete",
+  "uses_sqlite_sequence": true,
+  "tables": {
+   "audit": {
+    "columns": [
+     {
+      "cid": 0,
+      "name": "id",
+      "type": "INTEGER",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 1,
+      "hidden": 0
+     },
+     {
+      "cid": 1,
+      "name": "profile",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 2,
+      "name": "name",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 3,
+      "name": "hash",
+      "type": "TEXT",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 4,
+      "name": "run",
+      "type": "TEXT",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 5,
+      "name": "step",
+      "type": "TEXT",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 6,
+      "name": "op",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 7,
+      "name": "args_summary",
+      "type": "TEXT",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 8,
+      "name": "idem_key",
+      "type": "TEXT",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 9,
+      "name": "status",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 10,
+      "name": "approval_id",
+      "type": "INTEGER",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 11,
+      "name": "result",
+      "type": "TEXT",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 12,
+      "name": "at",
+      "type": "REAL",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 13,
+      "name": "amount",
+      "type": "TEXT",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 14,
+      "name": "items",
+      "type": "INTEGER",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 15,
+      "name": "detail",
+      "type": "TEXT",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 16,
+      "name": "reported",
+      "type": "INTEGER",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     }
+    ],
+    "indexes": [
+     {
+      "name": "sqlite_autoindex_audit_1",
+      "unique": true,
+      "origin": "u",
+      "partial": false,
+      "where": null,
+      "columns": [
+       {
+        "seqno": 0,
+        "cid": 8,
+        "name": "idem_key",
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 1
+       },
+       {
+        "seqno": 1,
+        "cid": -1,
+        "name": null,
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 0
+       }
+      ]
+     }
+    ],
+    "foreign_keys": [],
+    "autoincrement": true,
+    "without_rowid": false
+   },
+   "grants": {
+    "columns": [
+     {
+      "cid": 0,
+      "name": "id",
+      "type": "INTEGER",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 1,
+      "hidden": 0
+     },
+     {
+      "cid": 1,
+      "name": "profile",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 2,
+      "name": "name",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 3,
+      "name": "hash",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 4,
+      "name": "step",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 5,
+      "name": "op",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 6,
+      "name": "route",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 7,
+      "name": "limits",
+      "type": "TEXT",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 8,
+      "name": "created",
+      "type": "REAL",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 9,
+      "name": "source",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     }
+    ],
+    "indexes": [],
+    "foreign_keys": [],
+    "autoincrement": true,
+    "without_rowid": false
+   },
+   "proposals": {
+    "columns": [
+     {
+      "cid": 0,
+      "name": "id",
+      "type": "INTEGER",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 1,
+      "hidden": 0
+     },
+     {
+      "cid": 1,
+      "name": "profile",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 2,
+      "name": "name",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 3,
+      "name": "hash",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 4,
+      "name": "request",
+      "type": "TEXT",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 5,
+      "name": "requester",
+      "type": "TEXT",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 6,
+      "name": "test_text",
+      "type": "TEXT",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 7,
+      "name": "approval_id",
+      "type": "INTEGER",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 8,
+      "name": "created",
+      "type": "REAL",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 9,
+      "name": "status",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": "'pending'",
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 10,
+      "name": "manifest",
+      "type": "TEXT",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 11,
+      "name": "risk",
+      "type": "TEXT",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 12,
+      "name": "description",
+      "type": "TEXT",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     }
+    ],
+    "indexes": [],
+    "foreign_keys": [],
+    "autoincrement": true,
+    "without_rowid": false
+   },
+   "snapshots": {
+    "columns": [
+     {
+      "cid": 0,
+      "name": "hash",
+      "type": "TEXT",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 1,
+      "hidden": 0
+     },
+     {
+      "cid": 1,
+      "name": "files",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 2,
+      "name": "created",
+      "type": "REAL",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     }
+    ],
+    "indexes": [
+     {
+      "name": "sqlite_autoindex_snapshots_1",
+      "unique": true,
+      "origin": "pk",
+      "partial": false,
+      "where": null,
+      "columns": [
+       {
+        "seqno": 0,
+        "cid": 0,
+        "name": "hash",
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 1
+       },
+       {
+        "seqno": 1,
+        "cid": -1,
+        "name": null,
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 0
+       }
+      ]
+     }
+    ],
+    "foreign_keys": [],
+    "autoincrement": false,
+    "without_rowid": false
+   },
+   "space": {
+    "columns": [
+     {
+      "cid": 0,
+      "name": "profile",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 1,
+      "hidden": 0
+     },
+     {
+      "cid": 1,
+      "name": "name",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 2,
+      "hidden": 0
+     },
+     {
+      "cid": 2,
+      "name": "path",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 3,
+      "hidden": 0
+     },
+     {
+      "cid": 3,
+      "name": "data",
+      "type": "BLOB",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 4,
+      "name": "updated",
+      "type": "REAL",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     }
+    ],
+    "indexes": [
+     {
+      "name": "sqlite_autoindex_space_1",
+      "unique": true,
+      "origin": "pk",
+      "partial": false,
+      "where": null,
+      "columns": [
+       {
+        "seqno": 0,
+        "cid": 0,
+        "name": "profile",
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 1
+       },
+       {
+        "seqno": 1,
+        "cid": 1,
+        "name": "name",
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 1
+       },
+       {
+        "seqno": 2,
+        "cid": 2,
+        "name": "path",
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 1
+       },
+       {
+        "seqno": 3,
+        "cid": -1,
+        "name": null,
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 0
+       }
+      ]
+     }
+    ],
+    "foreign_keys": [],
+    "autoincrement": false,
+    "without_rowid": false
+   },
+   "space_log": {
+    "columns": [
+     {
+      "cid": 0,
+      "name": "id",
+      "type": "INTEGER",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 1,
+      "hidden": 0
+     },
+     {
+      "cid": 1,
+      "name": "profile",
+      "type": "TEXT",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 2,
+      "name": "name",
+      "type": "TEXT",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 3,
+      "name": "run",
+      "type": "TEXT",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 4,
+      "name": "path",
+      "type": "TEXT",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 5,
+      "name": "old_sha",
+      "type": "TEXT",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 6,
+      "name": "new_sha",
+      "type": "TEXT",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 7,
+      "name": "at",
+      "type": "REAL",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     }
+    ],
+    "indexes": [],
+    "foreign_keys": [],
+    "autoincrement": true,
+    "without_rowid": false
+   },
+   "watchers": {
+    "columns": [
+     {
+      "cid": 0,
+      "name": "profile",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 1,
+      "hidden": 0
+     },
+     {
+      "cid": 1,
+      "name": "name",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 2,
+      "hidden": 0
+     },
+     {
+      "cid": 2,
+      "name": "status",
+      "type": "TEXT",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 3,
+      "name": "request",
+      "type": "TEXT",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 4,
+      "name": "requester",
+      "type": "TEXT",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 5,
+      "name": "created",
+      "type": "REAL",
+      "notnull": 1,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 6,
+      "name": "approved",
+      "type": "REAL",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 7,
+      "name": "hash",
+      "type": "TEXT",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 8,
+      "name": "mode",
+      "type": "TEXT",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 9,
+      "name": "risk",
+      "type": "TEXT",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 10,
+      "name": "manifest",
+      "type": "TEXT",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     },
+     {
+      "cid": 11,
+      "name": "description",
+      "type": "TEXT",
+      "notnull": 0,
+      "dflt_value": null,
+      "pk": 0,
+      "hidden": 0
+     }
+    ],
+    "indexes": [
+     {
+      "name": "sqlite_autoindex_watchers_1",
+      "unique": true,
+      "origin": "pk",
+      "partial": false,
+      "where": null,
+      "columns": [
+       {
+        "seqno": 0,
+        "cid": 0,
+        "name": "profile",
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 1
+       },
+       {
+        "seqno": 1,
+        "cid": 1,
+        "name": "name",
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 1
+       },
+       {
+        "seqno": 2,
+        "cid": -1,
+        "name": null,
+        "desc": 0,
+        "coll": "BINARY",
+        "key": 0
+       }
+      ]
+     }
+    ],
+    "foreign_keys": [],
+    "autoincrement": false,
+    "without_rowid": false
+   }
+  }
+ },
+ "connection": {
+  "Keeper": {
+   "synchronous": 2,
+   "foreign_keys": 0,
+   "busy_timeout_ms": 5000,
+   "isolation_level": ""
+  }
+ },
+ "documented_facts": [
+  "no WAL: the default rollback journal (journal_mode delete)",
+  "foreign keys are not used and PRAGMA foreign_keys stays off",
+  "flows: `PRAGMA synchronous=FULL` is set on the connection, not a property of the file; the other databases use the SQLite default (also FULL, 2); a port must keep FULL on flows",
+  "bridge timestamps are ISO-8601 UTC text `YYYY-MM-DDTHH:MM:SS+00:00`; the tools daemon's are REAL epoch seconds"
+ ],
+ "info": {
+  "sqlite_master": [
+   [
+    "index",
+    "sqlite_autoindex_audit_1",
+    null
+   ],
+   [
+    "index",
+    "sqlite_autoindex_snapshots_1",
+    null
+   ],
+   [
+    "index",
+    "sqlite_autoindex_space_1",
+    null
+   ],
+   [
+    "index",
+    "sqlite_autoindex_watchers_1",
+    null
+   ],
+   [
+    "table",
+    "audit",
+    "CREATE TABLE audit (\n    id INTEGER PRIMARY KEY AUTOINCREMENT, profile TEXT NOT NULL, name TEXT NOT NULL, hash TEXT, run TEXT, step TEXT,\n    op TEXT NOT NULL, args_summary TEXT, idem_key TEXT UNIQUE, status TEXT NOT NULL, approval_id INTEGER,\n    result TEXT, at REAL NOT NULL, amount TEXT, items INTEGER, detail TEXT, reported INTEGER)"
+   ],
+   [
+    "table",
+    "grants",
+    "CREATE TABLE grants (\n    id INTEGER PRIMARY KEY AUTOINCREMENT, profile TEXT NOT NULL, name TEXT NOT NULL, hash TEXT NOT NULL,\n    step TEXT NOT NULL, op TEXT NOT NULL, route TEXT NOT NULL, limits TEXT, created REAL NOT NULL, source TEXT NOT NULL)"
+   ],
+   [
+    "table",
+    "proposals",
+    "CREATE TABLE proposals (\n    id INTEGER PRIMARY KEY AUTOINCREMENT, profile TEXT NOT NULL, name TEXT NOT NULL, hash TEXT NOT NULL,\n    request TEXT, requester TEXT, test_text TEXT, approval_id INTEGER, created REAL NOT NULL,\n    status TEXT NOT NULL DEFAULT 'pending', manifest TEXT, risk TEXT, description TEXT)"
+   ],
+   [
+    "table",
+    "snapshots",
+    "CREATE TABLE snapshots (hash TEXT PRIMARY KEY, files TEXT NOT NULL, created REAL NOT NULL)"
+   ],
+   [
+    "table",
+    "space",
+    "CREATE TABLE space (\n    profile TEXT NOT NULL, name TEXT NOT NULL, path TEXT NOT NULL, data BLOB NOT NULL, updated REAL NOT NULL,\n    PRIMARY KEY (profile, name, path))"
+   ],
+   [
+    "table",
+    "space_log",
+    "CREATE TABLE space_log (\n    id INTEGER PRIMARY KEY AUTOINCREMENT, profile TEXT, name TEXT, run TEXT, path TEXT, old_sha TEXT, new_sha TEXT,\n    at REAL)"
+   ],
+   [
+    "table",
+    "sqlite_sequence",
+    "CREATE TABLE sqlite_sequence(name,seq)"
+   ],
+   [
+    "table",
+    "watchers",
+    "CREATE TABLE watchers (\n    profile TEXT NOT NULL, name TEXT NOT NULL, status TEXT NOT NULL, request TEXT, requester TEXT,\n    created REAL NOT NULL, approved REAL, hash TEXT, mode TEXT, risk TEXT, manifest TEXT, description TEXT,\n    PRIMARY KEY (profile, name))"
+   ]
+  ]
+ }
+}

@@ -1,0 +1,1181 @@
+{
+ "python": "3.12.3",
+ "generator": "tests/vectors/gen_vectors.py",
+ "function": "store.text_hash; ops_telegram.text_hash; tg_reader.writer.message_hash; vault.entry_rev; ops_social_session._hash; social_dm.inbox_key",
+ "source": "src/assistant_bridge/store.py:text_hash; src/ampi_tools/ops_telegram.py:text_hash; src/tg_reader/writer.py:message_hash; src/ampi_tools/vault.py:entry_rev; src/ampi_tools/ops_social_session.py:_hash; src/ampi_tools/social_dm.py:inbox_key",
+ "note": "message_hash's msg is a stand-in object built from the case (id, out, message, edit_date, media fields)",
+ "cases": [
+  {
+   "input": {
+    "fn": "store.text_hash",
+    "args": [
+     ""
+    ]
+   },
+   "output": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+   "input": {
+    "fn": "ops_telegram.text_hash",
+    "args": [
+     111,
+     ""
+    ]
+   },
+   "output": "d657197f438782dea00c4919a51f54cd"
+  },
+  {
+   "input": {
+    "fn": "ops_social_session._hash",
+    "args": [
+     ""
+    ]
+   },
+   "output": "e3b0c44298fc1c14"
+  },
+  {
+   "input": {
+    "fn": "store.text_hash",
+    "args": [
+     "x"
+    ]
+   },
+   "output": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881"
+  },
+  {
+   "input": {
+    "fn": "ops_telegram.text_hash",
+    "args": [
+     111,
+     "x"
+    ]
+   },
+   "output": "02456a37a337c82b1e12423ee6f51920"
+  },
+  {
+   "input": {
+    "fn": "ops_social_session._hash",
+    "args": [
+     "x"
+    ]
+   },
+   "output": "2d711642b726b044"
+  },
+  {
+   "input": {
+    "fn": "store.text_hash",
+    "args": [
+     "hello world"
+    ]
+   },
+   "output": "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9"
+  },
+  {
+   "input": {
+    "fn": "ops_telegram.text_hash",
+    "args": [
+     111,
+     "hello world"
+    ]
+   },
+   "output": "174eca49bfc815c4d086fb9db66a6254"
+  },
+  {
+   "input": {
+    "fn": "ops_social_session._hash",
+    "args": [
+     "hello world"
+    ]
+   },
+   "output": "b94d27b9934d3e08"
+  },
+  {
+   "input": {
+    "fn": "store.text_hash",
+    "args": [
+     "  leading and trailing  "
+    ]
+   },
+   "output": "2f5342d289b88dceed4f7407da698a273299607167eb5cab5d0fdecbcceb988f"
+  },
+  {
+   "input": {
+    "fn": "ops_telegram.text_hash",
+    "args": [
+     111,
+     "  leading and trailing  "
+    ]
+   },
+   "output": "10d5054b71f061e169b409142bb3c7fd"
+  },
+  {
+   "input": {
+    "fn": "ops_social_session._hash",
+    "args": [
+     "  leading and trailing  "
+    ]
+   },
+   "output": "2ef763ca2f4f2881"
+  },
+  {
+   "input": {
+    "fn": "store.text_hash",
+    "args": [
+     "tabs\tand\nnewlines\r\n and   runs of spaces"
+    ]
+   },
+   "output": "e9f53add5e979404819a604f4422d300afc177fd59ef7f29a2ed30f463b89217"
+  },
+  {
+   "input": {
+    "fn": "ops_telegram.text_hash",
+    "args": [
+     111,
+     "tabs\tand\nnewlines\r\n and   runs of spaces"
+    ]
+   },
+   "output": "be85286a25dd46833180992947abcbbd"
+  },
+  {
+   "input": {
+    "fn": "ops_social_session._hash",
+    "args": [
+     "tabs\tand\nnewlines\r\n and   runs of spaces"
+    ]
+   },
+   "output": "db34db8881e0e37f"
+  },
+  {
+   "input": {
+    "fn": "store.text_hash",
+    "args": [
+     "caf\u00e9 na\u00efve \u00fcber"
+    ]
+   },
+   "output": "23c5b3dadda296505c5bf55ca5740df97d6d0bf64747b8f785476a1b4f4e22e6"
+  },
+  {
+   "input": {
+    "fn": "ops_telegram.text_hash",
+    "args": [
+     111,
+     "caf\u00e9 na\u00efve \u00fcber"
+    ]
+   },
+   "output": "ad20d737235c426f2b4015f6172188cf"
+  },
+  {
+   "input": {
+    "fn": "ops_social_session._hash",
+    "args": [
+     "caf\u00e9 na\u00efve \u00fcber"
+    ]
+   },
+   "output": "23c5b3dadda29650"
+  },
+  {
+   "input": {
+    "fn": "store.text_hash",
+    "args": [
+     "cafe\u0301 (combining accent)"
+    ]
+   },
+   "output": "939f79069dea596938d5336aeb2896fcd8f8c927b61668482a123052bc36c195"
+  },
+  {
+   "input": {
+    "fn": "ops_telegram.text_hash",
+    "args": [
+     111,
+     "cafe\u0301 (combining accent)"
+    ]
+   },
+   "output": "905907d2789146cedf6dc28d1d161e97"
+  },
+  {
+   "input": {
+    "fn": "ops_social_session._hash",
+    "args": [
+     "cafe\u0301 (combining accent)"
+    ]
+   },
+   "output": "939f79069dea5969"
+  },
+  {
+   "input": {
+    "fn": "store.text_hash",
+    "args": [
+     "emoji \ud83d\ude00 \ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67"
+    ]
+   },
+   "output": "79df3ab973b4daee1464c5e2640b26d0ff711a6f90f223002e4111d3bef14d3a"
+  },
+  {
+   "input": {
+    "fn": "ops_telegram.text_hash",
+    "args": [
+     111,
+     "emoji \ud83d\ude00 \ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67"
+    ]
+   },
+   "output": "bc2e8e176f2cd64e5dc1664b9bf8a31a"
+  },
+  {
+   "input": {
+    "fn": "ops_social_session._hash",
+    "args": [
+     "emoji \ud83d\ude00 \ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67"
+    ]
+   },
+   "output": "79df3ab973b4daee"
+  },
+  {
+   "input": {
+    "fn": "store.text_hash",
+    "args": [
+     "\u00a0nbsp\u00a0and\u3000ideographic space\u2003em-space"
+    ]
+   },
+   "output": "75d38d28e73b123a1403131bf6e4ce4e18d39dc8c6e9067c0a57ea88e40e8158"
+  },
+  {
+   "input": {
+    "fn": "ops_telegram.text_hash",
+    "args": [
+     111,
+     "\u00a0nbsp\u00a0and\u3000ideographic space\u2003em-space"
+    ]
+   },
+   "output": "8b31900151df6fb4a0900a85ad7e841d"
+  },
+  {
+   "input": {
+    "fn": "ops_social_session._hash",
+    "args": [
+     "\u00a0nbsp\u00a0and\u3000ideographic space\u2003em-space"
+    ]
+   },
+   "output": "59fd06cf3200a5cf"
+  },
+  {
+   "input": {
+    "fn": "store.text_hash",
+    "args": [
+     "line sep\u2028and\u2029para sep"
+    ]
+   },
+   "output": "a9de19bbd542c184568cf90dcff9031f2228391c9d8756ff76a5bc884d864a37"
+  },
+  {
+   "input": {
+    "fn": "ops_telegram.text_hash",
+    "args": [
+     111,
+     "line sep\u2028and\u2029para sep"
+    ]
+   },
+   "output": "8ea8c2fbcfa8aed84ed680ec0684a582"
+  },
+  {
+   "input": {
+    "fn": "ops_social_session._hash",
+    "args": [
+     "line sep\u2028and\u2029para sep"
+    ]
+   },
+   "output": "1ed2dbb40f898fd4"
+  },
+  {
+   "input": {
+    "fn": "store.text_hash",
+    "args": [
+     "RTL \u05e9\u05dc\u05d5\u05dd"
+    ]
+   },
+   "output": "ce6e1989d8cfac34c564b36bcf195e7d430ab42d11fd4203b4fa3af368b16e39"
+  },
+  {
+   "input": {
+    "fn": "ops_telegram.text_hash",
+    "args": [
+     111,
+     "RTL \u05e9\u05dc\u05d5\u05dd"
+    ]
+   },
+   "output": "178f0bf295715e03f09198e5581e7a41"
+  },
+  {
+   "input": {
+    "fn": "ops_social_session._hash",
+    "args": [
+     "RTL \u05e9\u05dc\u05d5\u05dd"
+    ]
+   },
+   "output": "ce6e1989d8cfac34"
+  },
+  {
+   "input": {
+    "fn": "store.text_hash",
+    "args": [
+     "a\u0000b nul"
+    ]
+   },
+   "output": "a9be2e768d73fc442e2b9ca1248571a89232396e8b539e8a059bd571eed1c840"
+  },
+  {
+   "input": {
+    "fn": "ops_telegram.text_hash",
+    "args": [
+     111,
+     "a\u0000b nul"
+    ]
+   },
+   "output": "b3ccc5a5ea20554602523e901d4ef747"
+  },
+  {
+   "input": {
+    "fn": "ops_social_session._hash",
+    "args": [
+     "a\u0000b nul"
+    ]
+   },
+   "output": "a9be2e768d73fc44"
+  },
+  {
+   "input": {
+    "fn": "store.text_hash",
+    "args": [
+     "\u001f unit sep \u0085 next line"
+    ]
+   },
+   "output": "1c907bb1e1ce7d03d55551df608a8e2c312d2c893aa4600a5345f752a92f9be0"
+  },
+  {
+   "input": {
+    "fn": "ops_telegram.text_hash",
+    "args": [
+     111,
+     "\u001f unit sep \u0085 next line"
+    ]
+   },
+   "output": "3fdf72663ca0abb73b9f26da913b8919"
+  },
+  {
+   "input": {
+    "fn": "ops_social_session._hash",
+    "args": [
+     "\u001f unit sep \u0085 next line"
+    ]
+   },
+   "output": "bccca098316eba45"
+  },
+  {
+   "input": {
+    "fn": "store.text_hash",
+    "args": [
+     "\ufeff bom"
+    ]
+   },
+   "output": "ad7480b0f9269de1a066dee4acb05064595c8b93fc14df0ad4cf3a72f8de8262"
+  },
+  {
+   "input": {
+    "fn": "ops_telegram.text_hash",
+    "args": [
+     111,
+     "\ufeff bom"
+    ]
+   },
+   "output": "397b2a348bcad345a686717dea51e4a5"
+  },
+  {
+   "input": {
+    "fn": "ops_social_session._hash",
+    "args": [
+     "\ufeff bom"
+    ]
+   },
+   "output": "ad7480b0f9269de1"
+  },
+  {
+   "input": {
+    "fn": "store.text_hash",
+    "args": [
+     "\u00df STRASSE"
+    ]
+   },
+   "output": "10c54ffdfe44386c1c247f29736238b2223c55a4720f8aa5d3e58e8dec269e9e"
+  },
+  {
+   "input": {
+    "fn": "ops_telegram.text_hash",
+    "args": [
+     111,
+     "\u00df STRASSE"
+    ]
+   },
+   "output": "07d8d9f1af6121185d145cedd7b49141"
+  },
+  {
+   "input": {
+    "fn": "ops_social_session._hash",
+    "args": [
+     "\u00df STRASSE"
+    ]
+   },
+   "output": "10c54ffdfe44386c"
+  },
+  {
+   "input": {
+    "fn": "store.text_hash",
+    "args": [
+     "\u0130 dotted I"
+    ]
+   },
+   "output": "d22d34433129a151ef5629b047b4f55d72a5047538559aea0cb40c1eef9ad230"
+  },
+  {
+   "input": {
+    "fn": "ops_telegram.text_hash",
+    "args": [
+     111,
+     "\u0130 dotted I"
+    ]
+   },
+   "output": "98a3135d48ee2519ad1f9a6bb13ac8b7"
+  },
+  {
+   "input": {
+    "fn": "ops_social_session._hash",
+    "args": [
+     "\u0130 dotted I"
+    ]
+   },
+   "output": "d22d34433129a151"
+  },
+  {
+   "input": {
+    "fn": "ops_telegram.text_hash",
+    "args": [
+     -1001234567890,
+     "hi"
+    ]
+   },
+   "output": "5151ea32fc25e91d057a755ac7fde472"
+  },
+  {
+   "input": {
+    "fn": "ops_telegram.text_hash",
+    "args": [
+     0,
+     ""
+    ]
+   },
+   "output": "e4f60d0aa6d7f3d3b6a6494b1c861b99"
+  },
+  {
+   "input": {
+    "fn": "ops_social_session._hash",
+    "args": [
+     null
+    ]
+   },
+   "output": "e3b0c44298fc1c14"
+  },
+  {
+   "input": {
+    "fn": "ops_social_session._hash",
+    "args": [
+     0
+    ]
+   },
+   "output": "e3b0c44298fc1c14"
+  },
+  {
+   "input": {
+    "fn": "ops_social_session._hash",
+    "args": [
+     12
+    ]
+   },
+   "output": "6b51d431df5d7f14"
+  },
+  {
+   "input": {
+    "fn": "ops_social_session._hash",
+    "args": [
+     1.5
+    ]
+   },
+   "output": "9f29a130438b8117"
+  },
+  {
+   "input": {
+    "fn": "ops_social_session._hash",
+    "args": [
+     true
+    ]
+   },
+   "output": "3cbc87c7681f34db"
+  },
+  {
+   "input": {
+    "fn": "ops_social_session._hash",
+    "args": [
+     [
+      "a",
+      1
+     ]
+    ]
+   },
+   "output": "1d80946614ee16af"
+  },
+  {
+   "input": {
+    "fn": "ops_social_session._hash",
+    "args": [
+     {
+      "k": "v"
+     }
+    ]
+   },
+   "output": "363c3022ee746379"
+  },
+  {
+   "input": {
+    "fn": "tg_reader.writer.message_hash",
+    "args": [
+     777,
+     {
+      "id": 1,
+      "message": "hi"
+     }
+    ]
+   },
+   "output": "7d2b8a65403bd45b18d7008cd6c177d5"
+  },
+  {
+   "input": {
+    "fn": "tg_reader.writer.message_hash",
+    "args": [
+     777,
+     {
+      "id": 1,
+      "message": "hi",
+      "out": true
+     }
+    ]
+   },
+   "output": "2baff928df65ae349778d38c9a7acad1"
+  },
+  {
+   "input": {
+    "fn": "tg_reader.writer.message_hash",
+    "args": [
+     777,
+     {
+      "id": 2,
+      "message": null
+     }
+    ]
+   },
+   "output": "87a98a052c323f1e08db92b12534cd06"
+  },
+  {
+   "input": {
+    "fn": "tg_reader.writer.message_hash",
+    "args": [
+     777,
+     {
+      "id": 3,
+      "message": "caf\u00e9 \ud83d\ude00",
+      "edit_date": "2026-01-02T03:04:05+00:00"
+     }
+    ]
+   },
+   "output": "3075acee90a2b892a5713e596056101e"
+  },
+  {
+   "input": {
+    "fn": "tg_reader.writer.message_hash",
+    "args": [
+     777,
+     {
+      "id": 3,
+      "message": "caf\u00e9 \ud83d\ude00",
+      "edit_date": "2026-01-02T03:04:05.123456+00:00"
+     }
+    ]
+   },
+   "output": "def3cb7cfdce5d52507b34a1d972ccf1"
+  },
+  {
+   "input": {
+    "fn": "tg_reader.writer.message_hash",
+    "args": [
+     777,
+     {
+      "id": 3,
+      "message": "x",
+      "edit_date": "2026-01-02T03:04:05"
+     }
+    ]
+   },
+   "output": "1b11cdacf74f3aec27c5d534310f0f26"
+  },
+  {
+   "input": {
+    "fn": "tg_reader.writer.message_hash",
+    "args": [
+     777,
+     {
+      "id": 4,
+      "message": "",
+      "photo": true
+     }
+    ]
+   },
+   "output": "b5f81fe0de6cb46200d7d4aaf19af820"
+  },
+  {
+   "input": {
+    "fn": "tg_reader.writer.message_hash",
+    "args": [
+     777,
+     {
+      "id": 5,
+      "message": "doc",
+      "document": true,
+      "file_name": "r\u00e9sum\u00e9.pdf"
+     }
+    ]
+   },
+   "output": "b352eded36cbc624edc52a9b303c1118"
+  },
+  {
+   "input": {
+    "fn": "tg_reader.writer.message_hash",
+    "args": [
+     777,
+     {
+      "id": 6,
+      "message": "doc",
+      "document": true
+     }
+    ]
+   },
+   "output": "0f875ad3538e372c201568618f859732"
+  },
+  {
+   "input": {
+    "fn": "tg_reader.writer.message_hash",
+    "args": [
+     777,
+     {
+      "id": 7,
+      "message": "p",
+      "poll_question": "Which?"
+     }
+    ]
+   },
+   "output": "23fa92ac917fdd7e6a5086b47437056e"
+  },
+  {
+   "input": {
+    "fn": "tg_reader.writer.message_hash",
+    "args": [
+     777,
+     {
+      "id": 8,
+      "message": "sticker",
+      "sticker": true
+     }
+    ]
+   },
+   "output": "90a57b7f7a93ec8be427b10188965c23"
+  },
+  {
+   "input": {
+    "fn": "tg_reader.writer.message_hash",
+    "args": [
+     777,
+     {
+      "id": 9,
+      "message": "q\"uote\\ and \n newline"
+     }
+    ]
+   },
+   "output": "3c0e9b2055d9aef292579afe08ace031"
+  },
+  {
+   "input": {
+    "fn": "tg_reader.writer.message_hash",
+    "args": [
+     -100123,
+     {
+      "id": 1,
+      "message": "hi"
+     }
+    ]
+   },
+   "output": "ba07e4f3f55ffa0c55f6c7a655ec39c5"
+  },
+  {
+   "input": {
+    "fn": "tg_reader.writer.message_hash",
+    "args": [
+     -100123,
+     {
+      "id": 1,
+      "message": "hi",
+      "out": true
+     }
+    ]
+   },
+   "output": "ca45c5bdb53c80ca13b39820823615ec"
+  },
+  {
+   "input": {
+    "fn": "tg_reader.writer.message_hash",
+    "args": [
+     -100123,
+     {
+      "id": 2,
+      "message": null
+     }
+    ]
+   },
+   "output": "9b1d75e858b2e30c153b8e05ae446a1f"
+  },
+  {
+   "input": {
+    "fn": "tg_reader.writer.message_hash",
+    "args": [
+     -100123,
+     {
+      "id": 3,
+      "message": "caf\u00e9 \ud83d\ude00",
+      "edit_date": "2026-01-02T03:04:05+00:00"
+     }
+    ]
+   },
+   "output": "46f16731621954a95dba6b071fda0cc6"
+  },
+  {
+   "input": {
+    "fn": "tg_reader.writer.message_hash",
+    "args": [
+     -100123,
+     {
+      "id": 3,
+      "message": "caf\u00e9 \ud83d\ude00",
+      "edit_date": "2026-01-02T03:04:05.123456+00:00"
+     }
+    ]
+   },
+   "output": "80d1a8a895c0ed23c3022d9e0886a800"
+  },
+  {
+   "input": {
+    "fn": "tg_reader.writer.message_hash",
+    "args": [
+     -100123,
+     {
+      "id": 3,
+      "message": "x",
+      "edit_date": "2026-01-02T03:04:05"
+     }
+    ]
+   },
+   "output": "420f7be2677c168d1d7437b2cd17f0d5"
+  },
+  {
+   "input": {
+    "fn": "tg_reader.writer.message_hash",
+    "args": [
+     -100123,
+     {
+      "id": 4,
+      "message": "",
+      "photo": true
+     }
+    ]
+   },
+   "output": "c16ced5358fd3b72463d090e3e11291d"
+  },
+  {
+   "input": {
+    "fn": "tg_reader.writer.message_hash",
+    "args": [
+     -100123,
+     {
+      "id": 5,
+      "message": "doc",
+      "document": true,
+      "file_name": "r\u00e9sum\u00e9.pdf"
+     }
+    ]
+   },
+   "output": "8a8bf43d614f0531c83c3197ab821c2c"
+  },
+  {
+   "input": {
+    "fn": "tg_reader.writer.message_hash",
+    "args": [
+     -100123,
+     {
+      "id": 6,
+      "message": "doc",
+      "document": true
+     }
+    ]
+   },
+   "output": "89deca325a0fce8fb56f743594f5dfc7"
+  },
+  {
+   "input": {
+    "fn": "tg_reader.writer.message_hash",
+    "args": [
+     -100123,
+     {
+      "id": 7,
+      "message": "p",
+      "poll_question": "Which?"
+     }
+    ]
+   },
+   "output": "8b5b792a3bf0aeeb945971872302bdde"
+  },
+  {
+   "input": {
+    "fn": "tg_reader.writer.message_hash",
+    "args": [
+     -100123,
+     {
+      "id": 8,
+      "message": "sticker",
+      "sticker": true
+     }
+    ]
+   },
+   "output": "4adf17b4d5d04499a47a4ecf4b7d433b"
+  },
+  {
+   "input": {
+    "fn": "tg_reader.writer.message_hash",
+    "args": [
+     -100123,
+     {
+      "id": 9,
+      "message": "q\"uote\\ and \n newline"
+     }
+    ]
+   },
+   "output": "88c9bf7fc59e027d56576eb6c8823d43"
+  },
+  {
+   "input": {
+    "fn": "vault.entry_rev",
+    "args": [
+     {}
+    ]
+   },
+   "output": "44136fa355b3678a"
+  },
+  {
+   "input": {
+    "fn": "vault.entry_rev",
+    "args": [
+     {
+      "type": "login",
+      "name": "x"
+     }
+    ]
+   },
+   "output": "82db5fe8c1187c6c"
+  },
+  {
+   "input": {
+    "fn": "vault.entry_rev",
+    "args": [
+     {
+      "name": "x",
+      "type": "login"
+     }
+    ]
+   },
+   "output": "82db5fe8c1187c6c"
+  },
+  {
+   "input": {
+    "fn": "vault.entry_rev",
+    "args": [
+     {
+      "type": "note",
+      "text": "caf\u00e9 \ud83d\ude00 \u2028"
+     }
+    ]
+   },
+   "output": "8722007af7ae2dc5"
+  },
+  {
+   "input": {
+    "fn": "vault.entry_rev",
+    "args": [
+     {
+      "type": "card",
+      "number": "4111",
+      "n": 1,
+      "f": 1.0,
+      "g": 0.1,
+      "h": 1e+22,
+      "i": 1e-07,
+      "big": 12345678901234567890
+     }
+    ]
+   },
+   "output": "dfb35be4872f449d"
+  },
+  {
+   "input": {
+    "fn": "vault.entry_rev",
+    "args": [
+     {
+      "a": {
+       "b": {
+        "c": [
+         1,
+         2,
+         {
+          "d": null,
+          "e": true,
+          "f": false
+         }
+        ]
+       }
+      },
+      "z": [],
+      "y": {}
+     }
+    ]
+   },
+   "output": "cf4e56735dea1eb6"
+  },
+  {
+   "input": {
+    "fn": "vault.entry_rev",
+    "args": [
+     {
+      "k\u00e9y": "v",
+      "\ud83d\ude00": "e",
+      "B": 1,
+      "a": 2,
+      "A": 3
+     }
+    ]
+   },
+   "output": "8cd6ba8a8da2e3ee"
+  },
+  {
+   "input": {
+    "fn": "vault.entry_rev",
+    "args": [
+     {
+      "neg": -0.0,
+      "zero": 0,
+      "float_int": 2.0,
+      "exp": 1.5e+300
+     }
+    ]
+   },
+   "output": "35ced889f73896e1"
+  },
+  {
+   "input": {
+    "fn": "vault.entry_rev",
+    "args": [
+     {
+      "text": "quote\" backslash\\ slash/ tab\t nl\n ctl\u0001 del\u007f"
+     }
+    ]
+   },
+   "output": "47557f0ba835a20c"
+  },
+  {
+   "input": {
+    "fn": "social_dm.inbox_key",
+    "args": [
+     []
+    ]
+   },
+   "output": ""
+  },
+  {
+   "input": {
+    "fn": "social_dm.inbox_key",
+    "args": [
+     [
+      {
+       "thread": "t1",
+       "items": [
+        {
+         "id": "m1"
+        },
+        {
+         "id": "m2"
+        }
+       ]
+      }
+     ]
+    ]
+   },
+   "output": "t1:m2"
+  },
+  {
+   "input": {
+    "fn": "social_dm.inbox_key",
+    "args": [
+     [
+      {
+       "thread": "t2",
+       "items": [
+        {
+         "id": "9"
+        }
+       ]
+      },
+      {
+       "thread": "t1",
+       "items": [
+        {
+         "id": "10"
+        }
+       ]
+      }
+     ]
+    ]
+   },
+   "output": "t1:10;t2:9"
+  },
+  {
+   "input": {
+    "fn": "social_dm.inbox_key",
+    "args": [
+     [
+      {
+       "thread": "t1",
+       "items": [
+        {
+         "id": 10
+        }
+       ]
+      },
+      {
+       "thread": "t10",
+       "items": [
+        {
+         "id": 2
+        }
+       ]
+      },
+      {
+       "thread": "t2",
+       "items": [
+        {
+         "id": 1
+        }
+       ]
+      }
+     ]
+    ]
+   },
+   "output": "t10:2;t1:10;t2:1"
+  },
+  {
+   "input": {
+    "fn": "social_dm.inbox_key",
+    "args": [
+     [
+      {
+       "thread": "\u00e9",
+       "items": [
+        {
+         "id": "x"
+        }
+       ]
+      },
+      {
+       "thread": "e",
+       "items": [
+        {
+         "id": "y"
+        }
+       ]
+      },
+      {
+       "thread": "\ud83d\ude00",
+       "items": [
+        {
+         "id": "z"
+        }
+       ]
+      }
+     ]
+    ]
+   },
+   "output": "e:y;\u00e9:x;\ud83d\ude00:z"
+  },
+  {
+   "input": {
+    "fn": "social_dm.inbox_key",
+    "args": [
+     [
+      {
+       "thread": "a:b",
+       "items": [
+        {
+         "id": "1:2"
+        }
+       ]
+      },
+      {
+       "thread": "a",
+       "items": [
+        {
+         "id": "b:1:2"
+        }
+       ]
+      }
+     ]
+    ]
+   },
+   "output": "a:b:1:2;a:b:1:2"
+  },
+  {
+   "input": {
+    "fn": "social_dm.inbox_key",
+    "args": [
+     [
+      {
+       "thread": "\uff5e",
+       "items": [
+        {
+         "id": "1"
+        }
+       ]
+      },
+      {
+       "thread": "\ud83d\ude00",
+       "items": [
+        {
+         "id": "2"
+        }
+       ]
+      }
+     ]
+    ]
+   },
+   "output": "\uff5e:1;\ud83d\ude00:2"
+  }
+ ]
+}
