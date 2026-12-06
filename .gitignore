@@ -6,6 +6,7 @@ secrets/
 __pycache__/
 .pytest_cache/
 config.toml
+!rust/.cargo/config.toml
 data/
 profiles/
 companion/out/
