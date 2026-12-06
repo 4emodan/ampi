@@ -3,6 +3,7 @@
 import asyncio
 import http.client
 import json
+import re
 import socketserver
 import threading
 from pathlib import Path
@@ -26,8 +27,8 @@ def run(c):
 
 
 def key(url):
-    assert url.startswith(URL + "/ampi/#k=")
-    return url.split("#k=")[1]
+    assert url.startswith(URL + "/ampi/login?k=")
+    return url.split("?k=")[1]
 
 
 def test_a_link_works_once_and_only_for_a_while():
@@ -48,6 +49,11 @@ def test_a_link_works_once_and_only_for_a_while():
     with pytest.raises(ToolError):
         w.login(a)
     w.login(b)
+
+
+def test_the_link_is_a_login_url_with_a_43_character_key():
+    url = WebSessions(URL).new_link()
+    assert re.fullmatch(re.escape(URL) + r"/ampi/login\?k=[A-Za-z0-9_-]{43}", url) and "#" not in url
 
 
 def test_sessions_end():
@@ -167,6 +173,25 @@ def test_pages_hold_no_data(served):
         assert 'href="/' not in body and 'src="/' not in body
     for p in ("/address-book", "/address-book.js", "/../dash.py", "/api", "/x", "/api/places"):
         assert req("GET", p)[0] in (404, 403)
+    assert not asked
+
+
+def test_login_url_redirects_into_the_fragment_and_does_nothing_else(served):
+    req, asked, _ = served
+    k = "aB3_-" * 8 + "xyz"
+    assert len(k) == 43
+    for method in ("GET", "HEAD"):
+        status, body, r = req(method, f"/login?k={k}", cookie="", headers={"X-Ampi-Hub": None, "Origin": None, "Sec-Fetch-Site": None})
+        assert status == 303 and r.getheader("Location") == f"/ampi/#k={k}" and body == ""
+        assert "default-src 'none'" in r.getheader("Content-Security-Policy") and r.getheader("Referrer-Policy") == "no-referrer"
+        assert r.getheader("Cache-Control") == "no-store" and r.getheader("X-Frame-Options") == "DENY"
+        assert r.getheader("Set-Cookie") is None
+    for bad in ("/login", "/login?k=", f"/login?k={k[:-1]}", f"/login?k={k}a", f"/login?k={k}&k={k}", f"/login?k={k}&k=x",
+                "/login?k=" + "!" * 43, f"/login?x={k}"):
+        status, _, r = req("GET", bad, cookie="")
+        assert status == 303 and r.getheader("Location") == "/ampi/" and "#" not in r.getheader("Location")
+        assert "default-src 'none'" in r.getheader("Content-Security-Policy")
+    assert req("POST", f"/login?k={k}", {})[0] == 405
     assert not asked
 
 

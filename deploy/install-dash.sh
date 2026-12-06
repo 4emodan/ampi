@@ -138,6 +138,8 @@ install -m 644 "$SRC/deploy/nginx-ampi-limits.conf" /etc/nginx/conf.d/ampi-limit
 sed "s/@HOST@/$HOST/g" "$SRC/deploy/nginx-ampi.conf" > /etc/nginx/sites-available/ampi
 ln -sfn ../sites-available/ampi /etc/nginx/sites-enabled/ampi
 nginx -t 2>/dev/null || { rm -f /etc/nginx/sites-enabled/ampi; nginx -t; echo "nginx refused the new site; left out" >&2; exit 1; }
+# the sign-in link carries its key in the query: the site must keep no access log
+grep -Eq "^[[:space:]]*access_log[[:space:]]+off;" /etc/nginx/sites-available/ampi || { rm -f /etc/nginx/sites-enabled/ampi; echo "the site config has no 'access_log off;': left out" >&2; exit 1; }
 systemctl reload nginx
 systemctl enable --now ampi-cert.timer >/dev/null 2>&1
 if ! ufw status | grep -q '^443/tcp'; then

@@ -32,7 +32,7 @@ TRANSCRIPT_POLL = 3
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 MAX_PHOTO_BYTES = 10 * 1024 * 1024
 PHOTO_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp"}
-DASH_KEY = re.compile(r"#k=[A-Za-z0-9_-]{43}")
+DASH_KEY = re.compile(r"([#?&])k=[A-Za-z0-9_-]{43}")  # the dashboard link: /ampi/login?k=KEY (or /ampi/#k=KEY)
 SEND_FILE_RE = re.compile(r"^\s*SEND_FILE:\s*(.+?)\s*$", re.M)
 MAIL_FILES = "inbox/mail"  # files from emails (gmail download): the owner's private chat only
 PROTECT_SECONDS = 3.0  # in a protected private chat: what comes within this time belongs together (an album, a forward + words)
@@ -335,7 +335,7 @@ class ProfileBot:
 
     async def handle_message(self, msg: dict) -> None:
         if DASH_KEY.search(raw := json.dumps(msg)):  # a dashboard link quoted or sent back: its key is for nobody here
-            msg = json.loads(DASH_KEY.sub("#k=" + "x" * 43, raw))  # (the same length: entities stay in place)
+            msg = json.loads(DASH_KEY.sub(r"\1k=" + "x" * 43, raw))  # (the same length: entities stay in place)
         chat = msg.get("chat") or {}
         user = msg.get("from") or {}
         chat_type = chat.get("type")

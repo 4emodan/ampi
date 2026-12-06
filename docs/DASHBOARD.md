@@ -2,7 +2,7 @@
 
 The hub's pages (overview, abilities, watchers, activity; not the address book) at `https://HOST/ampi/`.
 
-- **Signing in:** send `/dashboard` to Ampi in the private chat. The link works once, for 5 minutes. A session lasts 12 hours at most
+- **Signing in:** send `/dashboard` to Ampi in the private chat. The link (`https://HOST/ampi/login?k=...`) works once, for 5 minutes: `/login` answers 303 to `/ampi/#k=...` (the key moves into the fragment, which no server sees, and the page trades it for a session; a wrong or missing key just goes to `/ampi/`). nginx keeps no access log and logs refusals without the request line, so the key stays out of its logs. A session lasts 12 hours at most
   and ends after an hour without use. `/dashboard off` signs out everywhere. Every sign-in is reported in Telegram.
 - **Changing:** stricter settings apply at once and are reported; looser ones wait for your approval in Telegram.
 - **Parts:** nginx (HTTPS) → `ampi-dash` (user `ampidash`, no data, no network) → `ampi-tools`, which checks the session on every

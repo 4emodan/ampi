@@ -79,13 +79,15 @@ class Handler(BaseHTTPRequestHandler):
         except OSError:
             pass
 
-    def _send(self, status: int, body: bytes, ctype: str, cookie: str | None = None) -> None:
+    def _send(self, status: int, body: bytes, ctype: str, cookie: str | None = None, location: str | None = None) -> None:
         self.send_response(status)
         for k, v in HEADERS.items():
             self.send_header(k, v)
         if cookie is not None:
             self.send_header("Set-Cookie", f"{COOKIE}={cookie}; Path=/; Secure; HttpOnly; SameSite=Strict"
                              + ("; Max-Age=43200" if cookie else "; Max-Age=0"))
+        if location is not None:
+            self.send_header("Location", location)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         if self.close_connection:
@@ -166,6 +168,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._api(path)
             if self.command not in ("GET", "HEAD"):
                 raise Refused(405, "not allowed")
+            if path == "/login":  # the link in Telegram: moves the key into the fragment, which no server ever sees
+                ks = parse_qs(urlsplit(self.path).query).get("k", [])
+                to = f"/ampi/#k={ks[0]}" if len(ks) == 1 and KEY.fullmatch(ks[0]) else "/ampi/"  # (nginx took /ampi/ off the path)
+                return self._send(303, b"", "text/plain; charset=utf-8", location=to)
             name = PAGES.get(path) or (path[1:] if path in ASSETS else None)
             if name is None:
                 raise Refused(404, "not found")
