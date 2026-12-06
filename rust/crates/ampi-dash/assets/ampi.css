@@ -52,7 +52,7 @@ main { flex: 999 1 560px; min-width: 0; padding: 24px 32px 40px; }
 .top .tools { margin: 0; }
 
 /* controls */
-.btn { display: inline-flex; align-items: center; justify-content: center; height: 40px; padding: 0 16px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); font-weight: 600; }
+.btn { white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; height: 40px; padding: 0 16px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); font-weight: 600; }
 .btn:hover { border-color: var(--ink); }
 .btn.primary { background: var(--volt); border-color: var(--volt); color: var(--onVolt); }
 .btn.danger { color: var(--bad); }
@@ -82,8 +82,8 @@ details.kv { padding: 8px 0; border-top: 1px solid var(--line); }
 .k small { display: block; }
 .oprow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; justify-content: space-between; padding: 10px 0; border-top: 1px solid var(--line); }
 .oprow .k { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
-.line { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); }
-.grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 10px 0; border-top: 1px solid var(--line); }
+.grow { flex: 1 1 120px; min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
 .empty { color: var(--mute); text-align: center; padding: 16px 8px; font-family: var(--disp); }
 .warn { color: var(--warn); }
 .stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
@@ -126,7 +126,11 @@ details.twice[open] > summary { display: none; }
 @media (max-width: 900px) {
   .shell { flex-direction: column; }
   .nav { width: auto; flex-direction: row; align-items: center; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line); padding: 8px 12px; }
-  .brand { padding: 0 8px 0 0; }
+  .brand { padding: 0 8px 0 0; flex: none; }
+  .nl { height: 40px; padding: 0 10px; flex: none; }
+  .foot .btn { height: 36px; padding: 0 10px; }
+  .top { flex-wrap: nowrap; align-items: flex-start; gap: 8px; }
+  .head { flex: 1 1 0; }
   .brandtxt { display: none; }
   .foot { margin: 0 0 0 auto; flex-direction: row; align-items: center; padding: 6px 10px; }
   .foot b { display: none; }

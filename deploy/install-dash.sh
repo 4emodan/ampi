@@ -2,6 +2,11 @@
 # The dashboard on the web (https://HOST/ampi/), docs/DASHBOARD.md. Run as root from a checkout, after install-tools.sh:
 #   sudo bash deploy/install-dash.sh HOST          HOST: this server's public IPv4 address
 #   sudo bash deploy/install-dash.sh --uninstall
+# The dashboard runs as dash.py (Python) or as the Rust binary (docs/rust/stage1b-dashboard.md, section 10 and P9):
+#   sudo bash deploy/install-dash.sh --rust PATH_TO_BINARY        switch to the Rust binary (its sha256 must be in rust/dist/manifest.txt)
+#   sudo bash deploy/install-dash.sh --python                     switch back to dash.py (which stays installed)
+#   sudo bash deploy/install-dash.sh HOST --rust PATH_TO_BINARY   install, then switch
+# The switch is a systemd drop-in (ampi-dash.service.d/rust.conf); the socket, user, environment file and hardening stay.
 # It opens port 443, installs Certbot in /opt/certbot-ampi (apart from the system's) and gets a Let's Encrypt certificate.
 # By running it you accept Let's Encrypt's Subscriber Agreement. Nothing on port 80 changes, except the path it checks.
 set -euo pipefail
@@ -13,9 +18,71 @@ LE=(--config-dir /etc/letsencrypt-ampi --work-dir /var/lib/letsencrypt-ampi --lo
 SRC=$(cd "$(dirname "$0")/.." && pwd)
 SITE80=${SITE80:-/etc/nginx/sites-available/dashboard}
 CONF=/home/ampitools/config.toml
+BIN=$LIB/ampi-dash
+DROPIN_DIR=/etc/systemd/system/ampi-dash.service.d
+DROPIN=$DROPIN_DIR/rust.conf
+MANIFEST=$SRC/rust/dist/manifest.txt
 [[ $EUID -eq 0 ]] || { echo "Run as root" >&2; exit 1; }
 
+HOST="" RUST_BIN="" PYTHON=0 UNINSTALL=0
+while (($#)); do
+  case $1 in
+    --uninstall) UNINSTALL=1 ;;
+    --python) PYTHON=1 ;;
+    --rust) shift; RUST_BIN=${1:-}; [[ -n $RUST_BIN ]] || { echo "--rust needs the path of the binary" >&2; exit 1; } ;;
+    -*) echo "unknown option $1" >&2; exit 1 ;;
+    *) [[ -z $HOST ]] || { echo "one HOST only" >&2; exit 1; }; HOST=$1 ;;
+  esac
+  shift
+done
+if ((UNINSTALL)) && [[ -n $HOST$RUST_BIN || $PYTHON == 1 ]]; then echo "--uninstall stands alone" >&2; exit 1; fi
+if [[ -n $RUST_BIN && $PYTHON == 1 ]]; then echo "--rust and --python exclude each other" >&2; exit 1; fi
+
 SITE80=$(readlink -f "$SITE80" 2>/dev/null || echo "$SITE80")
+
+# The Rust binary's sha256 against the manifest in this checkout; fails loudly.
+verify_rust() {
+  local file=$1 want have
+  [[ -f $file && ! -L $file ]] || { echo "$file isn't a plain file" >&2; return 1; }
+  [[ -f $MANIFEST ]] || { echo "$MANIFEST is missing: the manifest comes with the checkout" >&2; return 1; }
+  want=$(awk '$2 == "ampi-dash" || $2 == "*ampi-dash" { print $1 }' "$MANIFEST")
+  [[ $want =~ ^[0-9a-f]{64}$ ]] || { echo "$MANIFEST has no sha256 for ampi-dash" >&2; return 1; }
+  have=$(sha256sum "$file" | cut -d' ' -f1)
+  [[ $have == "$want" ]] || { echo "$file has sha256 $have, the manifest says $want: not installed" >&2; return 1; }
+}
+
+# Installs the verified binary (checked again as installed) and the drop-in, then restarts the service (the socket stays).
+use_rust() {
+  local tmp
+  install -d -o root -g root -m 755 "$LIB"
+  tmp=$(mktemp "$LIB/.ampi-dash.XXXXXX")
+  install -o root -g root -m 755 "$RUST_BIN" "$tmp"
+  verify_rust "$tmp" || { rm -f "$tmp"; exit 1; }
+  mv -f "$tmp" "$BIN"
+  install -d -o root -g root -m 755 "$DROPIN_DIR"
+  printf '[Service]\nExecStart=\nExecStart=%s\n' "$BIN" > "$DROPIN"  # (the empty line clears dash.py's)
+  chmod 644 "$DROPIN"
+  systemctl daemon-reload
+  systemctl restart ampi-dash.service
+  echo "Now the Rust binary: $BIN"
+}
+
+use_python() {
+  rm -f "$DROPIN"
+  rmdir "$DROPIN_DIR" 2>/dev/null || true
+  systemctl daemon-reload
+  systemctl restart ampi-dash.service
+  echo "Now dash.py."
+}
+
+# A switch on its own needs the service installed already.
+if [[ -z $HOST ]] && ((! UNINSTALL)); then
+  [[ -n $RUST_BIN || $PYTHON == 1 ]] || { echo "Give this server's public IPv4 address, or --rust BINARY, --python or --uninstall" >&2; exit 1; }
+  [[ -f /etc/systemd/system/ampi-dash.service && -d $LIB ]] || { echo "Install the dashboard first (HOST)" >&2; exit 1; }
+  if [[ -n $RUST_BIN ]]; then verify_rust "$RUST_BIN" || exit 1; use_rust; else use_python; fi
+  exit 0
+fi
+[[ -z $RUST_BIN ]] || verify_rust "$RUST_BIN" || exit 1  # (before anything is changed)
 
 # Writes (or, with "", removes) our own marked lines in config.toml; nothing else there is touched.
 web_config() {
@@ -50,13 +117,15 @@ os.replace(tmp, path)
 PY
 }
 
-if [[ ${1:-} == --uninstall ]]; then
+if ((UNINSTALL)); then
   systemctl disable --now ampi-dash.socket ampi-dash.service ampi-cert.timer 2>/dev/null || true
   rm -f /etc/nginx/sites-enabled/ampi /etc/nginx/sites-available/ampi /etc/nginx/conf.d/ampi-limits.conf
   sed -i '\#include /etc/nginx/snippets/ampi-acme.conf;#d' "$SITE80" 2>/dev/null || true
   rm -f /etc/nginx/snippets/ampi-acme.conf
   nginx -t && systemctl reload nginx
   [[ ! -f /etc/ampi-dash/ufw ]] || ufw --force delete allow 443/tcp >/dev/null 2>&1 || true
+  rm -rf "$DROPIN_DIR"  # (named outright: the glob below does not remove a directory)
+  rm -f "$BIN"
   rm -f /etc/systemd/system/ampi-dash.s* /etc/systemd/system/ampi-cert.*
   systemctl daemon-reload
   web_config ""
@@ -67,7 +136,6 @@ if [[ ${1:-} == --uninstall ]]; then
   exit 0
 fi
 
-HOST=${1:-}
 [[ $HOST =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || { echo "Give this server's public IPv4 address" >&2; exit 1; }
 ip -4 -o addr show | grep -qF " $HOST/" || { echo "$HOST isn't an address of this server" >&2; exit 1; }
 [[ $CERTBOT_VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Set CERTBOT_VERSION (5.10.0 or newer)" >&2; exit 1; }
@@ -151,6 +219,12 @@ echo "==> ampi-tools"
 web_config "https://$HOST"
 systemctl restart ampi-tools
 sleep 3
+
+if [[ -n $RUST_BIN ]]; then
+  echo "==> The Rust binary"
+  use_rust
+  sleep 1
+fi
 
 echo "==> Check"
 curl -sS -o /dev/null -w '    page: %{http_code}\n' "https://$HOST/ampi/"
