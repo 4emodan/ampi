@@ -50,7 +50,7 @@ class WebSessions:
             raise ToolError("the dashboard isn't set up on the web (deploy/install-dash.sh); it opens over SSH")
         key = secrets.token_urlsafe(32)
         self.link = (_h(key), self.clock() + LINK_TTL)  # (the one before stops working)
-        return f"{self.url}/ampi/#k={key}"
+        return f"{self.url}/ampi/login?k={key}"  # (/login answers 303 to /ampi/#k=KEY: Telegram previews can open it)
 
     def login(self, key: Any) -> str:
         link = self.link
