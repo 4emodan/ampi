@@ -763,6 +763,66 @@ def run_json_text(inp: dict) -> dict:
     return jsonable(JSON_WRITERS[inp["writer"]](inp["args"]))
 
 
+# ----------------------------------------------------------------------------------------------- bridge_claude_args
+
+PROMPT_PYTHON = "<python>"  # the interpreter that runs the permission MCP server: not part of the contract
+PROMPT_SOCKET = "<runtime>/permission-main.sock"
+PROMPT_TOKEN = "<run-token>"
+
+
+def prompt_inputs() -> list[dict]:
+    """The scenarios the contract tests (tests/contract/test_bridge_*.py) run the bridge in: profile "main", fake chat title
+    "Group" for the group. `react` is whether the conversation has emoji reactions on (the default)."""
+    return [
+        {"scenario": "private", "ask_permissions": False},
+        {"scenario": "private_permissions", "ask_permissions": True},
+        {"scenario": "group", "ask_permissions": False, "group": "clip", "title": "Group"},
+        {"scenario": "watcher_agent", "name": "w", "task": "Think about the mail."},
+    ]
+
+
+class _NoSettings:
+    """The bridge's Store, with nothing saved: no persona, nothing protected."""
+
+    def get_setting(self, *_a):
+        return None
+
+    def settings(self, *_a):
+        return {}
+
+
+def run_prompt(inp: dict) -> dict:
+    """What `claude` is given for --append-system-prompt and --mcp-config, built by today's code (bot.py's own methods).
+
+    Normalised on purpose: the MCP server's interpreter -> "<python>", the permission socket's folder -> "<runtime>", the
+    run token (random hex) -> "<run-token>". Nothing else in the prompts varies (no dates, pids or paths).
+    """
+    from assistant_bridge import bot as bridge_bot, reactions
+    from assistant_bridge.config import Group, Profile
+    from assistant_bridge.permissions import PermissionBroker
+    from assistant_bridge.watch import pipeline as pl
+
+    if inp["scenario"] == "watcher_agent":  # a pipeline agent step: Services.system_prompt is "" in the engine
+        return {"append_system_prompt": pl.AGENT_SYSTEM.format(name=inp["name"], task=inp["task"]), "mcp_config": None,
+                "permission_prompt_tool": None}
+    groups = (Group(-100123, inp["group"], 0, True),) if inp.get("group") else ()
+    profile = Profile(name="main", bot_token_env="MAIN_BOT_TOKEN", bot_token="123456:x", owner_ids=frozenset({111}),
+                      workspace=Path("/nonexistent/workspace"), model="sonnet", allowed_tools=(), extra_args=(),
+                      groups=groups, ask_permissions=inp["ask_permissions"])
+    bot = object.__new__(bridge_bot.ProfileBot)
+    bot.profile, bot.store, bot.system_prompt = profile, _NoSettings(), bridge_bot.bridge_system_prompt(profile)
+    system = bot._system_prompt() + "\n\n" + reactions.PROMPT  # (private chats and groups: reactions are on)
+    if groups:
+        system += "\n\n" + bot._group_prompt(groups[0], inp["title"])
+    mcp_config = tool = None
+    if profile.ask_permissions:
+        broker = object.__new__(PermissionBroker)
+        broker.path, broker.timeout = PROMPT_SOCKET, 600
+        args, _env = broker.mcp_setup(PROMPT_TOKEN, PROMPT_PYTHON)
+        mcp_config, tool = json.loads(args[args.index("--mcp-config") + 1]), args[args.index("--permission-prompt-tool") + 1]
+    return {"append_system_prompt": system, "mcp_config": mcp_config, "permission_prompt_tool": tool}
+
+
 # -------------------------------------------------------------------------------------------------------- registry
 
 class Vector:
@@ -811,4 +871,12 @@ VECTORS: list[Vector] = [
            note="R1: SQL LIKE and Python substring tests run against this text, so spacing, key order and escaping are the contract. "
                 "approvals/permissions/bridge state use json.dumps defaults (ensure_ascii=True); audit.detail, wt_items.item, wt_parked.ctx "
                 "use ensure_ascii=False"),
+    Vector("bridge_claude_args", "ProfileBot._system_prompt + reactions.PROMPT [+ _group_prompt]; Pipeline._agent's AGENT_SYSTEM; "
+           "PermissionBroker.mcp_setup",
+           "src/assistant_bridge/bot.py:bridge_system_prompt, ProfileBot._system_prompt, _group_prompt; "
+           "src/assistant_bridge/watch/pipeline.py:AGENT_SYSTEM; src/assistant_bridge/permissions.py:PermissionBroker.mcp_setup",
+           prompt_inputs, run_prompt,
+           note="the exact --append-system-prompt text and --mcp-config JSON a claude run is given (tests/contract/test_bridge_*.py "
+                "compare what the bridge process passes). Normalised: MCP interpreter -> <python>, socket folder -> <runtime>, "
+                "run token -> <run-token>; nothing else varies. The MCP server's command and args are today's Python server."),
 ]

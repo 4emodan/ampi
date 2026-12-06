@@ -38,6 +38,7 @@ Run the tests: `uv run pytest -q tests/vectors` (Windows, any Python) or
 | `text_render.json` | `text.markdown_to_html` (with and without links) and `text.split_markdown` (the message splitter) |
 | `spec_starter.json` | `watch_spec.parse` of valid documents (name, triggers, steps, limits, hash, manifest, risk) and refused ones with the first error text |
 | `json_text.json` | R1: the exact `json.dumps` text each writer stores in a JSON column, read back raw from SQLite |
+| `bridge_claude_args.json` | the exact `--append-system-prompt` text (private, private with permissions, group, watcher agent step) and the `--mcp-config` / `--permission-prompt-tool` of a claude run; interpreter, socket folder and run token normalised (`tests/contract/bridge_util.py: golden_args, observed_args`) |
 | `json_columns.json`, `json_columns.py` | R1: every JSON column, its writer line, the lines that search it as text, the dumps kwargs; `test_json_columns.py` checks the lines still say that |
 | `schemas/<db>.json`, `schemas.py` | R10: pinned structure of bridge, approvals, watch, telegram, permissions, vault, flows; `describe_db(path)` is the helper |
 | `test_schemas.py` | fresh databases equal the pins; upgrade paths (ALTER TABLE) from the oldest shapes equal the pins |
