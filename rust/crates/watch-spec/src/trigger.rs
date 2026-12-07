@@ -221,10 +221,7 @@ fn check_ignore(p: &PyStr, where_: &str) -> Result<()> {
 /// guard against them; a trigger from `parse` never causes one).
 pub fn trigger_identity(t: &Value) -> Result<String> {
     let Value::Dict(d) = t else {
-        return Err(Error::crash(
-            "TypeError",
-            format!("'{}' object is not subscriptable", t.type_name()),
-        ));
+        return Err(crate::py::subscript_error(t));
     };
     let ty = d
         .get(&key("type"))

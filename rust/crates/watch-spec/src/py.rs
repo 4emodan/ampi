@@ -8,7 +8,7 @@
 
 use std::borrow::Cow;
 
-use pyjson::{Dict, PyInt, PyStr, Value, float};
+use pyjson::{Dict, Foreign, PyInt, PyStr, Value, float};
 use pytext::{chars, tables};
 
 use crate::error::{Error, Result};
@@ -112,29 +112,134 @@ fn int_equals_float(n: &PyInt, f: f64) -> bool {
     n.is_negative() == (f < 0.0) && n.digits() == format!("{:.0}", f.abs())
 }
 
-/// `a == b` with Python's rules: `True == 1`, `1 == 1.0` (exactly), dicts without regard to order.
+/// `a == b` with Python's rules: `True == 1`, `1 == 1.0` (exactly), dicts without regard to order, aware
+/// datetimes by the instant they name. Written with a work list, so a value nested as deeply as `json.loads`
+/// accepts (Python compares it too) cannot exhaust the stack.
+///
+/// A NaN compares unequal to itself even inside a container; Python's `x is y` shortcut for the same object
+/// would make `[nan] == [nan]` true when both lists hold one `nan` object. Values here are trees (no shared
+/// objects), so this errs towards "not equal", which fails closed for a condition or a route.
 #[must_use]
 pub fn eq(a: &Value, b: &Value) -> bool {
-    match (a, b) {
-        (Value::Null, Value::Null) => true,
-        (Value::Str(x), Value::Str(y)) => x == y,
-        (Value::Float(x), Value::Float(y)) => x == y,
-        (Value::List(x), Value::List(y)) => {
-            x.len() == y.len() && x.iter().zip(y).all(|(p, q)| eq(p, q))
+    let mut pending: Vec<(&Value, &Value)> = vec![(a, b)];
+    while let Some((a, b)) = pending.pop() {
+        match (a, b) {
+            (Value::Null, Value::Null) => {}
+            (Value::Str(x), Value::Str(y)) => {
+                if x != y {
+                    return false;
+                }
+            }
+            (Value::Float(x), Value::Float(y)) => {
+                if x != y {
+                    return false;
+                }
+            }
+            (Value::List(x), Value::List(y)) => {
+                if x.len() != y.len() {
+                    return false;
+                }
+                pending.extend(x.iter().zip(y));
+            }
+            (Value::Dict(x), Value::Dict(y)) => {
+                if x.len() != y.len() {
+                    return false;
+                }
+                for (k, v) in x {
+                    match y.get(k) {
+                        Some(w) => pending.push((v, w)),
+                        None => return false,
+                    }
+                }
+            }
+            (Value::Foreign(x), Value::Foreign(y)) => {
+                if !foreign_eq(x, y) {
+                    return false;
+                }
+            }
+            (Value::Float(f), other) | (other, Value::Float(f)) => {
+                if !as_int(other).is_some_and(|n| int_equals_float(&n, *f)) {
+                    return false;
+                }
+            }
+            (x, y) => match (as_int(x), as_int(y)) {
+                (Some(p), Some(q)) if p == q => {}
+                _ => return false,
+            },
         }
-        (Value::Dict(x), Value::Dict(y)) => {
-            x.len() == y.len() && x.iter().all(|(k, v)| y.get(k).is_some_and(|w| eq(v, w)))
-        }
-        (Value::Float(f), other) | (other, Value::Float(f)) => {
-            as_int(other).is_some_and(|n| int_equals_float(&n, *f))
-        }
-        (x, y) => match (as_int(x), as_int(y)) {
-            (Some(p), Some(q)) => p == q,
-            _ => false,
-        },
     }
+    true
 }
 
+/// `date == date`, `time == time`, `datetime == datetime` as Python compares them. A `datetime` is not equal to
+/// a plain `date`; a naive and an aware datetime are never equal; two aware ones are equal when they name the
+/// same instant (`+01:00` and `+00:00` an hour apart).
+fn foreign_eq(x: &Foreign, y: &Foreign) -> bool {
+    if x.type_name != y.type_name {
+        return false;
+    }
+    if x.type_name == "datetime" {
+        return match (instant(&x.text), instant(&y.text)) {
+            (Some(p), Some(q)) => p == q,
+            _ => x.text == y.text,
+        };
+    }
+    x.text == y.text
+}
+
+/// What a datetime's `isoformat()` names: `(Some(microseconds since the epoch as UTC), true)` for an aware one,
+/// the local microseconds for a naive one. `None` for text that is not an ISO datetime.
+fn instant(text: &str) -> Option<(i128, bool)> {
+    let b = text.as_bytes();
+    let num = |from: usize, len: usize| -> Option<i128> {
+        let digits = b.get(from..from + len)?;
+        digits.iter().all(u8::is_ascii_digit).then(|| {
+            digits
+                .iter()
+                .fold(0i128, |n, d| n * 10 + i128::from(d - b'0'))
+        })
+    };
+    let (year, month, day) = (num(0, 4)?, num(5, 2)?, num(8, 2)?);
+    let (hour, minute, second) = (num(11, 2)?, num(14, 2)?, num(17, 2)?);
+    let mut at = 19;
+    let mut micros = 0i128;
+    if b.get(at) == Some(&b'.') {
+        let digits = text
+            .get(at + 1..)?
+            .bytes()
+            .take_while(u8::is_ascii_digit)
+            .count();
+        micros =
+            num(at + 1, digits)? * 10i128.pow(u32::try_from(6usize.checked_sub(digits)?).ok()?);
+        at += 1 + digits;
+    }
+    // days since 1970-01-01 of a proleptic Gregorian date
+    let (y, m) = if month <= 2 {
+        (year - 1, month + 9)
+    } else {
+        (year, month - 3)
+    };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * m + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    let local = ((days * 24 + hour) * 60 + minute) * 60 + second;
+    let local = local * 1_000_000 + micros;
+    match b.get(at) {
+        None => Some((local, false)),
+        Some(&sign @ (b'+' | b'-')) => {
+            let (oh, om) = (num(at + 1, 2)?, num(at + 4, 2)?);
+            let mut offset = (oh * 60 + om) * 60;
+            if b.get(at + 6) == Some(&b':') {
+                offset += num(at + 7, 2)?;
+            }
+            let offset = if sign == b'-' { -offset } else { offset };
+            Some((local - offset * 1_000_000, true))
+        }
+        Some(_) => None,
+    }
+}
 /// `v in items` for a list (`==` against each item).
 #[must_use]
 pub fn in_list(v: &Value, items: &[Value]) -> bool {
@@ -182,31 +287,100 @@ pub fn repr(s: &str) -> String {
     repr_str(&PyStr::from(s))
 }
 
-/// `repr(v)` of a JSON-shaped value.
+/// `repr(v)` of a JSON-shaped value (a work list, not recursion: Python's C `repr` handles the depth
+/// `json.loads` allows).
 #[must_use]
 pub fn repr_value(v: &Value) -> String {
+    enum Work<'a> {
+        Text(String),
+        Val(&'a Value),
+    }
+    let mut out = String::new();
+    let mut work = vec![Work::Val(v)];
+    while let Some(item) = work.pop() {
+        let v = match item {
+            Work::Text(s) => {
+                out.push_str(&s);
+                continue;
+            }
+            Work::Val(v) => v,
+        };
+        match v {
+            Value::Null => out.push_str("None"),
+            Value::Bool(true) => out.push_str("True"),
+            Value::Bool(false) => out.push_str("False"),
+            Value::Int(n) => out.push_str(&n.to_string()),
+            Value::Float(f) => out.push_str(&float::repr(*f)),
+            Value::Str(s) => out.push_str(&repr_str(s)),
+            Value::Foreign(o) => out.push_str(&o.repr),
+            Value::List(l) => {
+                out.push('[');
+                work.push(Work::Text("]".to_owned()));
+                for (i, x) in l.iter().enumerate().rev() {
+                    work.push(Work::Val(x));
+                    if i > 0 {
+                        work.push(Work::Text(", ".to_owned()));
+                    }
+                }
+            }
+            Value::Dict(d) => {
+                out.push('{');
+                work.push(Work::Text("}".to_owned()));
+                for (i, (k, x)) in d.iter().enumerate().rev() {
+                    work.push(Work::Val(x));
+                    work.push(Work::Text(format!("{}: ", repr_str(k))));
+                    if i > 0 {
+                        work.push(Work::Text(", ".to_owned()));
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// `str(v)` (what an f-string or `str.join` shows): the text itself for a str, `repr` for anything else except a
+/// datetime, which `str()` writes with a space instead of the `T`.
+#[must_use]
+pub fn str_of(v: &Value) -> String {
     match v {
-        Value::Null => "None".to_owned(),
-        Value::Bool(true) => "True".to_owned(),
-        Value::Bool(false) => "False".to_owned(),
-        Value::Int(n) => n.to_string(),
-        Value::Float(f) => float::repr(*f),
-        Value::Str(s) => repr_str(s),
-        Value::Foreign(o) => o.repr.clone(),
-        Value::List(l) => {
-            let items: Vec<String> = l.iter().map(repr_value).collect();
-            format!("[{}]", items.join(", "))
-        }
-        Value::Dict(d) => {
-            let items: Vec<String> = d
-                .iter()
-                .map(|(k, v)| format!("{}: {}", repr_str(k), repr_value(v)))
-                .collect();
-            format!("{{{}}}", items.join(", "))
-        }
+        Value::Str(s) => s.to_string_lossy().into_owned(),
+        Value::Foreign(o) if o.type_name == "datetime" => o.text.replacen('T', " ", 1),
+        Value::Foreign(o) => o.text.clone(),
+        other => repr_value(other),
     }
 }
 
+/// `TypeError` of `obj[key]` with a str key on something that is not a dict.
+#[must_use]
+pub fn subscript_error(v: &Value) -> Error {
+    Error::crash(
+        "TypeError",
+        match v {
+            Value::List(_) => "list indices must be integers or slices, not str".to_owned(),
+            Value::Str(_) => "string indices must be integers, not 'str'".to_owned(),
+            other => format!("'{}' object is not subscriptable", other.type_name()),
+        },
+    )
+}
+
+/// `AttributeError` of `obj.name` where `obj` has no such attribute.
+#[must_use]
+pub fn attribute_error(v: &Value, name: &str) -> Error {
+    Error::crash(
+        "AttributeError",
+        format!("'{}' object has no attribute '{name}'", v.type_name()),
+    )
+}
+
+/// `TypeError` of iterating something that cannot be iterated.
+#[must_use]
+pub fn not_iterable(v: &Value) -> Error {
+    Error::crash(
+        "TypeError",
+        format!("'{}' object is not iterable", v.type_name()),
+    )
+}
 /// The error of `hash(v)` where `v` is a list or dict (a dict lookup or set insert with it as the key).
 #[must_use]
 pub fn unhashable(v: &Value) -> Option<Error> {

@@ -33,7 +33,8 @@ pub struct Failure {
 /// `_failure(error)` (`engine.py:133`).
 ///
 /// # Errors
-/// Only if the pattern table is broken.
+/// A regex engine error: a pattern of the fixed table fails to build (cannot happen), or a search runs out of the
+/// engine's backtracking budget (it grows with the text; a megabyte of text is inside it, see `tests/limits.rs`).
 pub fn failure(error: &str) -> Result<Failure> {
     let m = STEP_FAILED.match_(error)?;
     let Some(m) = m else {
@@ -61,7 +62,8 @@ static STEP_PREFIX: Pat = Pat::new(r"step ([a-z][a-z0-9_]*):");
 /// Instagram/Threads can quote messages.
 ///
 /// # Errors
-/// Only if the pattern table is broken.
+/// A regex engine error: a pattern of the fixed table fails to build (cannot happen), or a search runs out of the
+/// engine's backtracking budget (it grows with the text; a megabyte of text is inside it, see `tests/limits.rs`).
 pub fn kept_error(social: bool, error: Option<&str>) -> Result<Option<String>> {
     let Some(error) = error.filter(|e| !e.is_empty()) else {
         return Ok(error.map(str::to_owned));
@@ -91,10 +93,12 @@ pub enum Retry {
 
 /// `status == "failed" and row is not None and st.actions == 0 and error and TRANSIENT.search(error)`, then
 /// `attempts < len(RETRY_DELAYS)`. A run that acted (`actions > 0`, which includes a failed agent step that may
-/// have acted) is never retried. `attempts` is `row.get("attempts", 0)`.
+/// have acted) is never retried. `attempts` is `row.get("attempts", 0)`: a count that starts at 0 and only goes up
+/// (hence `u32`; Python would index `RETRY_DELAYS[-1]` for a negative one, which no row ever holds).
 ///
 /// # Errors
-/// Only if the pattern table is broken.
+/// A regex engine error: a pattern of the fixed table fails to build (cannot happen), or a search runs out of the
+/// engine's backtracking budget (it grows with the text; a megabyte of text is inside it, see `tests/limits.rs`).
 pub fn retry_decision(
     status: &str,
     has_row: bool,

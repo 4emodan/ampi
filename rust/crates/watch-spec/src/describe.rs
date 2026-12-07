@@ -1,5 +1,9 @@
 //! What the owner reads before approving a watcher (`watch_spec.py:935-1023`): `describe`, `trigger_text`, `_c`,
 //! `_route_text`.
+//!
+//! Known difference: the text is built as a Rust `String`, so a lone surrogate in a spec value shows as U+FFFD in
+//! the reasons of `risk` and as U+E000 in `_c` (Python keeps the surrogate). TOML refuses a surrogate escape, so a
+//! spec from `parse` cannot hold one; only a hand-built entry can.
 
 use pyjson::{Dict, DumpOptions, Value, dumps_py, float};
 
@@ -18,7 +22,8 @@ fn crash_re(e: &pytext::PyReError) -> Error {
 /// characters with an ellipsis.
 ///
 /// # Errors
-/// Only if the pattern table is broken.
+/// A regex engine error: the pattern of the fixed table fails to build (cannot happen), or a search runs out of the
+/// engine's backtracking budget (it grows with the text; a megabyte of text is inside it, see `tests/limits.rs`).
 pub fn clean_text(text: &str, limit: usize) -> Result<String> {
     let spaced = HIDDEN_RE
         .regex()?

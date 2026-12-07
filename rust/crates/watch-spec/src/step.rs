@@ -98,7 +98,8 @@ pub fn declared_action(a: &Value, where_: &str) -> Result<Value> {
 /// The agent tools a step may name: `AGENT_TOOL_RE.fullmatch(t)`.
 ///
 /// # Errors
-/// Only if the pattern table is broken.
+/// A regex engine error: a pattern of the fixed table fails to build (cannot happen), or a search runs out of the
+/// engine's backtracking budget (it grows with the text; a megabyte of text is inside it, see `tests/limits.rs`).
 pub fn tool_syntax_ok(t: &str) -> Result<bool> {
     AGENT_TOOL_RE.is_full(t)
 }
@@ -106,7 +107,8 @@ pub fn tool_syntax_ok(t: &str) -> Result<bool> {
 /// `re.fullmatch(r"Bash\(([a-z0-9-]+):\*\)", t)`: the command a Bash tool allows.
 ///
 /// # Errors
-/// Only if the pattern table is broken.
+/// A regex engine error: a pattern of the fixed table fails to build (cannot happen), or a search runs out of the
+/// engine's backtracking budget (it grows with the text; a megabyte of text is inside it, see `tests/limits.rs`).
 pub fn bash_name(t: &str) -> Result<Option<String>> {
     Ok(BASH_NAME_RE
         .full(t)?
@@ -130,7 +132,8 @@ pub fn propose_forbidden(t: &str) -> bool {
 /// What `migrate.py` keeps of an old watcher's tools: it fits the syntax and is not in `AGENT_FORBIDDEN_BASH`.
 ///
 /// # Errors
-/// Only if the pattern table is broken.
+/// A regex engine error: a pattern of the fixed table fails to build (cannot happen), or a search runs out of the
+/// engine's backtracking budget (it grows with the text; a megabyte of text is inside it, see `tests/limits.rs`).
 pub fn migrate_keeps(t: &str) -> Result<bool> {
     Ok(tool_syntax_ok(t)? && !bash_command(t).is_some_and(|c| AGENT_FORBIDDEN_BASH.contains(&c)))
 }
@@ -139,7 +142,8 @@ pub fn migrate_keeps(t: &str) -> Result<bool> {
 /// and "acting" (a failed acting run is never retried).
 ///
 /// # Errors
-/// Only if the pattern table is broken.
+/// A regex engine error: a pattern of the fixed table fails to build (cannot happen), or a search runs out of the
+/// engine's backtracking budget (it grows with the text; a megabyte of text is inside it, see `tests/limits.rs`).
 pub fn is_changing_tool(t: &str) -> Result<bool> {
     crate::consts::AGENT_CHANGING_TOOLS.is_full(t)
 }

@@ -2,7 +2,7 @@
 //!
 //! Manifest entries are dicts in Python's shape and key order ([`pyjson::Value`]), because the keeper compares and
 //! stores them as JSON; `risk` and `grant_list` read entries a caller built by hand, with Python's `KeyError`
-//! for a missing field.
+//! for a missing field. A lone surrogate in a hand-built entry shows as U+FFFD in the reasons of `risk`.
 
 use pyjson::{Dict, Value};
 
@@ -11,14 +11,11 @@ use crate::error::{Error, Result};
 use crate::parse::Spec;
 use crate::py::{self, NULL, dict_of, eq, get, has, in_list, obj, set, truthy};
 use crate::step::{is_changing_tool, not_a_string};
-use crate::template::has_template;
+use crate::template::has_template_at;
 
-/// `str(v)` of a JSON-shaped value.
+/// `str(v)` of a JSON-shaped value (a lone surrogate in a str shows as U+FFFD: reasons are Rust `String`s).
 pub(crate) fn s_of(v: &Value) -> String {
-    match v {
-        Value::Str(s) => s.to_string_lossy().into_owned(),
-        other => py::repr_value(other),
-    }
+    py::str_of(v)
 }
 
 /// `_targets(op, args)` (`:824`): the route and subject arguments of a write operation, `null` where the value is
@@ -27,24 +24,27 @@ pub(crate) fn s_of(v: &Value) -> String {
 /// # Errors
 /// `RecursionError` for a value nested deeper than Python allows.
 pub fn targets(op: &str, args: &Value) -> Result<(Value, Value)> {
+    targets_at(op, args, 1)
+}
+
+/// [`targets`] called with `caller_frames` Python frames in use (`1` from module level, `2` from `manifest`).
+fn targets_at(op: &str, args: &Value, caller_frames: usize) -> Result<(Value, Value)> {
     let Some(info) = write_op(op) else {
         return Ok((Value::Dict(Dict::new()), Value::Dict(Dict::new())));
     };
-    let Some(args) = dict_of(args) else {
-        return Err(Error::crash(
-            "AttributeError",
-            "object has no attribute 'get'",
-        ));
+    let Some(args_d) = dict_of(args) else {
+        return Err(py::attribute_error(args, "get"));
     };
     let pick = |names: &[&str]| -> Result<Value> {
         let mut out = Dict::new();
         for k in names {
-            if has(args, k) {
-                let v = get(args, k);
+            if has(args_d, k) {
+                let v = get(args_d, k);
                 set(
                     &mut out,
                     k,
-                    if has_template(v)? {
+                    // `_targets` is one frame deeper than its caller, and calls `has_template`
+                    if has_template_at(v, caller_frames + 1)? {
                         Value::Null
                     } else {
                         v.clone()
@@ -161,7 +161,7 @@ pub fn manifest(spec: &Spec) -> Result<Vec<Value>> {
         match ty.as_str() {
             "adapter" => {
                 let op = s_of(get(s, "op"));
-                let (route, subject) = targets(&op, get(s, "args"))?;
+                let (route, subject) = targets_at(&op, get(s, "args"), 2)?;
                 out.push(obj(vec![
                     ("kind", Value::str("action")),
                     ("step", id),
@@ -211,15 +211,7 @@ fn need<'a>(d: &'a Dict, k: &str) -> Result<&'a Value> {
 }
 
 fn entry_dict(e: &Value) -> Result<&Dict> {
-    dict_of(e).ok_or_else(|| {
-        Error::crash(
-            "TypeError",
-            format!(
-                "{} indices must be integers or slices, not str",
-                e.type_name()
-            ),
-        )
-    })
+    dict_of(e).ok_or_else(|| py::subscript_error(e))
 }
 
 fn is_str(v: &Value, s: &str) -> bool {
@@ -259,6 +251,9 @@ pub fn risk(entries: &[Value]) -> Result<(&'static str, Vec<String>)> {
         if is_str(kind, "action") && truthy(need(d, "write")?) {
             let op_value = need(d, "op")?;
             let op = s_of(op_value);
+            if let Some(e) = py::unhashable(op_value) {
+                return Err(e);
+            }
             let info = match op_value {
                 Value::Str(_) => write_op(&op),
                 _ => None,
@@ -270,11 +265,9 @@ pub fn risk(entries: &[Value]) -> Result<(&'static str, Vec<String>)> {
                 "changes something"
             };
             bump(info.level.as_str(), format!("{op} ({how})"));
-            let Value::Dict(route) = need(d, "route")? else {
-                return Err(Error::crash(
-                    "AttributeError",
-                    "object has no attribute 'items'",
-                ));
+            let route_value = need(d, "route")?;
+            let Value::Dict(route) = route_value else {
+                return Err(py::attribute_error(route_value, "items"));
             };
             let variable: Vec<String> = route
                 .iter()
@@ -291,11 +284,18 @@ pub fn risk(entries: &[Value]) -> Result<(&'static str, Vec<String>)> {
                 );
             }
         } else if is_str(kind, "llm") && is_str(need(d, "mode")?, "agent") {
-            let Value::List(tools) = need(d, "tools")? else {
-                return Err(Error::crash("TypeError", "object is not iterable"));
+            // `for t in e["tools"]`: a list gives its items, a str its characters, a dict its keys
+            let tools: Vec<Value> = match need(d, "tools")? {
+                Value::List(items) => items.clone(),
+                Value::Str(s) => s
+                    .code_points()
+                    .map(|cp| Value::str(&char::from_u32(cp).unwrap_or('\u{E000}').to_string()))
+                    .collect(),
+                Value::Dict(keys) => keys.keys().map(|k| Value::Str(k.clone())).collect(),
+                other => return Err(py::not_iterable(other)),
             };
             let mut acting = Vec::new();
-            for t in tools {
+            for t in &tools {
                 if changing(t)? {
                     acting.push(s_of(t));
                 }
