@@ -1063,3 +1063,14 @@ Settled by this review, not asked again: Q3 (exit code): keep exit 0 for the swi
 languages afterwards (section 16); Rust returns 0 too. Q5: Option A for the Server, agreed with the Vigla session. Q6: the
 binary path travels through the `rust.conf` drop-in (`AMPI_PYTHON`) or the MCP config env; no new config key (rule 1).
 Old Q8 (`watchers.py`): kept, `tests/test_watchers.py` uses it (S9).
+
+S15. **Owner answers, 7 December 2026 (override earlier sections).**
+- Q2: approved. `rusqlite` (bundled), `fancy-regex`, `jiff`, and `toml` with `preserve_order` are allowed in Ampi's workspace.
+- Q1: a glibc build is accepted; this amends D-RW-6 for the bridge. Target `x86_64-unknown-linux-gnu`, built in WSL
+  (Ubuntu 20.04, glibc 2.31), so the binary needs only glibc 2.31 or newer; the server has 24.04. Dynamically linked
+  against the C library only; `rusqlite` stays `bundled`, so no system SQLite. The release script checks with `ldd`
+  (or `readelf -d`) that the only `NEEDED` entries are glibc's, and records the highest `GLIBC_` symbol version in the
+  manifest. `musl-tools` is not needed, and the musl build spike of 13.2 is dropped; a glibc build spike (rusqlite,
+  ring, run on the server) still opens 2c. `mimalloc` is no longer needed for the musl reason (12) and is left out
+  unless the memory check asks for it.
+- 2a starts now. The other questions of S14 stay open.
