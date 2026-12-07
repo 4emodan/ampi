@@ -16,6 +16,7 @@ mod ident_data;
 mod parse;
 mod pystr;
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 pub use error::{ErrorKind, PyReError};
@@ -149,7 +150,9 @@ impl Engine {
 /// makes `a$` over a megabyte of text fail where Python (which has no limit) returns `None`. A search that has
 /// to try every start position spends a few backtracks per byte, so the budget grows with the text; a pattern
 /// that backtracks catastrophically still spends more than any such budget and fails with
-/// [`ErrorKind::BacktrackLimit`] after at most about `base + 128 * text length` steps.
+/// [`ErrorKind::BacktrackLimit`] after at most about `base + 128 * text length` steps. A `search` that uses the
+/// shortcut of [`Prefilter`] spends that again on its checks (each has [`CHECK_BACKTRACKS`], at most
+/// `256 + len / 32` of them, and one that runs out only hands the search to the plain engine), so about twice.
 const BACKTRACKS_PER_BYTE: usize = 128;
 /// Texts shorter than this share one compiled engine (the budget is computed for this length).
 const MIN_BUDGET_TEXT: usize = 4096;
@@ -176,6 +179,9 @@ struct Prefilter {
     src: String,
     /// Anchored checks, one per number of context characters that the text had before the start.
     checks: Mutex<Vec<(usize, Arc<Built>)>>,
+    /// Checks made and searches that gave up the shortcut, over the life of the pattern (for tests).
+    checks_made: AtomicUsize,
+    fallbacks: AtomicUsize,
 }
 
 impl Prefilter {
@@ -189,10 +195,12 @@ impl Prefilter {
             context,
             src: src.to_owned(),
             checks: Mutex::new(Vec::new()),
+            checks_made: AtomicUsize::new(0),
+            fallbacks: AtomicUsize::new(0),
         })
     }
 
-    fn check(&self, before: usize, limit: usize) -> Arc<Built> {
+    fn check(&self, before: usize) -> Arc<Built> {
         let mut checks = self.checks.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some((_, b)) = checks.iter().find(|(n, _)| *n == before) {
             return Arc::clone(b);
@@ -202,7 +210,7 @@ impl Prefilter {
         } else {
             format!("\\A(?s:.){{{before}}}(?:{})", self.src)
         };
-        let b = Arc::new(Engine::build(&src, true, budget(limit, 0)));
+        let b = Arc::new(Engine::build(&src, true, CHECK_BACKTRACKS));
         checks.push((before, Arc::clone(&b)));
         b
     }
@@ -210,8 +218,13 @@ impl Prefilter {
 
 /// The checks a search may make before it gives up on the shortcut and runs the whole text through
 /// `fancy-regex`, as it would without it: a pattern whose candidates mostly fail the check (`\bx` on `xxxx...`)
-/// is no faster that way, and this keeps it from being slower.
+/// is no faster that way, and this keeps it from being slower. This is `256 + len / 32`.
 const MAX_CHECKS_BASE: usize = 256;
+/// Backtracks one check may spend. A check that spends more (and fails with [`ErrorKind::BacktrackLimit`]) is not
+/// an error of the search: the search carries on with the whole text through `fancy-regex`, with its own budget.
+/// So the checks of a search spend at most `(256 + len / 32) * 4096`, which is `budget` less its base, and the
+/// whole search at most about twice what it would without the shortcut.
+const CHECK_BACKTRACKS: usize = 4096;
 /// The bytes the `regex` crate may scan, per byte of text, over all the candidates of one search.
 const MAX_SCAN_PER_BYTE: usize = 16;
 
@@ -315,7 +328,9 @@ impl PyRegex {
     /// As [`PyRegex::new`], with the base step limit `fancy-regex` gets (a runaway pattern then fails with
     /// [`ErrorKind::BacktrackLimit`] instead of hanging). The limit given is a base: each call also gets 128
     /// steps per byte of text (rounded up to a power of two, at least 4,096 bytes), because `fancy-regex` counts
-    /// the steps of all start positions of one call together and a plain search of a megabyte must not fail.
+    /// the steps of all start positions of one call together and a plain search of a megabyte must not fail. A
+    /// `search` that first looks for candidate starts with the `regex` crate also spends up to that much on
+    /// checking them, so a runaway pattern fails after at most about twice the limit.
     ///
     /// # Errors
     /// As [`PyRegex::new`].
@@ -403,6 +418,20 @@ impl PyRegex {
         self.search.emitted.fancy
     }
 
+    /// `(checks, give-ups)` of the search shortcut so far: how many candidate starts `fancy-regex` checked
+    /// and how many searches ran out of the shortcut's limits and went on without it; `None` for a pattern that
+    /// does not use the shortcut. A diagnostic, for tests of the work done.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn search_shortcut_stats(&self) -> Option<(usize, usize)> {
+        self.search.pre.as_ref().map(|p| {
+            (
+                p.checks_made.load(Ordering::Relaxed),
+                p.fallbacks.load(Ordering::Relaxed),
+            )
+        })
+    }
+
     /// The pattern as written for the engine, for `search` (a diagnostic).
     #[must_use]
     pub fn translated(&self) -> &str {
@@ -460,23 +489,35 @@ impl PyRegex {
                 ctx_start = i;
                 before += 1;
             }
-            let built = pre.check(before, self.limit);
-            let Ok(engine) = &*built else {
-                return Err(PyReError::new(ErrorKind::Engine, "engine not built"));
+            let built = pre.check(before);
+            let verdict = match &*built {
+                Ok(engine) => engine.captures_at(&text[ctx_start..], 0),
+                Err(e) => Err(e.clone()),
             };
-            if let Some(mut spans) = engine.captures_at(&text[ctx_start..], 0)? {
-                for span in spans.iter_mut().flatten() {
-                    *span = (span.0 + ctx_start, span.1 + ctx_start);
+            pre.checks_made.fetch_add(1, Ordering::Relaxed);
+            match verdict {
+                Ok(Some(mut spans)) => {
+                    for span in spans.iter_mut().flatten() {
+                        *span = (span.0 + ctx_start, span.1 + ctx_start);
+                    }
+                    if let Some(whole) = spans.first_mut() {
+                        let end = whole.map_or(start, |w| w.1);
+                        *whole = Some((start, end));
+                    }
+                    return Ok(Some(spans));
                 }
-                if let Some(whole) = spans.first_mut() {
-                    let end = whole.map_or(start, |w| w.1);
-                    *whole = Some((start, end));
+                Ok(None) => {}
+                // the check ran out of its small budget, or its engine could not be built: not an error of
+                // the search, which carries on without the shortcut
+                Err(_) => {
+                    pre.fallbacks.fetch_add(1, Ordering::Relaxed);
+                    return self.run_engine(v, text, start);
                 }
-                return Ok(Some(spans));
             }
             checks += 1;
             if checks > max_checks || scanned > max_scan {
                 // the shortcut is not paying: carry on from here as the engine would have
+                pre.fallbacks.fetch_add(1, Ordering::Relaxed);
                 return self.run_engine(v, text, start);
             }
             from = start + text[start..].chars().next().map_or(1, char::len_utf8);

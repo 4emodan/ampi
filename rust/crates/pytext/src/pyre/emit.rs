@@ -170,10 +170,6 @@ pub fn superset(node: &Node, flags: Flags) -> Option<(String, usize)> {
 #[must_use]
 pub fn search_guard(node: &Node, flags: Flags) -> Option<String> {
     let global = Lex::of(flags);
-    if !global.ascii {
-        // the copy is then the wider Unicode set: a necessary condition, never a visible one
-        return None;
-    }
     let mut lex = global;
     let mut cur = node;
     loop {
@@ -190,14 +186,16 @@ pub fn search_guard(node: &Node, flags: Flags) -> Option<String> {
     let Node::Set { negate, items } = cur else {
         return None;
     };
-    if lex.ascii || !items.iter().any(|it| matches!(it, ClassItem::Cat(_))) {
+    // Only a category depends on the flags (`\w`, `\W`, `\d`, ...), and only when the group's flags and the whole
+    // pattern's differ in ASCII or Unicode: otherwise the copy is the set itself.
+    if lex.ascii == global.ascii || !items.iter().any(|it| matches!(it, ClassItem::Cat(_))) {
         return None;
     }
     if lex.ignore_case {
-        // `_get_charset_prefix` gives up on a set with a cased literal or range
+        // `_get_charset_prefix` gives up on a set with a cased literal or range (cased under the group's flags)
         let cased = items.iter().any(|it| match *it {
-            ClassItem::Lit(cp) => is_cased(cp, false),
-            ClassItem::Range(a, b) => b > BMP_END || range_has_cased(a, b, false),
+            ClassItem::Lit(cp) => is_cased(cp, lex.ascii),
+            ClassItem::Range(a, b) => b > BMP_END || range_has_cased(a, b, lex.ascii),
             ClassItem::Cat(_) => false,
         });
         if cased {
@@ -206,7 +204,7 @@ pub fn search_guard(node: &Node, flags: Flags) -> Option<String> {
     }
     Some(format!(
         "(?={})",
-        class_text(&set_class(*negate, items, false, true))
+        class_text(&set_class(*negate, items, false, global.ascii))
     ))
 }
 
@@ -591,11 +589,15 @@ impl Emitter {
                     // place, so `x{n,m}` with n >= 1 is `x`, `x*`, `x?` and `x{0,m}` are "x or nothing" (the
                     // zero-width loop of Python takes `x` at most once), and `x{0}` never runs `x`.
                     if *max == Some(0) {
-                        out.push_str(&format!("(?:(?!){atom}|)"));
+                        // only a capturing group inside has to stay, for the numbering
+                        if has_capture(node) {
+                            out.push_str(&format!("(?:(?!){atom}|)"));
+                        }
                     } else if *min >= 1 {
                         out.push_str(&atom);
                     } else {
-                        out.push_str(if *possessive { "(?>" } else { "(?:" });
+                        // zero width: possessive and greedy take the same way
+                        out.push_str("(?:");
                         if *lazy {
                             out.push('|');
                             out.push_str(&atom);
@@ -608,12 +610,18 @@ impl Emitter {
                     return Ok(());
                 }
                 let possessive = *possessive && !self.superset;
+                let mut atomic_body = false;
                 if possessive {
-                    // `x*+` is `(?>x*)`
+                    // CPython runs each pass of `x{m,n}+` as an atomic group too (`(?:a+){2}+` never matches
+                    // `aa` there), so `x{m,n}+` is `(?>(?>x){m,n})`; a single character needs no inner group
                     self.fancy = true;
                     out.push_str("(?>");
+                    if !matches!(**node, Node::Lit(_) | Node::Any | Node::Set { .. }) {
+                        atom = format!("(?>{atom})");
+                        atomic_body = true;
+                    }
                 }
-                if is_atom(node) {
+                if atomic_body || is_atom(node) {
                     out.push_str(&atom);
                 } else {
                     out.push_str("(?:");
@@ -694,6 +702,20 @@ impl Emitter {
             }
         }
         Ok(())
+    }
+}
+
+/// Whether `node` holds a capturing group.
+fn has_capture(node: &Node) -> bool {
+    match node {
+        Node::Group { index, node } => index.is_some() || has_capture(node),
+        Node::Look { node, .. }
+        | Node::Scoped { node, .. }
+        | Node::Atomic(node)
+        | Node::Repeat { node, .. } => has_capture(node),
+        Node::Cat(v) | Node::Alt(v) => v.iter().any(has_capture),
+        Node::Cond { yes, no, .. } => has_capture(yes) || no.as_deref().is_some_and(has_capture),
+        _ => false,
     }
 }
 

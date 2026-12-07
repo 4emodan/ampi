@@ -49,9 +49,6 @@ pub const F_A: u32 = 256;
 const TYPE_FLAGS: u32 = F_A | F_L | F_U;
 const GLOBAL_FLAGS: u32 = F_DEBUG | F_T;
 
-/// A literal that stands for a `\N{NAME}` (never emitted: the pattern is refused after parsing).
-const UNKNOWN_CP: u32 = u32::MAX;
-
 /// Which of `\d \s \w` (or a negation) a class item is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Category {
@@ -1062,11 +1059,12 @@ impl Parser {
                     return Err(syntax("missing {", self.pos));
                 }
                 let name = self.get_until('}', "character name")?;
-                self.defer(unsupported(
+                // Python looks the name up here, and goes on (a later error is then its error) or raises
+                // `undefined character name`; without the name table, which it is is unknown: stop
+                Err(unsupported(
                     format!("\\N{{{name}}} named escapes are not translated"),
                     at,
-                ));
-                Ok(Node::Lit(UNKNOWN_CP))
+                ))
             }
             '0' => {
                 let mut v = 0u32;
@@ -1197,17 +1195,20 @@ impl Parser {
                 } else {
                     SetAtom::Lit(u32::from(that))
                 };
-                // `bad character range %s-%s`, the two tokens as written; at the first one
+                // `bad character range %s-%s` with the two tokens (a character, or a backslash and the character
+                // after it, even when the escape goes on: `\01` is `\0` here), at `tell() - (len(this) + 1 +
+                // len(that))`, where `tell()` is after the whole second escape
                 let bad_range = |p: &Self| {
-                    let first: String = p.src[this_start..that_start - 1].iter().collect();
-                    let second: String = p.src[that_start..p.pos].iter().collect();
-                    syntax(format!("bad character range {first}-{second}"), this_start)
+                    let width = |c: char| if c == '\\' { 2 } else { 1 };
+                    let (w1, w2) = (width(this), width(that));
+                    let first: String = p.src[this_start..this_start + w1].iter().collect();
+                    let second: String = p.src[that_start..that_start + w2].iter().collect();
+                    syntax(
+                        format!("bad character range {first}-{second}"),
+                        p.pos.saturating_sub(w1 + 1 + w2),
+                    )
                 };
                 match (code1, code2) {
-                    (SetAtom::Unknown, _) | (_, SetAtom::Unknown) => {
-                        // a `\N{NAME}`: already refused as unsupported, whether it is a good range is unknown
-                        items.push(ClassItem::Lit(0));
-                    }
                     (SetAtom::Lit(lo), SetAtom::Lit(hi)) => {
                         if hi < lo {
                             return Err(bad_range(self));
@@ -1235,7 +1236,6 @@ impl Parser {
     fn set_escape(&mut self) -> Result<SetAtom, PyReError> {
         let node = self.parse_escape(true)?;
         match node {
-            Node::Lit(UNKNOWN_CP) => Ok(SetAtom::Unknown),
             Node::Lit(cp) => Ok(SetAtom::Lit(cp)),
             Node::Set { mut items, .. } => match items.pop() {
                 Some(ClassItem::Cat(c)) => Ok(SetAtom::Cat(c)),
@@ -1254,8 +1254,6 @@ impl Parser {
 enum SetAtom {
     Lit(u32),
     Cat(Category),
-    /// A `\N{NAME}`.
-    Unknown,
 }
 
 impl SetAtom {
@@ -1263,7 +1261,6 @@ impl SetAtom {
         match self {
             SetAtom::Lit(cp) => ClassItem::Lit(cp),
             SetAtom::Cat(c) => ClassItem::Cat(c),
-            SetAtom::Unknown => ClassItem::Lit(0),
         }
     }
 }

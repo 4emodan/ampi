@@ -1,31 +1,28 @@
 //! `search` over a megabyte for patterns that need `fancy-regex` (`\b`, lookarounds, `$`): the `regex` crate finds
 //! the places where a match can start and `fancy-regex` checks only those (see `Prefilter` in `pyre/mod.rs`).
-//! Without that a megabyte takes about 0.7 s in a release build and a minute in a debug build; the limit here is
-//! generous for a debug build, so a pass means the work is about linear, not that the machine is fast.
+//! Without that a megabyte takes about 0.7 s in a release build and a minute in a debug build. The tests count
+//! the work (the checks made and the searches that gave the shortcut up) instead of timing it, so they do not
+//! depend on the machine or the build.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::time::{Duration, Instant};
-
 use pytext::PyRegex;
-
-const LIMIT: Duration = Duration::from_secs(4);
 
 fn prose() -> String {
     "The quick brown fox jumps over the lazy dog, and keeps running far away from the farm. "
         .repeat(12_000)
 }
 
-fn timed<T>(what: &str, f: impl FnOnce() -> T) -> T {
-    let start = Instant::now();
-    let out = f();
-    let took = start.elapsed();
-    assert!(took < LIMIT, "{what} took {took:?}");
-    out
+/// Searches `text` and returns the result with the checks made and the shortcuts given up by this search.
+fn counted(re: &PyRegex, text: &str) -> (Option<(usize, usize)>, usize, usize) {
+    let (c0, g0) = re.search_shortcut_stats().unwrap();
+    let found = re.search(text).unwrap().map(|m| m.span());
+    let (c1, g1) = re.search_shortcut_stats().unwrap();
+    (found, c1 - c0, g1 - g0)
 }
 
 #[test]
-fn the_retry_patterns_scan_a_megabyte_in_linear_time() {
+fn the_retry_patterns_check_nothing_on_a_megabyte_without_candidates() {
     // `engine.TRANSIENT` and `engine.REFUSED` of the watcher engine, with re.I
     let transient = PyRegex::from_flag_bits(
         r"usage limit|rate limit|overloaded|not reachable|timed? ?out|temporar|try again|network|connection|\b(?:HTTP|status)\s*5\d\d\b",
@@ -41,20 +38,24 @@ fn the_retry_patterns_scan_a_megabyte_in_linear_time() {
     let long = "x".repeat(1_000_000);
     let text = prose();
     for re in [&transient, &refused] {
-        assert!(timed("x", || re.search(&long).unwrap()).is_none());
-        assert!(timed("prose", || re.search(&text).unwrap()).is_none());
+        assert_eq!(counted(re, &long), (None, 0, 0));
+        assert_eq!(counted(re, &text), (None, 0, 0));
     }
-    // a match at the very end
+    // a match at the very end: one check, which passes
     let end = format!("{long} the model REFUSED it");
-    let m = timed("end", || refused.search(&end).unwrap()).unwrap();
-    assert_eq!(m.span(), (1_000_005, 1_000_018));
+    assert_eq!(
+        counted(&refused, &end),
+        (Some((1_000_005, 1_000_018)), 1, 0)
+    );
     let end = format!("{long} status 503");
-    let m = timed("end", || transient.search(&end).unwrap()).unwrap();
-    assert_eq!(m.span(), (1_000_001, 1_000_011));
+    assert_eq!(
+        counted(&transient, &end),
+        (Some((1_000_001, 1_000_011)), 1, 0)
+    );
 }
 
 #[test]
-fn typical_ignore_patterns_scan_prose_quickly() {
+fn typical_ignore_patterns_make_few_checks_on_prose() {
     let text = prose();
     for pattern in [
         r"^\s*(?:ad|sponsored)\b.*$",
@@ -65,19 +66,23 @@ fn typical_ignore_patterns_scan_prose_quickly() {
         r"\d+ comments$",
     ] {
         let re = PyRegex::from_flag_bits(pattern, 2).unwrap();
-        timed(pattern, || re.search(&text).unwrap());
+        let (found, checks, give_ups) = counted(&re, &text);
+        assert_eq!(found, None, "{pattern}");
+        assert_eq!(give_ups, 0, "{pattern}");
+        assert!(checks < 100, "{pattern}: {checks} checks");
     }
 }
 
 #[test]
 fn candidates_that_fail_the_check_still_give_the_right_answer() {
-    // every `x` is a candidate for `\bx\b` and almost all fail; the answer is the same as Python's
+    // every `x` is a candidate for `\bx\b` and almost all fail: the search gives the shortcut up after a bounded
+    // number of checks and the answer is the same as Python's
     let re = PyRegex::from_flag_bits(r"\bx\b", 0).unwrap();
-    // (a text that is all candidates makes the search give up the shortcut and run `fancy-regex` over the rest,
-    // as it did before the shortcut: that costs seconds per megabyte in a debug build, so the text is shorter)
     let text = format!("{} x", "xx".repeat(50_000));
-    let m = timed("candidates", || re.search(&text).unwrap()).unwrap();
-    assert_eq!(m.span(), (100_001, 100_002));
+    let (found, checks, give_ups) = counted(&re, &text);
+    assert_eq!(found, Some((100_001, 100_002)));
+    assert_eq!(give_ups, 1);
+    assert!(checks <= 256 + text.len() / 32 + 1, "{checks}");
     // groups and a lookbehind: the check sees the characters before the start
     let re = PyRegex::from_flag_bits(r"(?<=ab)(c)\b", 0).unwrap();
     let m = re.search("xabcab abc").unwrap().unwrap();
