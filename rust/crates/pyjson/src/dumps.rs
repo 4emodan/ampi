@@ -203,6 +203,7 @@ impl Writer<'_> {
             Value::Str(s) => self.string(s),
             Value::List(_) => self.out.push_str("[]"),
             Value::Dict(_) => self.out.push_str("{}"),
+            Value::Foreign(o) => return Err(DumpError::NotSerializable(o.type_name)),
         }
         Ok(())
     }

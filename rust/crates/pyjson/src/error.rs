@@ -61,6 +61,9 @@ pub enum DumpError {
     LoneSurrogate,
     /// Nesting deeper than [`crate::MAX_DEPTH`] (Python raises `RecursionError`).
     Recursion,
+    /// `TypeError: Object of type <name> is not JSON serializable` (a [`crate::Value::Foreign`]: `datetime`,
+    /// `date` or `time`).
+    NotSerializable(&'static str),
 }
 
 impl fmt::Display for DumpError {
@@ -77,6 +80,9 @@ impl fmt::Display for DumpError {
             ),
             DumpError::LoneSurrogate => f.write_str("the text holds a lone surrogate and cannot be UTF-8"),
             DumpError::Recursion => f.write_str("maximum recursion depth exceeded while encoding a JSON object"),
+            DumpError::NotSerializable(name) => {
+                write!(f, "Object of type {name} is not JSON serializable")
+            }
         }
     }
 }

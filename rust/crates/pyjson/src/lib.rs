@@ -18,7 +18,7 @@ pub use dumps::{DumpOptions, dumps, dumps_py};
 pub use error::{DumpError, LoadError, LoadErrorKind};
 pub use loads::{MAX_DEPTH, loads};
 pub use pystr::{CodePoints, PyStr};
-pub use value::{Dict, MAX_INT_DIGITS, PyInt, Value};
+pub use value::{Dict, Foreign, MAX_INT_DIGITS, PyInt, Value};
 
 /// `watch_spec._as_text` (`src/ampi_tools/watch_spec.py:435`): what a `{{ref}}` inserts for a value.
 /// `None` is empty, a str is itself, a bool is `yes` / `no`, an int is `str(int)`, a float is `f"{v:g}"`, and a
@@ -39,7 +39,10 @@ pub fn as_text(v: &Value) -> Result<PyStr, DumpError> {
             PyStr::from(n.to_string())
         }
         Value::Float(f) => PyStr::from(float::format_g(*f)),
-        Value::List(_) | Value::Dict(_) => dumps_py(v, &DumpOptions::no_ascii())?,
+        // (a datetime is not JSON serializable: `NotSerializable`, Python's TypeError)
+        Value::List(_) | Value::Dict(_) | Value::Foreign(_) => {
+            dumps_py(v, &DumpOptions::no_ascii())?
+        }
     })
 }
 

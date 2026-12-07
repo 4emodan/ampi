@@ -118,6 +118,21 @@ pub enum Value {
     List(Vec<Value>),
     /// A `dict`.
     Dict(Dict),
+    /// A Python object that is none of the above and that `json.dumps` refuses (a `datetime.date`, `time` or
+    /// `datetime` from `tomllib`): not a dict, list, str or number; hashable; equal to an object of the same type
+    /// and text.
+    Foreign(Foreign),
+}
+
+/// A Python object that has no JSON form: its class name, a text that tells two apart and its `repr`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Foreign {
+    /// `type(obj).__name__`: `datetime`, `date` or `time`.
+    pub type_name: &'static str,
+    /// What identifies the value (`obj.isoformat()`).
+    pub text: String,
+    /// `repr(obj)`: `datetime.date(1979, 5, 27)`.
+    pub repr: String,
 }
 
 /// A container being copied by `Value::clone`, with the children still to do.
@@ -148,6 +163,7 @@ impl Clone for Value {
                 Value::Bool(b) => Some(Value::Bool(*b)),
                 Value::Int(i) => Some(Value::Int(i.clone())),
                 Value::Float(f) => Some(Value::Float(*f)),
+                Value::Foreign(o) => Some(Value::Foreign(o.clone())),
                 Value::Str(s) => Some(Value::Str(s.clone())),
                 Value::List(items) => {
                     stack.push(CloneFrame::List {
@@ -216,6 +232,7 @@ impl PartialEq for Value {
                 (Value::Bool(x), Value::Bool(y)) if x == y => {}
                 (Value::Int(x), Value::Int(y)) if x == y => {}
                 (Value::Float(x), Value::Float(y)) if x == y => {}
+                (Value::Foreign(x), Value::Foreign(y)) if x == y => {}
                 (Value::Str(x), Value::Str(y)) if x == y => {}
                 (Value::List(x), Value::List(y)) if x.len() == y.len() => {
                     pending.extend(x.iter().zip(y))
@@ -311,6 +328,14 @@ impl fmt::Debug for Value {
                     out.push_str(&format!(
                         "{}{}{x:?}{}",
                         open("Float"),
+                        pad(level + 1),
+                        close(level)
+                    ));
+                }
+                Value::Foreign(o) => {
+                    out.push_str(&format!(
+                        "{}{}{o:?}{}",
+                        open("Foreign"),
                         pad(level + 1),
                         close(level)
                     ));
@@ -418,6 +443,7 @@ impl Value {
             Value::Bool(_) => "bool",
             Value::Int(_) => "int",
             Value::Float(_) => "float",
+            Value::Foreign(o) => o.type_name,
             Value::Str(_) => "str",
             Value::List(_) => "list",
             Value::Dict(_) => "dict",
