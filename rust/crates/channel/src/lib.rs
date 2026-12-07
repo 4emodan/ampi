@@ -21,7 +21,9 @@ pub use channel::{Cancel, CancelHandle, Channel, Fut, Inbox, cancel_pair};
 pub use content::{Card, Content, ReactionSet, RiskLevel, SendFailed, Sent};
 pub use error::{ChannelError, ErrorKind, HasKind};
 pub use helpers::{fallback_main, fit, utf16_len};
-pub use ids::{BotCommand, ChannelId, Choice, ChoiceId, ConvKey, MessageId, MessageRef, PressId};
+pub use ids::{
+    BotCommand, ChannelId, Choice, ChoiceId, ColumnCodec, ConvKey, MessageId, MessageRef, PressId,
+};
 pub use inbound::{
     Attachment, AttachmentHandle, AttachmentKind, ButtonPress, ConvKind, Conversation, FormatToken,
     Forward, ForwardOrigin, Inbound, Message, Moved, Quote, Shown, TranscriptCtx, UserRef,

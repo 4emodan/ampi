@@ -158,3 +158,18 @@ pub struct BotCommand {
     /// What it does.
     pub description: String,
 }
+
+/// How a store reads and writes ids in today's columns (S16, 19.7: stage 2 keeps the Python schema). A channel
+/// supplies one; bot logic and the store never look inside a [`ConvKey`] or a [`MessageId`] themselves. The same
+/// conversion builds the daemon's `scope` strings (`topic:{profile}/{place}/{thread}`, the thread being the second
+/// column) and the `settings` keys that embed ids (`protected:{chat}:{thread|*}`, `topic-title:..`, `react:..`).
+pub trait ColumnCodec: Send + Sync {
+    /// `(chat_id, thread_id)` columns of a conversation.
+    fn conv_to_columns(&self, key: &ConvKey) -> (i64, i64);
+    /// The conversation of a pair of columns.
+    fn conv_from_columns(&self, chat: i64, thread: i64) -> ConvKey;
+    /// The `message_id` column of a message.
+    fn message_to_column(&self, id: &MessageId) -> i64;
+    /// The message of a `message_id` column.
+    fn message_of_column(&self, v: i64) -> MessageId;
+}
