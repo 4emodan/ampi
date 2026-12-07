@@ -47,6 +47,7 @@ Run the tests: `uv run pytest -q tests/vectors` (Windows, any Python) or
 | `watch_spec_output.json` | `check_schema`, `check_output`, `schema_prompt`, `pipeline._json_from_text`, `json_schema_for` |
 | `watch_spec_agent_tools.json`, `watch_spec_acting.json`, `watch_spec_retry.json` | which tools an agent step may use and which count as acting; the transient/refused regexes, `_failure`, `_kept_error` and the rule that a failed run with `actions > 0` is never retried |
 | `watch_spec_tables.json`, `watch_spec_pyjson.json` | the constant tables of `watch_spec.py`; `json.loads`/`dumps` reference values (big ints, float repr, NaN, surrogates) |
+| `watch_spec_permissions.json` | the part of `permissions.py` the watcher rules mirror: `OUTSIDE_TOOLS`, `MAX_ROLE`, `watcher_scope`, `topic_scope` |
 | `py_regex_inventory.json` | every `re.*` call in `watch_spec.py` and `src/assistant_bridge/**` found with `ast` (file, line, pattern, flags, method, uses of compiled names) |
 | `py_regex_probes.json` | each constant pattern of `watch_spec.py` and each match/search/fullmatch pattern in the bridge run over probe strings (`$` before a trailing newline, Unicode digits, Kelvin sign) |
 | `py_unicode_tables.json` | range-encoded Python 3.12.3 (Unicode 15.0.0) tables: re `\w \s \d`, `isspace`, `strip`, `splitlines`, `isalpha/isdigit/...`, categories Cc/Cf/Cs/Co/Cn/Mn/Mc/Me/Zs/Zl/Zp, `lower()` specials, `re.I` ASCII folds |

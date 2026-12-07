@@ -23,7 +23,7 @@ from typing import Any, Callable
 
 import ampi_tools.ops  # noqa: F401  (import order: avoids a circular import)
 from ampi_tools import watch_spec as ws
-from ampi_tools.permissions import OUTSIDE_TOOLS
+from ampi_tools.permissions import MAX_ROLE, OUTSIDE_TOOLS, topic_scope, watcher_scope
 from assistant_bridge.watch import engine as bridge_engine
 from assistant_bridge.watch import pipeline as bridge_pipeline
 from vectorlib import HERE, PYTHON, jsonable
@@ -1654,6 +1654,37 @@ def run_tables(inp: dict) -> dict:
 family("watch_spec_tables", "the constant tables of watch_spec.py (and permissions.OUTSIDE_TOOLS)", "src/ampi_tools/watch_spec.py module level",
        note="one case; the Rust crate's tables must equal these (WRITE_OPS in file order; sets are sorted here)")(tables_inputs)(run_tables)
 
+
+# ======================================================================================================= permissions
+
+def permissions_inputs() -> list[dict]:
+    names = ["", "a", "main", "Main", "my watcher", "w-1_x", "a/b", "caf\u00e9", "\U0001F600", "a\nb", "a:b", "\u0000", "x" * 300]
+    c: list[dict] = [{"fn": "constants"}]
+    for p in names[:6] + ["caf\u00e9"]:
+        for n in names:
+            c.append({"fn": "watcher_scope", "profile": p, "name": n})
+    for p in ["", "main", "caf\u00e9"]:
+        for place in ["", "chat", "group", "a/b", "caf\u00e9", "x" * 100]:
+            for thread in [0, 1, -1, 42, 2**31, 2**53 + 1, 2**63 - 1, -(2**63)]:
+                c.append({"fn": "topic_scope", "profile": p, "place": place, "thread": thread})
+    return c
+
+
+def run_permissions(inp: dict) -> Any:
+    fn = inp["fn"]
+    if fn == "constants":
+        return {"OUTSIDE_TOOLS": {k: list(v) for k, v in OUTSIDE_TOOLS.items()}, "MAX_ROLE": MAX_ROLE}
+    if fn == "watcher_scope":
+        return watcher_scope(inp["profile"], inp["name"])
+    if fn == "topic_scope":
+        return topic_scope(inp["profile"], inp["place"], inp["thread"])
+    raise ValueError(fn)
+
+
+family("watch_spec_permissions", "permissions.OUTSIDE_TOOLS; permissions.MAX_ROLE; permissions.watcher_scope; permissions.topic_scope",
+       "src/ampi_tools/permissions.py:42, 52, 80-85",
+       note="the part of permissions.py the watcher rules mirror: the outside tool groups an agent step may be given (order kept), the highest role number, "
+            "and the names of the two settings scopes. thread values stay inside 64-bit integers")(permissions_inputs)(run_permissions)
 
 # ============================================================================================================ pyjson
 
