@@ -1,0 +1,21 @@
+[package]
+name = "watch-spec"
+description = "Watcher specs for Ampi's Rust port: ampi_tools/watch_spec.py (parse, templates, conditions, manifest, risk, hashes) and the inline watcher rules that mirror it."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+indexmap = "2"
+pyjson = { path = "../pyjson" }
+pytext = { path = "../pytext" }
+sha2 = "0.10"
+# TOML 1.0, like Python 3.12's tomllib (toml 1.x speaks TOML 1.1, which accepts what tomllib refuses).
+toml = { version = "0.8", features = ["preserve_order"] }
+
+[dev-dependencies]
+base64 = "0.22"
