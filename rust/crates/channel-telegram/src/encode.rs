@@ -233,6 +233,10 @@ pub async fn delete(api: &Api, at: &MessageRef) -> Result<(), ChannelError> {
 /// # Errors
 /// The mapped Bot API error.
 pub async fn answer_press(api: &Api, id: &str, text: Option<&str>) -> Result<(), ChannelError> {
+    if id.is_empty() {
+        // a press with no `id`: Python's `cq["id"]` raises `KeyError` and the call is skipped (`bot.py:692`)
+        return Ok(());
+    }
     api.answer_callback_query(id, text)
         .await
         .map_err(|e| api_err(&e))

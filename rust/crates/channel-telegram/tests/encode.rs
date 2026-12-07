@@ -152,7 +152,7 @@ fn rows() -> Vec<Vec<Choice>> {
             Choice::new("ap:7:abc:y", "Yes"),
             Choice::new("ap:7:abc:n", "No"),
         ],
-        vec![Choice::new(&"z".repeat(100), "long id")],
+        vec![Choice::new("z".repeat(100), "long id")],
     ]
 }
 
