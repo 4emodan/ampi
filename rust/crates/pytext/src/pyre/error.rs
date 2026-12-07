@@ -1,0 +1,56 @@
+//! The error type of the `re` translation.
+
+use std::fmt;
+
+/// Why a pattern or a match failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ErrorKind {
+    /// Python's `re.compile` refuses the pattern too (`re.error`).
+    Syntax,
+    /// Python accepts the pattern, this translation cannot reproduce it, so it refuses rather than guess.
+    Unsupported,
+    /// The pattern is valid and translated, but the regex engine refused it (for example it is too large).
+    Engine,
+    /// `fancy-regex` gave up: the backtracking limit was reached (Python would run on, perhaps for long).
+    BacktrackLimit,
+    /// `sub`, `finditer` or `split` on a pattern that can match the empty string; the empty-match rules of
+    /// Python 3.7+ (`must_advance`) are not reproduced.
+    EmptyMatch,
+}
+
+/// An error from compiling or running a [`super::PyRegex`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PyReError {
+    /// What kind of failure.
+    pub kind: ErrorKind,
+    /// A message in the style of Python's `re.error`.
+    pub message: String,
+    /// Index (in code points) into the pattern, when known.
+    pub position: Option<usize>,
+}
+
+impl PyReError {
+    pub(crate) fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
+        Self {
+            kind,
+            message: message.into(),
+            position: None,
+        }
+    }
+
+    pub(crate) fn at(mut self, position: usize) -> Self {
+        self.position = Some(position);
+        self
+    }
+}
+
+impl fmt::Display for PyReError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.position {
+            Some(p) => write!(f, "{} at position {p} ({:?})", self.message, self.kind),
+            None => write!(f, "{} ({:?})", self.message, self.kind),
+        }
+    }
+}
+
+impl std::error::Error for PyReError {}
