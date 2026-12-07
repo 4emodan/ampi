@@ -2,8 +2,9 @@
 //!
 //! Telegram is one way to talk to Ampi. Bot logic is written against this crate: neutral types ([`Inbound`],
 //! [`ConvKey`], [`Content`], ...), the [`Channel`] trait, [`OwnerPort`] and a few helpers ([`fit`], [`utf16_len`],
-//! [`fallback_main`]). Nothing here knows about Telegram or the network. [`testing`] has [`testing::FakeChannel`]
-//! and the conformance suite that any channel runs.
+//! [`fallback_main`]). Nothing here knows about Telegram or the network. The `testing` module (behind the `testing`
+//! cargo feature, which dev-dependencies turn on, so it is not compiled into the bridge) has `FakeChannel` and the
+//! conformance suite that any channel runs.
 //!
 //! On Telegram the outside behaviour stays byte-identical to the Python bridge; the types hold only what Python
 //! reads.
@@ -15,6 +16,7 @@ pub mod helpers;
 pub mod ids;
 pub mod inbound;
 pub mod owner;
+#[cfg(any(test, feature = "testing"))]
 pub mod testing;
 
 pub use channel::{Cancel, CancelHandle, Channel, Fut, Inbox, cancel_pair};

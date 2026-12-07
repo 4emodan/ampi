@@ -15,18 +15,22 @@
 //! `deleteMessage` 2; `sendFile` 300 s; downloads 120 s into `<name>.part`, then renamed.
 //!
 //! The token is in the URL path and **never** in an error: see [`error`]. Time goes through a [`Clock`]; the HTTP
-//! layer is the [`Http`] trait, so every row above is tested in virtual time against a script ([`testing`]).
+//! layer is the [`Http`] trait, so every row above is tested in virtual time against a script (`testing::ScriptedHttp`, behind the `testing` feature).
 
 pub mod clock;
 pub mod error;
 pub mod http;
+pub mod mime;
+mod mime_defaults;
 pub mod multipart;
+#[cfg(any(test, feature = "testing"))]
 pub mod testing;
 
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use pyjson::{PyStr, Value as Py};
 use serde_json::{Map, Value, json};
 
 pub use clock::{Clock, ManualClock, TokioClock};
@@ -53,28 +57,84 @@ pub struct Api {
     clock: Arc<dyn Clock>,
 }
 
-/// Python's truthiness of a JSON value.
-fn truthy(v: &Value) -> bool {
+/// Python truthiness of a value read by `json.loads`.
+fn py_truthy(v: &Py) -> bool {
     match v {
-        Value::Null => false,
-        Value::Bool(b) => *b,
-        Value::Number(n) => n.as_f64().is_some_and(|f| f != 0.0),
-        Value::String(s) => !s.is_empty(),
-        Value::Array(a) => !a.is_empty(),
-        Value::Object(o) => !o.is_empty(),
+        Py::Null => false,
+        Py::Bool(b) => *b,
+        Py::Int(i) => i.digits() != "0",
+        Py::Float(f) => *f != 0.0,
+        Py::Str(s) => !s.is_empty(),
+        Py::List(l) => !l.is_empty(),
+        Py::Dict(d) => !d.is_empty(),
+        Py::Foreign(_) => true,
     }
 }
 
-/// `float(retry_after)` for a truthy value; `None` for what Python would refuse (not reachable from Telegram).
-fn retry_after_of(v: &Value) -> Option<f64> {
-    if !truthy(v) {
+/// `float(retry_after)` of a truthy value (`telegram.py:56, 62`).
+fn py_retry_after(v: &Py) -> Option<f64> {
+    if !py_truthy(v) {
         return None;
     }
     match v {
-        Value::Number(n) => n.as_f64(),
-        Value::String(s) => s.trim().parse::<f64>().ok(),
-        Value::Bool(_) => Some(1.0),
+        Py::Int(i) => i.to_f64(),
+        Py::Float(f) => Some(*f),
+        Py::Str(s) => s.as_str().and_then(|t| t.trim().parse::<f64>().ok()),
+        Py::Bool(_) => Some(1.0),
         _ => None,
+    }
+}
+
+/// `error_code` as the integer the comparisons of Python see. A whole float (`502.0`) is that integer; a fraction
+/// rounds up (`400.5` is "a client error that is not 400", `499.5` is the one case that is off, and Telegram sends
+/// neither); a string or a container is what makes Python raise, so no code.
+fn py_code(v: &Py) -> Option<i64> {
+    match v {
+        Py::Int(i) => i.to_i64(),
+        Py::Bool(b) => Some(i64::from(*b)),
+        Py::Float(f) if f.is_finite() && f.abs() < 9.0e18 => Some(f.ceil() as i64),
+        _ => None,
+    }
+}
+
+/// `f"{description}"`: Python's `str` of what `description` holds (`None` for a JSON null).
+fn py_text(v: &Py) -> String {
+    match v {
+        Py::Null => "None".to_owned(),
+        Py::Bool(true) => "True".to_owned(),
+        Py::Bool(false) => "False".to_owned(),
+        Py::Int(i) => i.to_string(),
+        Py::Float(f) => pyjson::float::repr(*f),
+        Py::Str(s) => s.to_string_lossy().into_owned(),
+        other => pyjson::dumps(other, &pyjson::DumpOptions::default()).unwrap_or_default(),
+    }
+}
+
+/// A reply value as serde's, for the typed methods whose fields are ids and text we sent ourselves (a lone surrogate
+/// becomes U+FFFD, an integer above 64 bits or a non-finite float becomes a float or `null`). `getUpdates` does
+/// **not** go through this: its updates stay `pyjson` values (S16, 19.3).
+fn to_serde(v: &Py) -> Value {
+    match v {
+        Py::Null | Py::Foreign(_) => Value::Null,
+        Py::Bool(b) => Value::Bool(*b),
+        Py::Int(i) => i
+            .to_i64()
+            .map(Value::from)
+            .or_else(|| i.to_u64().map(Value::from))
+            .or_else(|| {
+                i.to_f64()
+                    .and_then(serde_json::Number::from_f64)
+                    .map(Value::Number)
+            })
+            .unwrap_or(Value::Null),
+        Py::Float(f) => serde_json::Number::from_f64(*f).map_or(Value::Null, Value::Number),
+        Py::Str(s) => Value::String(s.to_string_lossy().into_owned()),
+        Py::List(l) => Value::Array(l.iter().map(to_serde).collect()),
+        Py::Dict(d) => Value::Object(
+            d.iter()
+                .map(|(k, v)| (k.to_string_lossy().into_owned(), to_serde(v)))
+                .collect(),
+        ),
     }
 }
 
@@ -149,6 +209,25 @@ impl Api {
         timeout: Duration,
         attempts: u32,
     ) -> Result<Value, ApiError> {
+        self.call_py(method, params, file, timeout, attempts)
+            .await
+            .map(|v| to_serde(&v))
+    }
+
+    /// [`Api::call`] with the reply read as `json.loads` reads it ([`pyjson`]): a lone surrogate, `NaN`, `1e400`
+    /// and integers of any size are all accepted, as Python accepts them. The envelope (`ok`, `result`,
+    /// `error_code`, `description`, `parameters.retry_after`) is read from that value.
+    ///
+    /// # Errors
+    /// As [`Api::call`].
+    pub async fn call_py(
+        &self,
+        method: &str,
+        params: Params,
+        file: Option<FilePart>,
+        timeout: Duration,
+        attempts: u32,
+    ) -> Result<Py, ApiError> {
         let path = format!("/bot{}/{}", self.token, method);
         let params: Params = params.into_iter().filter(|(_, v)| !v.is_null()).collect();
         let (content_type, body) = match &file {
@@ -176,8 +255,10 @@ impl Api {
                 })
                 .await;
             let payload = match reply {
-                Ok(r) => serde_json::from_slice::<Value>(&r.body)
-                    .map_err(|_| TransportError(NetworkKind::NotJson)),
+                Ok(r) => std::str::from_utf8(&r.body)
+                    .ok()
+                    .and_then(|t| pyjson::loads(t).ok())
+                    .ok_or(TransportError(NetworkKind::NotJson)),
                 Err(e) => Err(e),
             };
             let payload = match payload {
@@ -191,19 +272,19 @@ impl Api {
                     continue;
                 }
             };
-            let Value::Object(obj) = payload else {
+            let Py::Dict(obj) = &payload else {
                 // Python's `payload.get` would raise `AttributeError` here
                 return Err(Self::network(method, NetworkKind::NotJson));
             };
-            if obj.get("ok").is_some_and(truthy) {
-                return Ok(obj.get("result").cloned().unwrap_or(Value::Null));
+            let field = |k: &str| obj.get(&PyStr::from(k));
+            if field("ok").is_some_and(py_truthy) {
+                return Ok(field("result").cloned().unwrap_or(Py::Null));
             }
-            let retry_after = obj
-                .get("parameters")
-                .and_then(|p| p.get("retry_after"))
-                .and_then(retry_after_of);
-            let code_value = obj.get("error_code");
-            let code = code_value.and_then(Value::as_i64);
+            let retry_after = match field("parameters") {
+                Some(Py::Dict(p)) => p.get(&PyStr::from("retry_after")).and_then(py_retry_after),
+                _ => None,
+            };
+            let code = field("error_code").and_then(py_code);
             if let Some(secs) = retry_after
                 && attempt < attempts
             {
@@ -214,10 +295,9 @@ impl Api {
                 self.clock.sleep(backoff(attempt)).await;
                 continue;
             }
-            let description = match obj.get("description") {
+            let description = match field("description") {
                 None => "unknown error".to_owned(),
-                Some(Value::String(s)) => self.redact(s),
-                Some(other) => self.redact(&other.to_string()),
+                Some(v) => self.redact(&py_text(v)),
             };
             return Err(ApiError::Api {
                 method: method.to_owned(),
@@ -249,11 +329,12 @@ impl Api {
         self.simple("getMe", Params::new()).await
     }
 
-    /// `get_updates`: one attempt, `timeout + 15` s, only `message` and `callback_query` updates.
+    /// `get_updates`: one attempt, `timeout + 15` s, only `message` and `callback_query` updates. The reply is read
+    /// by [`Api::call_py`]: what a user wrote reaches decode exactly as `json.loads` gives it.
     ///
     /// # Errors
     /// As [`Api::call`].
-    pub async fn get_updates(&self, offset: Option<i64>, timeout: u32) -> Result<Value, ApiError> {
+    pub async fn get_updates(&self, offset: Option<i64>, timeout: u32) -> Result<Py, ApiError> {
         let mut p = Params::new();
         p.insert("offset".into(), offset.map_or(Value::Null, Value::from));
         p.insert("timeout".into(), json!(timeout));
@@ -261,7 +342,7 @@ impl Api {
             "allowed_updates".into(),
             json!(["message", "callback_query"]),
         );
-        self.call(
+        self.call_py(
             "getUpdates",
             p,
             None,

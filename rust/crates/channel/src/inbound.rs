@@ -109,6 +109,8 @@ pub struct Attachment {
     pub duration: Option<u32>,
     /// To fetch it.
     pub handle: AttachmentHandle,
+    /// What to ask for its transcript: `Some` only for a voice or video message.
+    pub transcript: Option<TranscriptCtx>,
 }
 
 /// Whose words a forward carries (`bot.py:834-846`).
@@ -329,14 +331,18 @@ impl Inbound {
     }
 }
 
-/// What `Channel::transcript` needs (`bot.py:928-944`): the peer is the bot's own id in a private chat and the
-/// chat otherwise, which the channel works out.
+/// What bot logic needs to ask for the transcript of a voice or video message (`_transcript`, `bot.py:928-944`).
+/// Asking is **bot logic's** (the owner's tg-reader account is a tool, S16 19.1); the channel only says what to ask
+/// about, because only it knows the platform's words: the peer is the bot's own id in a private chat and the chat
+/// otherwise.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TranscriptCtx {
-    /// The conversation.
-    pub conv: ConvKey,
-    /// Its kind.
-    pub kind: ConvKind,
-    /// `date` of the message.
-    pub sent_at: Option<i64>,
+    /// `peer` of the `voice` request (`bot.py:932`); `None` when the message carried no chat id.
+    pub peer: Option<i64>,
+    /// `date` of the message (`msg.get("date")`).
+    pub date: Option<i64>,
+    /// `obj.get("duration") or 0`.
+    pub duration: u32,
+    /// The attachment's kind (always one for which [`AttachmentKind::has_transcript`] holds).
+    pub kind: AttachmentKind,
 }

@@ -258,6 +258,7 @@ name = "channel-telegram"
 version = "0.1.0"
 dependencies = [
  "channel",
+ "channel-telegram",
  "http",
  "http-body-util",
  "hyper",

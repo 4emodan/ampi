@@ -15,7 +15,7 @@ use crate::content::{Content, ReactionSet, SendFailed, Sent};
 use crate::error::ChannelError;
 use crate::ids::Choice;
 use crate::ids::{BotCommand, ChannelId, ConvKey, MessageRef, PressId};
-use crate::inbound::{Attachment, FormatToken, Inbound, TranscriptCtx};
+use crate::inbound::{Attachment, FormatToken, Inbound};
 
 /// A boxed future that borrows from `&'a self`.
 pub type Fut<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -104,8 +104,9 @@ pub trait Channel: Send + Sync {
 
     /// Connects (`getMe`, then announces the inbox's commands; errors of the second are ignored) and delivers events
     /// until `stop` fires or the channel fails. A poll failure is waited out (5 s) and retried, never returned.
-    /// Returns `Err` only when it could not connect. Supervised by the bridge: if it ends, the bridge stops
-    /// (`main.py:253-257`).
+    /// Returns `Err` when it could not connect, and when the poll cursor cannot be kept (an update with no id, a
+    /// store that refuses the save): Python's poller dies of those too. Supervised by the bridge: if it ends, the
+    /// bridge stops (`main.py:253-257`).
     fn run<'a>(&'a self, inbox: Arc<dyn Inbox>, stop: Cancel) -> Fut<'a, Result<(), ChannelError>>;
 
     /// `_send_text` (`bot.py:969-983`): split the content into chunks (also plain text; each chunk stripped,
@@ -183,12 +184,6 @@ pub trait Channel: Send + Sync {
     /// Downloads an attachment to `dest` (through `<dest>.part`, then renamed; the parent directories are made).
     fn fetch<'a>(&'a self, a: &'a Attachment, dest: &'a Path) -> Fut<'a, Result<(), ChannelError>>;
 
-    /// The platform's own transcript of a voice or video message (Telegram: asked of tg-reader, the owner's account
-    /// as a tool, `bot.py:928-944`), as the text Python puts in the prompt (`Telegram's transcript: ..`, or a
-    /// `(no transcript: ..)` line). `None` if the channel has no such thing.
-    fn transcript<'a>(
-        &'a self,
-        at: &'a TranscriptCtx,
-        a: &'a Attachment,
-    ) -> Fut<'a, Option<String>>;
+    // Voice transcripts are **not** here: tg-reader is the owner's own Telegram account, which is tool territory
+    // (S16, 19.1). The channel only fills `Attachment::transcript` (a `TranscriptCtx`); bot logic asks the tool.
 }

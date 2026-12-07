@@ -92,6 +92,66 @@ async fn a_reply_that_is_not_json_is_treated_like_a_transport_error() {
     assert_eq!(err.to_string(), "getMe: network error: reply was not JSON");
 }
 
+/// `getUpdates` reads its reply as `json.loads` does: none of these is "not JSON", and the value arrives as Python
+/// has it (S16, 19.3).
+#[tokio::test]
+async fn get_updates_reads_what_python_reads() {
+    for (body, what) in [
+        (
+            r#"{"ok":true,"result":[{"a":"\ud800x"}]}"#,
+            "lone high surrogate",
+        ),
+        (
+            r#"{"ok":true,"result":[{"a":"\udc00"}]}"#,
+            "lone low surrogate",
+        ),
+        (r#"{"ok":true,"result":[{"a":1e400}]}"#, "overflowing float"),
+        (r#"{"ok":true,"result":[{"a":NaN}]}"#, "NaN"),
+        (
+            r#"{"ok":true,"result":[{"a":100000000000000000000,"b":-0}]}"#,
+            "big integer and minus zero",
+        ),
+    ] {
+        let (api, http, clock) = rig();
+        http.raw(200, body.as_bytes());
+        let got = api
+            .get_updates(None, 50)
+            .await
+            .unwrap_or_else(|e| panic!("{what}: {e}"));
+        let pyjson::Value::List(l) = &got else {
+            panic!("{what}: not a list")
+        };
+        assert_eq!(l.len(), 1, "{what}");
+        assert!(clock.sleeps().is_empty(), "{what}: no retry");
+    }
+    // the exact values: the integer keeps its digits and `-0` stays the integer 0
+    let (api, http, _clock) = rig();
+    http.raw(
+        200,
+        br#"{"ok":true,"result":[{"a":100000000000000000000,"b":-0}]}"#,
+    );
+    let got = api.get_updates(None, 50).await.unwrap();
+    let text = pyjson::dumps(&got, &pyjson::DumpOptions::default()).unwrap();
+    assert_eq!(text, r#"[{"a": 100000000000000000000, "b": 0}]"#);
+}
+
+/// A `null` description is Python's `None`; an `error_code` of `502.0` is 502 (a retry, as for an int).
+#[tokio::test]
+async fn a_null_description_and_a_float_error_code_are_read_as_python_reads_them() {
+    let (api, http, _clock) = rig();
+    http.raw(200, br#"{"ok":false,"error_code":400,"description":null}"#);
+    let err = api.get_me().await.unwrap_err();
+    assert_eq!(err.to_string(), "getMe: None");
+    let (api, http, clock) = rig();
+    http.raw(
+        200,
+        br#"{"ok":false,"error_code":502.0,"description":"Bad Gateway"}"#,
+    );
+    http.ok(json!({"id": 1}));
+    api.get_me().await.unwrap();
+    assert_eq!(clock.seconds(), secs(&[2.0]), "502.0 >= 500: retried");
+}
+
 #[tokio::test]
 async fn a_5xx_backs_off_like_a_transport_error() {
     let (api, http, clock) = rig();

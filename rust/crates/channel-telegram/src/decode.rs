@@ -1,8 +1,11 @@
 //! Telegram update JSON to the neutral [`Inbound`] (S16, 19.3): what `bot.py` reads of an update, and nothing else.
 //!
-//! Input is a [`pyjson::Value`] (what `json.loads` gives, S13), so a number keeps Python's `int` and `float`
-//! (`str()` of a location's coordinates needs that) and the dict semantics of `msg.get(..) or {}` are the same. A
-//! string with a lone surrogate (which Telegram does not send) is read with U+FFFD in its place.
+//! Input is a [`pyjson::Value`] (what `json.loads` gives, S13), parsed straight from the reply bytes by
+//! `Api::get_updates` (no serde in between): a number keeps Python's `int` and `float` (`str()` of a location's
+//! coordinates needs that), `NaN`, `1e400` and a lone-surrogate escape are accepted as `json.loads` accepts them,
+//! and the dict semantics of `msg.get(..) or {}` are the same. Only the last step loses something: the neutral
+//! types hold Rust `String`s, which cannot hold a lone surrogate, so a string that has one is read with U+FFFD in
+//! its place there (it never stops a batch).
 //!
 //! The Python it mirrors: `handle_message` (`bot.py:336-402`), `_tagged` (`409-431`), `_withheld_forward`
 //! (`834-846`), `_build_prompt` (`848-887`, the location and contact lines), `_save_attachments` (`889-926`, the specs only),
@@ -14,7 +17,7 @@
 use channel::{
     Attachment, AttachmentHandle, AttachmentKind, ButtonPress, ChoiceId, ConvKey, ConvKind,
     Conversation, FormatToken, Forward, ForwardOrigin, Inbound, Message, MessageId, MessageRef,
-    Moved, PressId, Quote, Shown, UserRef,
+    Moved, PressId, Quote, Shown, TranscriptCtx, UserRef,
 };
 use pyjson::{Dict, PyStr, Value};
 use pytext::strs;
@@ -30,14 +33,6 @@ pub struct DecodeCtx {
     pub own_bot_ids: Vec<i64>,
     /// This bot's username from `getMe`, `None` until known.
     pub username: Option<String>,
-}
-
-/// Converts the JSON of the client (serde) to the value type of decode. Exact for everything Telegram sends.
-///
-/// # Errors
-/// The text of a [`pyjson::LoadError`] (not reachable for text that serde produced).
-pub fn from_serde(v: &serde_json::Value) -> Result<Value, String> {
-    pyjson::loads(&v.to_string()).map_err(|e| e.to_string())
 }
 
 /// `update["update_id"]`.
@@ -613,7 +608,7 @@ impl Dec<'_> {
         {
             let p = Obj::of(last);
             let name = format!("photo_{}.jpg", self.unique(p));
-            out.push(self.attachment(AttachmentKind::Image, name, p));
+            out.push(self.attachment(m, AttachmentKind::Image, name, p));
         }
         for (field, kind, ext) in [
             ("document", AttachmentKind::File, ""),
@@ -633,7 +628,7 @@ impl Dec<'_> {
             } else {
                 given
             };
-            out.push(self.attachment(kind, name, obj));
+            out.push(self.attachment(m, kind, name, obj));
         }
         out
     }
@@ -644,18 +639,36 @@ impl Dec<'_> {
             .map_or_else(|| "x".to_owned(), |v| self.py_str(v))
     }
 
-    fn attachment(&self, kind: AttachmentKind, name: String, o: Obj) -> Attachment {
+    /// One attachment of message `m`. A voice or video message also carries the `TranscriptCtx` of `_transcript`
+    /// (`bot.py:928-933`): `peer` is the bot's own id in a private chat and the chat's id otherwise.
+    fn attachment(&self, m: Obj, kind: AttachmentKind, name: String, o: Obj) -> Attachment {
         let count = |k: &str| {
             o.raw(k)
                 .filter(|v| truthy(v))
                 .and_then(num)
                 .map(|f| f.max(0.0))
         };
+        let transcript = kind.has_transcript().then(|| {
+            let chat = m.sub("chat");
+            let private =
+                matches!(chat.raw("type"), Some(Value::Str(t)) if t.as_str() == Some("private"));
+            TranscriptCtx {
+                peer: if private {
+                    self.ctx.bot_id
+                } else {
+                    chat.raw("id").and_then(as_i64)
+                },
+                date: as_int(m.raw("date")),
+                duration: count("duration").map_or(0, |f| f as u32),
+                kind,
+            }
+        });
         Attachment {
             kind,
             name,
             size: count("file_size").map(|f| f as u64),
             duration: count("duration").map(|f| f as u32),
+            transcript,
             handle: AttachmentHandle::from_native(match o.raw("file_id") {
                 Some(Value::Str(s)) => self.s(s),
                 _ => String::new(),

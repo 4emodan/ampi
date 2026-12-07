@@ -24,5 +24,11 @@ rustls-native-certs = "0.8"
 serde_json = { version = "1", features = ["preserve_order"] }
 tokio = { version = "1", default-features = false, features = ["rt", "time", "sync", "net", "io-util", "macros"] }
 
+[features]
+# ScriptedHttp (`api::testing`). Off in the bridge; the tests turn it on through the dev-dependency on this crate.
+testing = []
+
 [dev-dependencies]
+channel = { path = "../channel", features = ["testing"] }
+channel-telegram = { path = ".", features = ["testing"] }
 tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-thread", "macros", "time", "sync", "net", "io-util"] }

@@ -13,5 +13,10 @@ workspace = true
 log = "0.4"
 tokio = { version = "1", default-features = false, features = ["sync", "time", "rt", "macros"] }
 
+[features]
+# FakeChannel, EventLog and the conformance suite. Off in the bridge; dev-dependencies of crates that test against
+# the seam turn it on.
+testing = []
+
 [dev-dependencies]
 tokio = { version = "1", default-features = false, features = ["rt", "macros", "time", "sync"] }

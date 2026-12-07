@@ -17,9 +17,7 @@ use crate::channel::{Cancel, Channel, Fut, Inbox};
 use crate::content::{Content, ReactionSet, SendFailed, Sent};
 use crate::error::{ChannelError, ErrorKind};
 use crate::ids::{ChannelId, Choice, ConvKey, MessageId, MessageRef, PressId};
-use crate::inbound::{
-    Attachment, ButtonPress, ConvKind, FormatToken, Inbound, Shown, TranscriptCtx,
-};
+use crate::inbound::{Attachment, ButtonPress, ConvKind, FormatToken, Inbound, Shown};
 
 /// A message the fake holds (what the "platform" shows).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -76,8 +74,6 @@ pub enum Call {
     NewThread(ConvKey, String),
     /// `fetch`.
     Fetch(String, PathBuf),
-    /// `transcript`.
-    Transcript(String),
 }
 
 struct Failure {
@@ -92,7 +88,6 @@ struct State {
     messages: Vec<Delivered>,
     calls: Vec<Call>,
     failure: Option<Failure>,
-    transcript: Option<String>,
     fetch_bytes: Vec<u8>,
     chunk_limit: usize,
     name: Option<String>,
@@ -122,7 +117,6 @@ impl FakeChannel {
                 messages: Vec::new(),
                 calls: Vec::new(),
                 failure: None,
-                transcript: None,
                 fetch_bytes: b"fake file".to_vec(),
                 chunk_limit: 3800,
                 name: Some("fake_bot".to_owned()),
@@ -185,11 +179,6 @@ impl FakeChannel {
     /// The thread no longer exists: sends to it are `Refused` ("target gone").
     pub fn delete_thread(&self, key: &ConvKey) {
         self.st().gone.insert(*key);
-    }
-
-    /// What `transcript` answers (default `None`).
-    pub fn script_transcript(&self, text: Option<String>) {
-        self.st().transcript = text;
     }
 
     /// What `fetch` writes.
@@ -554,17 +543,6 @@ impl Channel for FakeChannel {
             }
             let bytes = self.st().fetch_bytes.clone();
             std::fs::write(dest, bytes).map_err(io)
-        })
-    }
-
-    fn transcript<'a>(
-        &'a self,
-        _at: &'a TranscriptCtx,
-        a: &'a Attachment,
-    ) -> Fut<'a, Option<String>> {
-        Box::pin(async move {
-            self.record(Call::Transcript(a.handle.native().to_owned()));
-            self.st().transcript.clone()
         })
     }
 }

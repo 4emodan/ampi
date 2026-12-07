@@ -10,13 +10,23 @@
 //! * `decode_prompt`: the whole prompt of `_build_prompt` rebuilt from the decoded fields (the location and contact
 //!   lines, forward and reply notes, links), plus the attachment events.
 //! * `decode_scrub`: decoding the unscrubbed message equals decoding Python's scrubbed one.
-//! * `decode_route`: the conversation key of a message Python processed.
-//! * `decode_press`: a press's choice, message presence and edited flag.
+//! * `decode_route`: the conversation key of a message Python processed; a message that decodes to nothing, or is a
+//!   stranger's, left no trace in Python; a group upgrade is a `Moved` whose `protected:` settings Python moved.
+//! * `decode_press`: a press's choice, message presence and edited flag, and, from the decoded choice, which handler
+//!   Python reached (or that only the spinner was stopped).
 //! * `decode_message_time`: `sent_at` is present exactly when Python's `date` is an integer.
+//! * `decode_quiet`: the decode side of the two poll-loop filters: `from_owner`, `sent_at`, `deferred`,
+//!   `cancel_text`, the press's choice and id and `note_to` reproduce Python's `already_running` / `typed_on_phone`
+//!   verdicts (the decision itself is a test-local copy: it is bot logic).
+//! * `decode_for_ampi`: `forward` and `batch_key` reproduce `_for_ampi`'s selection.
 //!
-//! Not decode (bot logic, stages 2c to 2v): `decode_command`, `decode_for_ampi`, `decode_join_items`,
-//! `decode_quiet`, `decode_safe_name` (the last is copied below, test-only, so that the attachment names can be
-//! compared). A value that Python crashes on (`{"error": ..}`) is skipped, as the vector header says.
+//! The `tg_socket` vectors (the voice transcript lines of `decode_attachments` and `decode_prompt`) are skipped
+//! here: asking tg-reader is bot logic, wired in stage 2d (S16, 19.1 and 19.4); the channel only supplies each
+//! voice or video message's `TranscriptCtx` (`Attachment::transcript`), which is checked below.
+//!
+//! Not decode (bot logic, stages 2c to 2v): `decode_command`, `decode_join_items`, `decode_safe_name` (the last is
+//! copied below, test-only, so that the attachment names can be compared). A value that Python crashes on
+//! (`{"error": ..}`) is skipped, as the vector header says.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use channel::{AttachmentKind, ConvKind, ForwardOrigin, Inbound, Message, Quote};
@@ -306,6 +316,10 @@ fn decode_facts_vectors() {
             (None, Value::Null) => {}
             (Some(q), want @ Value::Dict(_)) => {
                 for (k, got) in reply_facts(c, q, m.conv.key.native().0) {
+                    if is_error(get(want, k)) {
+                        // a value Python crashes on has nothing to compare with (as at the top level)
+                        continue;
+                    }
                     let w = match get(want, k) {
                         Value::Null => format!("{:?}", None::<String>),
                         Value::Str(s) if k == "forward_note" => {
@@ -345,6 +359,9 @@ fn safe_name(name: &str) -> String {
 struct Saved {
     notes: Vec<String>,
     events: Vec<Vec<String>>,
+    /// The voice and video messages that were saved, when a tg-reader socket is set: what `_transcript` would ask about
+    /// (the asking itself is stage 2d's).
+    asks: Vec<channel::TranscriptCtx>,
 }
 
 /// What `_save_attachments` does with the decoded specs against the stub api of the generator.
@@ -354,6 +371,7 @@ fn save(c: &Value, stamp: &str, max: i64, atts: &[channel::Attachment]) -> Saved
     let mut s = Saved {
         notes: Vec::new(),
         events: Vec::new(),
+        asks: Vec::new(),
     };
     for a in atts {
         let kind = a.kind.label();
@@ -390,6 +408,11 @@ fn save(c: &Value, stamp: &str, max: i64, atts: &[channel::Attachment]) -> Saved
             continue;
         }
         s.notes.push(format!("- {rel} ({kind})"));
+        if truthy(get(c, "tg_socket"))
+            && let Some(ctx) = &a.transcript
+        {
+            s.asks.push(ctx.clone());
+        }
     }
     s
 }
@@ -431,7 +454,48 @@ fn decode_attachments_vectors() {
             t.skipped += 1;
             continue;
         };
-        if wants_transcript(c, &m.attachments) || note.contains("as a float") {
+        if wants_transcript(c, &m.attachments) {
+            // The transcript lines are bot logic (it asks tg-reader, stage 2d, S16 19.1 and 19.4) and stay skipped
+            // here; the channel's part is each voice or video message's `TranscriptCtx`: what `_transcript` puts in
+            // its `ask` (`bot.py:932`).
+            let got = save(c, &stamp, max, &m.attachments);
+            let mut asks: Vec<&Value> = list(get(get(case, "output"), "events"))
+                .iter()
+                .filter(|e| list(e).first().is_some_and(|k| st(k) == "transcript"))
+                .map(|e| &list(e)[1])
+                .collect();
+            // (Python asks again while tg-reader says `pending`: the same ask, repeated)
+            asks.dedup_by(|a, b| show(a) == show(b));
+            t.check(&note, "number of asks", got.asks.len(), asks.len());
+            for (ctx, ask) in got.asks.iter().zip(asks) {
+                let text = |v: &Value| (!matches!(v, Value::Null)).then(|| show(v));
+                t.check(
+                    &note,
+                    "ask peer",
+                    ctx.peer.map(|p| p.to_string()),
+                    text(get(ask, "chat")),
+                );
+                if matches!(get(ask, "date"), Value::Int(_) | Value::Null) {
+                    t.check(
+                        &note,
+                        "ask date",
+                        ctx.date.map(|d| d.to_string()),
+                        text(get(ask, "date")),
+                    );
+                }
+                if matches!(get(ask, "duration"), Value::Int(_)) {
+                    t.check(
+                        &note,
+                        "ask duration",
+                        ctx.duration.to_string(),
+                        show(get(ask, "duration")),
+                    );
+                }
+            }
+            t.run += 1;
+            continue;
+        }
+        if note.contains("as a float") {
             // (a float size prints as `30.0 MB` in Python; Telegram sends integers and the neutral size is one)
             t.skipped += 1;
             continue;
@@ -642,6 +706,20 @@ fn text_or_caption(m: &Value) -> String {
 
 // -------------------------------------------------------------------------------------------- route, press, time
 
+/// The `protected:` entries of a settings dict, sorted.
+fn protect_settings(v: &Value) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = match v {
+        Value::Dict(d) => d
+            .iter()
+            .filter(|(k, _)| k.to_string_lossy().starts_with("protected:"))
+            .map(|(k, v)| (k.to_string_lossy().into_owned(), show(v)))
+            .collect(),
+        _ => Vec::new(),
+    };
+    out.sort();
+    out
+}
+
 #[test]
 fn decode_route_vectors() {
     let doc = load("decode_route");
@@ -655,10 +733,108 @@ fn decode_route_vectors() {
         }
         let c = ctx_of(get(input, "ctx"));
         let out = get(case, "output");
+        let pending: Vec<String> = list(get(out, "pending"))
+            .iter()
+            .flat_map(|b| {
+                list(get(b, "items"))
+                    .iter()
+                    .map(|item| show(&list(item)[0]))
+            })
+            .collect();
         for (i, msg) in list(get(input, "messages")).iter().enumerate() {
             let Some(results) = list(get(out, "results")).get(i) else {
                 continue;
             };
+            // What decode says about the message, against what Python did with it: a message that decodes to nothing
+            // (a channel, a chat without a type or an id) was dropped without a trace; a group upgrade is a `Moved`
+            // whose settings Python moved, and nothing else; a message of a stranger did nothing.
+            let decoded = decode_message(&c, msg);
+            let queued = pending.contains(&show(msg));
+            match &decoded {
+                None => {
+                    t.run += 1;
+                    t.check(
+                        &note,
+                        &format!("message {i} dropped: no result"),
+                        list(results).len(),
+                        0,
+                    );
+                    t.check(
+                        &note,
+                        &format!("message {i} dropped: not queued"),
+                        queued,
+                        false,
+                    );
+                }
+                Some(Inbound::Moved(mv)) => {
+                    t.run += 1;
+                    let chat = get(get(msg, "chat"), "id");
+                    t.check(
+                        &note,
+                        &format!("message {i} moved: no result"),
+                        list(results).len(),
+                        0,
+                    );
+                    t.check(
+                        &note,
+                        &format!("message {i} moved: from"),
+                        mv.from.native(),
+                        (int(chat), 0),
+                    );
+                    let to = int(get(msg, "migrate_to_chat_id"));
+                    t.check(
+                        &note,
+                        &format!("message {i} moved: to"),
+                        mv.to.native(),
+                        (to, 0),
+                    );
+                    let before = get(get(input, "ctx"), "settings");
+                    let after = get(out, "settings");
+                    if let Value::Dict(old) = before {
+                        let from_prefix = format!("protected:{}:", int(chat));
+                        let to_prefix = format!("protected:{to}:");
+                        for (k, v) in old {
+                            let k = k.to_string_lossy().into_owned();
+                            if let Some(rest) = k.strip_prefix(&from_prefix) {
+                                t.check(
+                                    &note,
+                                    &format!("setting {k} moved"),
+                                    show(get(after, &format!("{to_prefix}{rest}"))),
+                                    show(v),
+                                );
+                                t.check(&note, &format!("setting {k} gone"), has(after, &k), false);
+                            }
+                        }
+                    }
+                }
+                Some(Inbound::Message(m)) => {
+                    // a message that is not a group upgrade moves no `/protect` setting
+                    t.check(
+                        &note,
+                        &format!("message {i}: protect settings untouched"),
+                        protect_settings(get(out, "settings")),
+                        protect_settings(get(get(input, "ctx"), "settings")),
+                    );
+                    if !m.from_owner {
+                        t.run += 1;
+                        t.check(
+                            &note,
+                            &format!("message {i} of a stranger: no result"),
+                            list(results).len(),
+                            0,
+                        );
+                        t.check(
+                            &note,
+                            &format!("message {i} of a stranger: not queued"),
+                            queued,
+                            false,
+                        );
+                    }
+                }
+                Some(Inbound::Press(_)) => t.failures.push(format!(
+                    "[decode_route] {note}: a message decoded as a press"
+                )),
+            }
             for e in list(results) {
                 let key = get(get(e, "process"), "key");
                 if !truthy(key) {
@@ -748,6 +924,34 @@ fn decode_press_vectors() {
             p.id.native().is_empty(),
             !truthy(get(cq, "id")),
         );
+        // and what Python did with the press, from the decoded choice: the first installed handler whose prefix the
+        // choice has gets the press, else the spinner is stopped when there is an id
+        let installed: Vec<String> = list(get(input, "installed")).iter().map(st).collect();
+        let handler = [
+            ("pi:", "info"),
+            ("wt:", "watch"),
+            ("ap:", "approvals"),
+            ("pm:", "permissions"),
+        ]
+        .into_iter()
+        .find(|(prefix, name)| {
+            installed.iter().any(|i| i == name) && p.choice.0.starts_with(prefix)
+        });
+        let want_events: Vec<Vec<String>> = match handler {
+            Some((_, name)) => vec![vec!["handler".into(), name.into(), show(cq)]],
+            None if !p.id.native().is_empty() => vec![vec![
+                "answer_callback_query".into(),
+                p.id.native().to_owned(),
+                "null".into(),
+            ]],
+            None => Vec::new(),
+        };
+        t.check(
+            &note,
+            "what Python did",
+            want_events,
+            events_of(get(get(case, "output"), "events")),
+        );
     }
     t.done(20);
 }
@@ -782,4 +986,215 @@ fn decode_message_time_vectors() {
         );
     }
     t.done(5);
+}
+
+// ------------------------------------------------------------------------------------------------- quiet, for_ampi
+
+fn num(v: &Value) -> Option<f64> {
+    match v {
+        Value::Int(i) => i.to_f64(),
+        Value::Float(f) => Some(*f),
+        Value::Bool(b) => Some(f64::from(*b)),
+        _ => None,
+    }
+}
+
+/// Python's `int()` of the digits `\d` matches (the blocks the vectors use).
+fn py_int(s: &str) -> Option<i64> {
+    let mut n: i64 = 0;
+    for c in s.chars() {
+        let d = match u32::from(c) {
+            0x30..=0x39 => u32::from(c) - 0x30,
+            0x660..=0x669 => u32::from(c) - 0x660,
+            0x6f0..=0x6f9 => u32::from(c) - 0x6f0,
+            0x966..=0x96f => u32::from(c) - 0x966,
+            0xff10..=0xff19 => u32::from(c) - 0xff10,
+            _ => return None,
+        };
+        n = n.checked_mul(10)?.checked_add(i64::from(d))?;
+    }
+    Some(n)
+}
+
+/// `_already_running` from the decoded event: a press of `ap:<id>:<nonce>:<choice>` whose id is being carried out.
+fn already_running(ev: &Inbound, running: Option<&[i64]>) -> bool {
+    let (Inbound::Press(p), Some(running)) = (ev, running) else {
+        return false;
+    };
+    let re = PyRegex::new(r"ap:(\d+):\w+:\w+", Flags::NONE).unwrap();
+    re.fullmatch(&p.choice.0)
+        .unwrap()
+        .and_then(|m| m.group(1).and_then(py_int))
+        .is_some_and(|id| running.contains(&id))
+}
+
+/// `_typed_on_ampis_phone`'s decision from the decoded event (`from_owner`, `cancel_text`, `sent_at`, `deferred`,
+/// the press's choice) and the stub's answer.
+#[allow(clippy::cast_precision_loss)]
+fn typed_on_phone(ev: &Inbound, quiet_seconds: f64, quiet: &Value) -> bool {
+    if matches!(quiet, Value::Null) || !ev.from_owner() {
+        return false;
+    }
+    let cancel = PyRegex::new(r"/cancel(@\w+)?", Flags::NONE).unwrap();
+    if cancel
+        .fullmatch(strs::strip(ev.cancel_text()))
+        .unwrap()
+        .is_some()
+    {
+        return false;
+    }
+    if let Inbound::Press(p) = ev {
+        let reject = PyRegex::new(r"ap:\d+:\w+:(n|xreject)", Flags::NONE).unwrap();
+        if reject.fullmatch(&p.choice.0).unwrap().is_some() {
+            return false;
+        }
+    }
+    let configured = truthy(get(quiet, "configured"));
+    let check = get(quiet, "check");
+    if matches!(check, Value::Null) {
+        return configured;
+    }
+    let is_message = !matches!(ev, Inbound::Press(_));
+    let since = num(get(check, "since"));
+    let last = num(get(check, "last"));
+    let by_clock = is_message
+        && last.is_some_and(|l| {
+            ev.sent_at()
+                .is_some_and(|s| l - 5.0 <= s as f64 && s as f64 <= l + quiet_seconds)
+        });
+    let hold = since.is_some_and(|s| s < quiet_seconds) || by_clock;
+    hold || (is_message && ev.deferred() && configured)
+}
+
+/// The decode side of `decode_quiet`: what the two poll-loop filters read of an update (`from_owner`, `sent_at`,
+/// `deferred`, `cancel_text`, the press's choice and id, where a note goes) is enough to reproduce Python's verdicts.
+#[test]
+fn decode_quiet_vectors() {
+    let doc = load("decode_quiet");
+    let quiet_seconds = num(get(&doc, "device_quiet_seconds")).unwrap();
+    let mut t = Tally::new("decode_quiet");
+    for case in cases(&doc) {
+        let input = get(case, "input");
+        let note = st(get(input, "note"));
+        if has(case, "error") {
+            t.skipped += 1;
+            continue;
+        }
+        let c = ctx_of(get(input, "ctx"));
+        let events = decode_update(&c, get(input, "update"));
+        let [ev] = events.as_slice() else {
+            // nothing decoded (no message and no press): the update is not for bot logic at all
+            t.skipped += 1;
+            continue;
+        };
+        t.run += 1;
+        let running: Option<Vec<i64>> = match get(input, "approvals_running") {
+            Value::Null => None,
+            v => Some(list(v).iter().map(int).collect()),
+        };
+        let already = already_running(ev, running.as_deref());
+        let typed = (!already).then(|| typed_on_phone(ev, quiet_seconds, get(input, "quiet")));
+        let out = get(case, "output");
+        t.check(
+            &note,
+            "already_running",
+            already,
+            get(out, "already_running") == &Value::Bool(true),
+        );
+        let want_typed = match get(out, "typed_on_phone") {
+            Value::Null => None,
+            Value::Bool(b) => Some(*b),
+            other => panic!("{other:?}"),
+        };
+        t.check(&note, "typed_on_phone", typed, want_typed);
+        t.check(
+            &note,
+            "held",
+            already || typed == Some(true),
+            get(out, "held") == &Value::Bool(true),
+        );
+        // where the answer goes: a held message's note to its chat and raw thread, a press answered by its id
+        if let Some(first) = list(get(out, "events")).first() {
+            let e = list(first);
+            match (st(&e[0]).as_str(), ev) {
+                ("send_message", ev) => t.check(
+                    &note,
+                    "note goes to",
+                    ev.note_to().map(|k| k.native()),
+                    Some((int(&e[1]), int(&e[2]))),
+                ),
+                ("answer_callback_query", Inbound::Press(p)) => {
+                    t.check(&note, "answered press", p.id.native(), st(&e[1]));
+                }
+                (other, _) => t
+                    .failures
+                    .push(format!("[decode_quiet] {note}: unexpected event {other}")),
+            }
+        }
+    }
+    t.done(60);
+}
+
+/// `_for_ampi` over decoded messages: `forward` (the key `forward_origin` is there) and `batch_key`
+/// (`media_group_id`, truthy) are what it reads.
+#[test]
+fn decode_for_ampi_vectors() {
+    let doc = load("decode_for_ampi");
+    let mut t = Tally::new("decode_for_ampi");
+    let c = DecodeCtx {
+        owner_ids: vec![42],
+        ..DecodeCtx::default()
+    };
+    for case in cases(&doc) {
+        let input = get(case, "input");
+        let note = st(get(input, "note"));
+        if has(case, "error") {
+            t.skipped += 1;
+            continue;
+        }
+        let items = list(get(input, "batch"));
+        let decoded: Vec<Option<Box<Message>>> =
+            items.iter().map(|it| decode(&c, get(it, "msg"))).collect();
+        if decoded.iter().any(Option::is_none) {
+            t.skipped += 1;
+            continue;
+        }
+        t.run += 1;
+        let batch: Vec<(Box<Message>, bool, bool)> = decoded
+            .into_iter()
+            .flatten()
+            .zip(items)
+            .map(|(m, it)| {
+                (
+                    m,
+                    get(it, "protected") == &Value::Bool(true),
+                    get(it, "tagged") == &Value::Bool(true),
+                )
+            })
+            .collect();
+        let tags: Vec<&Message> = batch
+            .iter()
+            .filter(|(_, p, tg)| *p && *tg)
+            .map(|(m, _, _)| m.as_ref())
+            .collect();
+        let albums: Vec<&String> = tags.iter().filter_map(|m| m.batch_key.as_ref()).collect();
+        let kept: Vec<i64> = batch
+            .iter()
+            .enumerate()
+            .filter(|(_, (m, protected, tagged))| {
+                !protected
+                    || *tagged
+                    || (!tags.is_empty()
+                        && (m.forward.is_some()
+                            || m.batch_key.as_ref().is_some_and(|k| albums.contains(&k))))
+            })
+            .map(|(i, _)| i64::try_from(i).unwrap())
+            .collect();
+        let want: Vec<i64> = list(get(get(case, "output"), "kept"))
+            .iter()
+            .map(int)
+            .collect();
+        t.check(&note, "kept", kept, want);
+    }
+    t.done(10);
 }

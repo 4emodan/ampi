@@ -2,28 +2,37 @@
 //!
 //! `run` is `ProfileBot.poll_forever` (`bot.py:222-246`): `getMe`, `setMyCommands` (errors ignored), then the poll loop. The
 //! offset is saved **before** the event is handed over (`bot.py:238`), the event is awaited before the next update is
-//! looked at, and a failed poll waits 5 s on the injected [`Clock`] and goes on (`bot.py:233-235`).
+//! looked at, and a failed poll waits 5 s on the injected [`Clock`] and goes on (`bot.py:233-235`). The offset is kept
+//! here (`update_id + 1`, `bot.py:238`); what ends Python's poller ends `run` with an error: `getMe` failing, an update
+//! without an `update_id`, an [`OffsetStore`] that cannot save. Voice transcripts are not the channel's (tg-reader is the
+//! owner's account, S16 19.1): it only puts a `TranscriptCtx` on each voice or video attachment.
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use channel::ErrorKind;
 use channel::{
     Attachment, BotCommand, Cancel, Channel, ChannelError, ChannelId, Choice, Content, ConvKey,
-    FormatToken, Fut, Inbox, MessageRef, PressId, ReactionSet, SendFailed, Sent, TranscriptCtx,
+    FormatToken, Fut, Inbox, MessageRef, PressId, ReactionSet, SendFailed, Sent,
 };
+use pyjson::Value as Py;
 use serde_json::{Value, json};
 
 use crate::api::{Api, Clock, POLL_SECONDS};
-use crate::decode::{DecodeCtx, decode_update, from_serde, update_id};
+use crate::decode::{DecodeCtx, decode_update, update_id};
 use crate::{encode, errmap, ids, reactions};
 
 /// Where the poll offset lives (`store.get_offset` / `set_offset`, `bot.py:229, 238`).
 pub trait OffsetStore: Send + Sync {
     /// The saved offset (`None` the first time).
     fn get(&self) -> Option<i64>;
-    /// Saves the offset (the id of the last update plus one).
-    fn set(&self, offset: i64);
+    /// Saves the offset (the id of the last update plus one). An error ends `run`, as a failed `set_offset` ends
+    /// Python's poller.
+    ///
+    /// # Errors
+    /// The text of the failure.
+    fn set(&self, offset: i64) -> Result<(), String>;
 }
 
 /// An offset kept in memory (tests, and the default until the store is wired).
@@ -35,8 +44,9 @@ impl OffsetStore for MemoryOffsets {
         *self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn set(&self, offset: i64) {
+    fn set(&self, offset: i64) -> Result<(), String> {
         *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(offset);
+        Ok(())
     }
 }
 
@@ -124,24 +134,44 @@ impl TelegramChannel {
         }
     }
 
-    /// Handles the updates of one `getUpdates` reply, in order.
-    async fn deliver(&self, updates: &Value, inbox: &Arc<dyn Inbox>) {
-        let Value::Array(list) = updates else { return };
-        for raw in list {
-            let Ok(update) = from_serde(raw) else {
-                log::warn!("an update that could not be read was skipped");
-                continue;
+    /// Handles the updates of one `getUpdates` reply, in order (`bot.py:236-246`), and returns the new offset.
+    ///
+    /// Each update advances the offset (`update_id + 1`, kept here and saved **before** the event is handed over,
+    /// `bot.py:237-238`); an update that decodes to nothing (a channel post, a chat that is not ours) still advances it.
+    /// Python's `update["update_id"]` and `store.set_offset` raise when they fail, which ends the poller and so the
+    /// bridge (`main.py:253-257`); so do these, as an error from `run`: carrying on without advancing would ask
+    /// Telegram for the same updates again at once.
+    async fn deliver(
+        &self,
+        updates: &Py,
+        inbox: &Arc<dyn Inbox>,
+        mut offset: Option<i64>,
+    ) -> Result<Option<i64>, ChannelError> {
+        let Py::List(list) = updates else {
+            return Ok(offset);
+        };
+        for update in list {
+            let Some(id) = update_id(update) else {
+                return Err(ChannelError::new(
+                    ErrorKind::Other,
+                    "getUpdates",
+                    "an update has no update_id",
+                ));
             };
-            let Some(id) = update_id(&update) else {
-                log::warn!("an update without update_id was skipped");
-                continue;
-            };
-            // saved before it is handled, as Python does (`bot.py:238`)
-            self.offsets.set(id.saturating_add(1));
-            for ev in decode_update(&self.ctx(), &update) {
+            let next = id.saturating_add(1);
+            offset = Some(next);
+            self.offsets.set(next).map_err(|e| {
+                ChannelError::new(
+                    ErrorKind::Other,
+                    "getUpdates",
+                    format!("the offset could not be saved: {e}"),
+                )
+            })?;
+            for ev in decode_update(&self.ctx(), update) {
                 inbox.on_event(ev).await;
             }
         }
+        Ok(offset)
     }
 
     async fn poll(&self, inbox: Arc<dyn Inbox>, stop: Cancel) -> Result<(), ChannelError> {
@@ -180,10 +210,7 @@ impl TelegramChannel {
                         () = stop.cancelled() => return Ok(()),
                     }
                 }
-                Ok(updates) => {
-                    self.deliver(&updates, &inbox).await;
-                    offset = self.offsets.get().or(offset);
-                }
+                Ok(updates) => offset = self.deliver(&updates, &inbox, offset).await?,
             }
         }
     }
@@ -290,15 +317,5 @@ impl Channel for TelegramChannel {
 
     fn fetch<'a>(&'a self, a: &'a Attachment, dest: &'a Path) -> Fut<'a, Result<(), ChannelError>> {
         Box::pin(encode::fetch(&self.api, a.handle.native(), dest))
-    }
-
-    /// Telegram's transcript of a voice message is asked of tg-reader, a tool with its own socket, by bot logic
-    /// (`bot.py:928-944`): this channel has none to give. (S16 left the seam open; see the report.)
-    fn transcript<'a>(
-        &'a self,
-        _at: &'a TranscriptCtx,
-        _a: &'a Attachment,
-    ) -> Fut<'a, Option<String>> {
-        Box::pin(async { None })
     }
 }
