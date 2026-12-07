@@ -67,6 +67,9 @@ Run the tests: `uv run pytest -q tests/vectors` (Windows, any Python) or
 | `make_sample_dbs.py DIR` | writes bridge, approvals, watch (keeper) and permissions databases with rows, only through today's Python APIs, plus `DIR/manifest.json` |
 | `read_back.py DIR` | opens those databases with today's code and checks every manifest item, the raw text of JSON columns, and the volatile values |
 | `test_sample_dbs.py` | make, then read back, in a temporary folder; and that `read_back` notices a changed value, JSON text or timestamp format |
+| `gen_config_vectors.py` | stage 2c: records `config.py`'s `load_config` over about 460 cases (values, `ConfigError` texts, crashes) into `config_cases.json`, and the store and watcher DDL into `store_ddl.json`. Run it alone: `python tests/vectors/gen_config_vectors.py` (Linux, 3.12.3) |
+| `test_config_vectors.py` | both files equal what the generator makes today; the Rust loader runs every case in `rust/crates/ampi-bridge/tests/config_cases.rs` |
+| `test_store_rust.py` | the Rust store against the Python one on the same files, through `cargo run --example store_tool`: Rust reads Python's sample, Python's `read_back` passes on Rust's replay, structure and `sqlite_master` text equal, old shapes get the same ALTERs, AUTOINCREMENT ids continue across Python, Rust, Python. Skipped without cargo |
 
 Case format: `{"python": "3.12.3", "generator": ..., "function": ..., "source": ..., "cases": [{"input": ..., "output": ...}]}`.
 Bytes are base64. Text is written with `\u` escapes (ASCII file), so astral characters are surrogate pairs in the file:
