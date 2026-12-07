@@ -1,0 +1,26 @@
+{
+ "python": "3.12.3",
+ "generator": "tests/vectors/gen_claude_argv.py",
+ "function": "claude_runner.clean_env(environ, secret_names) -> dict",
+ "source": "src/assistant_bridge/claude_runner.py:clean_env",
+ "note": "drops ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN and the given names (exact, case-sensitive); everything else, including AMPI_ORIGIN and empty values, passes through. Key order is not significant",
+ "billing_env_vars": ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"],
+ "cases": [
+  {"input": {"environ": {}, "secret_names": []}, "output": {"env": {}}},
+  {"input": {"environ": {"PATH": "/usr/bin", "HOME": "/h"}, "secret_names": []}, "output": {"env": {"PATH": "/usr/bin", "HOME": "/h"}}},
+  {"input": {"environ": {"ANTHROPIC_API_KEY": "k", "PATH": "/p"}, "secret_names": []}, "output": {"env": {"PATH": "/p"}}},
+  {"input": {"environ": {"ANTHROPIC_AUTH_TOKEN": "t", "PATH": "/p"}, "secret_names": []}, "output": {"env": {"PATH": "/p"}}},
+  {"input": {"environ": {"ANTHROPIC_API_KEY": "k", "ANTHROPIC_AUTH_TOKEN": "t", "ANTHROPIC_BASE_URL": "http://x", "PATH": "/p"}, "secret_names": []}, "output": {"env": {"ANTHROPIC_BASE_URL": "http://x", "PATH": "/p"}}},
+  {"input": {"environ": {"MAIN_BOT_TOKEN": "123:abc", "OTHER_BOT_TOKEN": "456:def", "PATH": "/p"}, "secret_names": ["MAIN_BOT_TOKEN"]}, "output": {"env": {"OTHER_BOT_TOKEN": "456:def", "PATH": "/p"}}},
+  {"input": {"environ": {"MAIN_BOT_TOKEN": "123:abc", "OTHER_BOT_TOKEN": "456:def"}, "secret_names": ["MAIN_BOT_TOKEN", "OTHER_BOT_TOKEN"]}, "output": {"env": {}}},
+  {"input": {"environ": {"MAIN_BOT_TOKEN": "1"}, "secret_names": ["NOT_PRESENT", "MAIN_BOT_TOKEN"]}, "output": {"env": {}}},
+  {"input": {"environ": {"AMPI_ORIGIN": "group:clip", "PATH": "/p"}, "secret_names": []}, "output": {"env": {"AMPI_ORIGIN": "group:clip", "PATH": "/p"}}},
+  {"input": {"environ": {"anthropic_api_key": "lower", "Anthropic_Auth_Token": "mixed"}, "secret_names": []}, "output": {"env": {"anthropic_api_key": "lower", "Anthropic_Auth_Token": "mixed"}}},
+  {"input": {"environ": {"ANTHROPIC_API_KEY": ""}, "secret_names": []}, "output": {"env": {}}},
+  {"input": {"environ": {"EMPTY": "", "X": "1"}, "secret_names": ["X"]}, "output": {"env": {"EMPTY": ""}}},
+  {"input": {"environ": {"A": "1", "B": "2"}, "secret_names": ["A", "A"]}, "output": {"env": {"B": "2"}}},
+  {"input": {"environ": {"VAR_\u00e9": "\u00fc", "X": "1"}, "secret_names": ["VAR_\u00e9"]}, "output": {"env": {"X": "1"}}},
+  {"input": {"environ": {"ANTHROPIC_API_KEY": "k"}, "secret_names": ["ANTHROPIC_API_KEY"]}, "output": {"env": {}}},
+  {"input": {"environ": {"CLAUDE_CODE_OAUTH_TOKEN": "keep", "ANTHROPIC_API_KEY": "k"}, "secret_names": []}, "output": {"env": {"CLAUDE_CODE_OAUTH_TOKEN": "keep"}}}
+ ]
+}

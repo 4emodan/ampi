@@ -1,0 +1,24 @@
+{
+ "python": "3.12.3",
+ "generator": "tests/vectors/gen_claude_argv.py",
+ "function": "bot.watcher_tools(watcher, profile) -> tuple",
+ "source": "src/assistant_bridge/bot.py:watcher_tools",
+ "note": "the watcher's own `allowed_tools` (null = the profile's) without browse rules; the profile's own list also loses rules whose base name (text before the first `(`) is WebFetch or WebSearch, the watcher's own list does not",
+ "cases": [
+  {"input": {"watcher": null, "profile": []}, "output": {"tools": []}},
+  {"input": {"watcher": null, "profile": ["Read"]}, "output": {"tools": ["Read"]}},
+  {"input": {"watcher": null, "profile": ["Read", "WebFetch", "WebSearch", "Grep"]}, "output": {"tools": ["Read", "Grep"]}},
+  {"input": {"watcher": null, "profile": ["WebFetch(domain:x.com)", "Read"]}, "output": {"tools": ["Read"]}},
+  {"input": {"watcher": null, "profile": ["Bash", "Read"]}, "output": {"tools": ["Read"]}},
+  {"input": {"watcher": null, "profile": ["Bash(ls:*)", "Bash(browse:*)", "WebFetch"]}, "output": {"tools": ["Bash(ls:*)"]}},
+  {"input": {"watcher": null, "profile": ["WebFetchX", "Web", "mcp__x__WebFetch"]}, "output": {"tools": ["WebFetchX", "Web", "mcp__x__WebFetch"]}},
+  {"input": {"watcher": [], "profile": ["Read", "WebFetch"]}, "output": {"tools": []}},
+  {"input": {"watcher": ["Read"], "profile": ["Bash"]}, "output": {"tools": ["Read"]}},
+  {"input": {"watcher": ["WebFetch", "WebSearch", "Read"], "profile": ["Read"]}, "output": {"tools": ["WebFetch", "WebSearch", "Read"]}},
+  {"input": {"watcher": ["Bash(ls:*)", "Bash(browse)", "Bash(info:*)"], "profile": []}, "output": {"tools": ["Bash(ls:*)"]}},
+  {"input": {"watcher": ["Bash"], "profile": ["Read"]}, "output": {"tools": []}},
+  {"input": {"watcher": ["Read", "Read"], "profile": []}, "output": {"tools": ["Read", "Read"]}},
+  {"input": {"watcher": null, "profile": ["Edit", "Bash(env:*)", "Bash(git status)", "Bash(instagram:*)", "WebSearch"]}, "output": {"tools": ["Edit", "Bash(git status)", "Bash(instagram:*)"]}},
+  {"input": {"watcher": ["Edit", "WebFetch(domain:a)"], "profile": ["Read"]}, "output": {"tools": ["Edit", "WebFetch(domain:a)"]}}
+ ]
+}

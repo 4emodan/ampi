@@ -1,0 +1,10 @@
+{
+ "python": "3.12.3",
+ "generator": "tests/vectors/gen_claude_argv.py",
+ "function": "the constants of claude_runner.py and bot.py a port must carry",
+ "source": "src/assistant_bridge/claude_runner.py; src/assistant_bridge/bot.py",
+ "note": "one case: every constant, its name and value; lists keep their order (DENIED_TOOLS and SOCIAL_DENIED order is the argv order); COMMAND_RUNNERS is a set, sorted here",
+ "cases": [
+  {"input": {}, "output": {"BILLING_ENV_VARS": ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"], "DENIED_TOOLS": ["Read(//proc/**)", "Read(//etc/claude-assistant/**)", "Read(~/.config/**)", "Read(~/.claude/**)", "Read(~/.claude.json)", "Read(~/config.toml)", "Read(~/config.toml.*)", "Read(~/.ssh/**)", "Read(~/data/**)", "Edit(./.claude/**)", "Edit(./.mcp.json)", "Edit(./CLAUDE.md)", "Edit(./CLAUDE.local.md)", "Edit(./**/CLAUDE.md)", "Edit(./**/CLAUDE.local.md)", "Edit(./watchers/INDEX.md)", "Edit(./watchers/*/STATUS.md)", "mcp__ampi__approve"], "WATCHERS_DENY": "Edit(./watchers/**)", "WORKSPACE_EDIT": "Edit(./**)", "EDIT_TOOLS_SCOPED": ["Edit", "MultiEdit", "NotebookEdit", "Write"], "EDIT_TOOLS": ["Edit", "Write", "MultiEdit", "NotebookEdit"], "SOCIAL_DENIED": ["WebFetch", "WebSearch", "Bash", "Read", "Glob", "Grep", "Task", "Agent", "Skill", "Edit", "Write", "MultiEdit", "NotebookEdit"], "SOCIAL_COMMANDS": {"Bash(instagram:*)": "instagram", "Bash(threads:*)": "threads"}, "SOCIAL_ORIGIN": "forwarded:social", "COMMAND_RUNNERS": ["awk", "bash", "bun", "busybox", "command", "dash", "deno", "env", "eval", "exec", "find", "fish", "flock", "make", "nice", "node", "nohup", "npx", "perl", "php", "pipx", "python", "python3", "ruby", "script", "setsid", "sh", "stdbuf", "sudo", "time", "timeout", "uv", "uvx", "watch", "xargs", "zsh"], "MISSING_SESSION_PATTERN": ["no conversation found", true], "SESSION_IN_USE_PATTERN": ["already in use", true], "STOP_TERM_WAIT_SECONDS": 10, "INSTALL_TIMEOUT": 1200}}
+ ]
+}
