@@ -3,6 +3,8 @@
 #![allow(dead_code)]
 
 pub mod python_cases;
+pub mod python_lower;
+pub mod python_sets;
 
 use pyjson::{PyStr, Value};
 

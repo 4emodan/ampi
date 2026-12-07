@@ -1847,7 +1847,8 @@ CATEGORIES = ["Cc", "Cf", "Cs", "Co", "Cn", "Mn", "Mc", "Me", "Zs", "Zl", "Zp"]
 def unicode_tables() -> dict:
     rw, rs, rd = re.compile(r"\w").match, re.compile(r"\s").match, re.compile(r"\d").match
     names = ["re_w", "re_s", "re_d", "str_isspace", "str_strip_default", "str_splitlines_break", "str_isalpha", "str_isdecimal", "str_isdigit",
-             "str_isnumeric", "str_isalnum", "str_isprintable"] + ["category_" + k for k in CATEGORIES]
+             "str_isnumeric", "str_isalnum", "str_isprintable"] + ["category_" + k for k in CATEGORIES] + \
+            ["sigma_case_ignorable", "sigma_cased"]
     acc = {n: _Ranges() for n in names}
     lower_special: list[list[Any]] = []
     lower_to_ascii: list[list[Any]] = []
@@ -1871,6 +1872,15 @@ def unicode_tables() -> dict:
         cat = category(ch)
         for k in CATEGORIES:
             a["category_" + k].feed(c, cat == k)
+        # The final-sigma rule of str.lower() (CPython handle_capital_sigma) skips Case_Ignorable characters and then
+        # asks whether the next one is Cased; Python has no public API for either property, so they are measured
+        # through the rule itself: after "A" a sigma is final when the character before it is case-ignorable or cased,
+        # and after "1" only when it is cased and not case-ignorable. So sigma_cased holds the cased characters
+        # that are not case-ignorable (a case-ignorable character is never tested for being cased).
+        after_a = ("A" + ch + "Σ").lower().endswith("ς")
+        after_1 = ("1" + ch + "Σ").lower().endswith("ς")
+        a["sigma_case_ignorable"].feed(c, after_a and not after_1)
+        a["sigma_cased"].feed(c, after_1)
         low = ch.lower()
         if len(low) != 1:
             lower_special.append([c, low])

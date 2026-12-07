@@ -367,12 +367,24 @@ fn nan_and_out_of_range_floats() {
         dumps(&v, &DumpOptions::default()).unwrap(),
         "[NaN, Infinity, -Infinity]"
     );
-    // json.dumps(v, allow_nan=False): ValueError("Out of range float values are not JSON compliant")
+    // json.dumps(v, allow_nan=False): ValueError("Out of range float values are not JSON compliant: nan")
     let strict = DumpOptions {
         allow_nan: false,
         ..DumpOptions::default()
     };
-    assert_eq!(dumps(&v, &strict), Err(DumpError::OutOfRangeFloat));
+    let err = dumps(&v, &strict).unwrap_err();
+    assert!(matches!(err, DumpError::NonFiniteFloat(x) if x.is_nan()));
+    assert_eq!(
+        err.to_string(),
+        "Out of range float values are not JSON compliant: nan"
+    );
+    for (text, shown) in [("[Infinity]", "inf"), ("[-Infinity]", "-inf")] {
+        let e = dumps(&loads(text).unwrap(), &strict).unwrap_err();
+        assert_eq!(
+            e.to_string(),
+            format!("Out of range float values are not JSON compliant: {shown}")
+        );
+    }
     assert_eq!(dumps(&loads("[1.5]").unwrap(), &strict).unwrap(), "[1.5]");
 }
 

@@ -7,6 +7,14 @@ use crate::loads::MAX_DEPTH;
 use crate::pystr::PyStr;
 use crate::value::{MAX_INT_DIGITS, PyInt, Value};
 
+/// How deep `json.dumps(..., indent=n)` may nest. With `indent` Python uses its pure-Python encoder (the C
+/// encoder only serves `indent=None`), which spends a generator frame per level and so hits `RecursionError`
+/// (recursion limit 1,000) near depth 1,000: measured on Python 3.12 called from a shallow stack, 995 levels of
+/// lists or dicts encode and 996 fail. In the bridge the real limit is lower by however deep its call stack
+/// already is, which cannot be reproduced; this is the most Python allows. Without `indent` the limit is
+/// [`MAX_DEPTH`].
+pub const MAX_DEPTH_INDENT: usize = 995;
+
 /// The keyword arguments of `json.dumps`. `Default` is `json.dumps(v)`: `ensure_ascii=True`, separators
 /// `", "` and `": "`, insertion order, NaN and Infinity written.
 #[derive(Debug, Clone)]
@@ -83,6 +91,11 @@ pub fn dumps_py(value: &Value, opts: &DumpOptions) -> Result<PyStr, DumpError> {
         opts,
         item_sep,
         key_sep,
+        max_depth: if opts.indent.is_some() {
+            MAX_DEPTH_INDENT
+        } else {
+            MAX_DEPTH
+        },
     };
     w.write(value)?;
     Ok(w.out)
@@ -98,6 +111,7 @@ struct Writer<'o> {
     opts: &'o DumpOptions,
     item_sep: &'o str,
     key_sep: &'o str,
+    max_depth: usize,
 }
 
 impl Writer<'_> {
@@ -116,7 +130,7 @@ impl Writer<'_> {
         loop {
             match cur {
                 Value::List(items) if !items.is_empty() => {
-                    if stack.len() >= MAX_DEPTH {
+                    if stack.len() >= self.max_depth {
                         return Err(DumpError::Recursion);
                     }
                     self.out.push_str("[");
@@ -124,7 +138,7 @@ impl Writer<'_> {
                     first = true;
                 }
                 Value::Dict(map) if !map.is_empty() => {
-                    if stack.len() >= MAX_DEPTH {
+                    if stack.len() >= self.max_depth {
                         return Err(DumpError::Recursion);
                     }
                     let mut entries: Vec<(&PyStr, &Value)> = map.iter().collect();
@@ -134,6 +148,12 @@ impl Writer<'_> {
                     self.out.push_str("{");
                     stack.push(Frame::Dict(entries.into_iter()));
                     first = true;
+                }
+                // the pure-Python encoder (used with `indent`) spends a frame on an empty container too
+                Value::List(_) | Value::Dict(_)
+                    if self.opts.indent.is_some() && stack.len() >= self.max_depth =>
+                {
+                    return Err(DumpError::Recursion);
                 }
                 other => {
                     self.scalar(other)?;
@@ -204,7 +224,7 @@ impl Writer<'_> {
             float::repr(f)
         };
         if !f.is_finite() && !self.opts.allow_nan {
-            return Err(DumpError::OutOfRangeFloat);
+            return Err(DumpError::NonFiniteFloat(f));
         }
         self.out.push_str(&text);
         Ok(())

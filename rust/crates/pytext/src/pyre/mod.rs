@@ -14,7 +14,7 @@ mod error;
 mod flags;
 mod parse;
 
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, PoisonError};
 
 pub use class::CharClass;
 pub use error::{ErrorKind, PyReError};
@@ -69,12 +69,32 @@ impl Engine {
     }
 }
 
-/// One translated form of the pattern, compiled on first use.
+/// Backtracks `fancy-regex` may spend per call for each byte of text (rounded up to a power of two, at least
+/// [`MIN_BUDGET_TEXT`]), on top of the base limit.
+///
+/// `fancy-regex` counts backtracks over a whole `search` call, across every start position, so a fixed limit
+/// makes `a$` over a megabyte of text fail where Python (which has no limit) returns `None`. A search that has
+/// to try every start position spends a few backtracks per byte, so the budget grows with the text; a pattern
+/// that backtracks catastrophically still spends more than any such budget and fails with
+/// [`ErrorKind::BacktrackLimit`] after at most about `base + 128 * text length` steps.
+const BACKTRACKS_PER_BYTE: usize = 128;
+/// Texts shorter than this share one compiled engine (the budget is computed for this length).
+const MIN_BUDGET_TEXT: usize = 4096;
+
+fn budget(base: usize, text_len: usize) -> usize {
+    let bucket = text_len.next_power_of_two().max(MIN_BUDGET_TEXT);
+    base.saturating_add(bucket.saturating_mul(BACKTRACKS_PER_BYTE))
+}
+
+type Built = Result<Engine, PyReError>;
+
+/// One translated form of the pattern, compiled on first use. A `fancy-regex` engine has its backtrack limit
+/// fixed at build time, so one engine is kept per budget (one per power of two of the text length).
 struct Variant {
     emitted: Emitted,
     prefix: &'static str,
     suffix: &'static str,
-    cell: OnceLock<Result<Engine, PyReError>>,
+    built: Mutex<Vec<(usize, Arc<Built>)>>,
 }
 
 impl Variant {
@@ -83,16 +103,34 @@ impl Variant {
             emitted,
             prefix,
             suffix,
-            cell: OnceLock::new(),
+            built: Mutex::new(Vec::new()),
         }
     }
 
-    fn engine(&self, limit: usize) -> Result<&Engine, PyReError> {
-        let built = self.cell.get_or_init(|| {
-            let src = format!("{}{}{}", self.prefix, self.emitted.src, self.suffix);
-            Engine::build(&src, self.emitted.fancy, limit)
-        });
-        built.as_ref().map_err(Clone::clone)
+    fn engine(&self, base: usize, text_len: usize) -> Result<Arc<Built>, PyReError> {
+        // the plain engine has no limit, so one build serves every text
+        let limit = if self.emitted.fancy {
+            budget(base, text_len)
+        } else {
+            0
+        };
+        let mut built = self.built.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, b)) = built.iter().find(|(l, _)| *l == limit) {
+            return Ok(Arc::clone(b));
+        }
+        let src = format!("{}{}{}", self.prefix, self.emitted.src, self.suffix);
+        let b = Arc::new(Engine::build(&src, self.emitted.fancy, limit));
+        built.push((limit, Arc::clone(&b)));
+        Ok(b)
+    }
+
+    /// The engine for a text of this length, or the compile error.
+    fn ready(&self, base: usize, text_len: usize) -> Result<Arc<Built>, PyReError> {
+        let b = self.engine(base, text_len)?;
+        if let Err(e) = &*b {
+            return Err(e.clone());
+        }
+        Ok(b)
     }
 }
 
@@ -124,6 +162,14 @@ impl PyRegex {
     /// # Errors
     /// [`ErrorKind::Syntax`] where Python raises `re.error`; [`ErrorKind::Unsupported`] for what Python accepts
     /// and this cannot translate (see [`parse`]); [`ErrorKind::Engine`] if the Rust engine refuses the result.
+    ///
+    /// # Limits
+    /// The Rust engines expand a repeat `x{n}` into `n` copies, so a pattern such as `\w{1000}` or
+    /// `(?:\w{100}){100}`, which Python runs as a loop, is refused with [`ErrorKind::Engine`] instead of taking
+    /// minutes to compile: the ranges of every class, multiplied out through the repeats, may weigh at most
+    /// 150,000 (`\w{200}` passes, `\w{201}` does not; `a{65535}` and `[a-z]{65535}` do; `[a-z]{65535}` with `re.I`
+    /// does not). All three forms of the pattern (search, anchored, whole) are compiled here, so a pattern that
+    /// passes never fails later in `search`, `match_` or `fullmatch`; a compile takes a few seconds at worst.
     pub fn new(pattern: &str, flags: Flags) -> Result<Self, PyReError> {
         Self::with_backtrack_limit(pattern, flags, DEFAULT_BACKTRACK_LIMIT)
     }
@@ -136,8 +182,10 @@ impl PyRegex {
         Self::new(pattern, Flags::from_bits(bits))
     }
 
-    /// As [`PyRegex::new`], with the step limit `fancy-regex` gets (a runaway pattern then fails with
-    /// [`ErrorKind::BacktrackLimit`] instead of hanging).
+    /// As [`PyRegex::new`], with the base step limit `fancy-regex` gets (a runaway pattern then fails with
+    /// [`ErrorKind::BacktrackLimit`] instead of hanging). The limit given is a base: each call also gets 128
+    /// steps per byte of text (rounded up to a power of two, at least 4,096 bytes), because `fancy-regex` counts
+    /// the steps of all start positions of one call together and a plain search of a megabyte must not fail.
     ///
     /// # Errors
     /// As [`PyRegex::new`].
@@ -163,6 +211,17 @@ impl PyRegex {
         let parsed = parse::parse(pattern)?;
         let flags = flags | parsed.inline_flags;
         let min_width = parsed.min_width;
+        let weight = emit::weight(&parsed.node, flags);
+        if weight > emit::MAX_WEIGHT {
+            return Err(PyReError::new(
+                ErrorKind::Engine,
+                format!(
+                    "pattern too large to translate: its classes multiplied out through the repeats \
+                     weigh {weight} (limit {})",
+                    emit::MAX_WEIGHT
+                ),
+            ));
+        }
         let search_form = emit::emit(&parsed.node, flags, Mode::Search)?;
         let full_form = emit::emit(&parsed.node, flags, Mode::Full)?;
         let me = Self {
@@ -176,8 +235,10 @@ impl PyRegex {
             search: Variant::new(search_form, "", ""),
             full: Variant::new(full_form, "\\A(?:", ")\\z"),
         };
-        // surface an engine refusal now, for the form every use needs
-        me.search.engine(limit)?;
+        // surface an engine refusal now, for every form
+        for v in [&me.search, &me.anchored, &me.full] {
+            v.ready(limit, 0)?;
+        }
         Ok(me)
     }
 
@@ -224,10 +285,16 @@ impl PyRegex {
         text: &'t str,
         pos: usize,
     ) -> Result<Option<PyMatch<'t>>, PyReError> {
-        let engine = v.engine(self.limit)?;
-        Ok(engine
-            .captures_at(text, pos)?
-            .map(|spans| PyMatch { text, spans }))
+        let built = v.ready(self.limit, text.len())?;
+        let Ok(engine) = &*built else {
+            return Err(PyReError::new(ErrorKind::Engine, "engine not built"));
+        };
+        Ok(engine.captures_at(text, pos)?.map(|spans| PyMatch {
+            text,
+            spans,
+            anchor: (0, 0),
+            whole: None,
+        }))
     }
 
     /// `pattern.match(text)`: a match that starts at the beginning of `text`.
@@ -263,12 +330,14 @@ impl PyRegex {
         self.require_nonempty("finditer")?;
         let mut out = Vec::new();
         let mut pos = 0;
+        // (byte offset, code point index) of the end of the previous match
+        let mut anchor = (0, 0);
         while pos <= text.len() {
-            let Some(m) = self.run(&self.search, text, pos)? else {
+            let Some(mut m) = self.run(&self.search, text, pos)? else {
                 break;
             };
-            let end = m.byte_span().1;
-            pos = end;
+            anchor = m.locate(anchor);
+            pos = anchor.0;
             out.push(m);
         }
         Ok(out)
@@ -350,29 +419,57 @@ impl PyRegex {
 pub struct PyMatch<'t> {
     text: &'t str,
     spans: Spans,
+    /// A known `(byte offset, code point index)` pair at or before the match: code point indices are counted
+    /// from here, so `finditer` (which carries it forward from match to match) costs linear time in the text.
+    anchor: (usize, usize),
+    /// The code point span of the whole match, once known.
+    whole: Option<(usize, usize)>,
 }
 
 impl<'t> PyMatch<'t> {
     fn char_index(&self, byte: usize) -> usize {
+        let (from_byte, from_char) = self.anchor;
+        if byte >= from_byte
+            && let Some(s) = self.text.get(from_byte..byte)
+        {
+            return from_char + s.chars().count();
+        }
         self.text.get(..byte).map_or(0, |s| s.chars().count())
+    }
+
+    /// Computes the code point span of the whole match from `anchor` (a byte offset and its code point index at
+    /// or before the match) and returns the pair for the end of the match, the anchor of the next match.
+    fn locate(&mut self, anchor: (usize, usize)) -> (usize, usize) {
+        self.anchor = anchor;
+        let (sb, eb) = self.byte_span();
+        let start = self.char_index(sb);
+        self.anchor = (sb, start);
+        let end = self.char_index(eb);
+        self.whole = Some((start, end));
+        // group spans lie inside the match, so they count from its start (one before it, in a lookbehind,
+        // count from the start of the text)
+        (eb, end)
     }
 
     /// `m.start()`, in code points.
     #[must_use]
     pub fn start(&self) -> usize {
-        self.char_index(self.byte_span().0)
+        self.span().0
     }
 
     /// `m.end()`, in code points.
     #[must_use]
     pub fn end(&self) -> usize {
-        self.char_index(self.byte_span().1)
+        self.span().1
     }
 
     /// `m.span()`, in code points.
     #[must_use]
     pub fn span(&self) -> (usize, usize) {
-        (self.start(), self.end())
+        self.whole.unwrap_or_else(|| {
+            let (s, e) = self.byte_span();
+            (self.char_index(s), self.char_index(e))
+        })
     }
 
     /// The span of the whole match as UTF-8 byte offsets into the text.
@@ -413,13 +510,31 @@ enum TemplatePart {
     Group(usize),
 }
 
-/// `re._parser.parse_template` for a str template (without the octal forms beyond `\0`).
+fn is_octal(c: char) -> bool {
+    ('0'..='7').contains(&c)
+}
+
+fn octal_char(v: u32) -> char {
+    u8::try_from(v & 0xff).map_or('\0', char::from)
+}
+
+/// `re._parser.parse_template` (Python 3.12) for a str template: `\g<name>` and `\g<digits>` (ASCII digits only),
+/// `\0` with up to two more octal digits, `\1`..`\99` as group references, three octal digits (first 0-3) as an
+/// octal escape, the escapes `\a \b \f \n \r \t \v \\`, and an error for any other `\` + ASCII letter.
 fn parse_template(template: &str, re: &PyRegex) -> Result<Vec<TemplatePart>, PyReError> {
     let bad = |m: String| PyReError::new(ErrorKind::Syntax, m);
     let chars: Vec<char> = template.chars().collect();
     let mut parts: Vec<TemplatePart> = Vec::new();
     let mut text = String::new();
     let mut i = 0;
+    let addgroup = |parts: &mut Vec<TemplatePart>, text: &mut String, idx: usize| {
+        if idx > re.groups {
+            return Err(bad(format!("invalid group reference {idx}")));
+        }
+        flush(parts, text);
+        parts.push(TemplatePart::Group(idx));
+        Ok(())
+    };
     while i < chars.len() {
         let c = chars[i];
         i += 1;
@@ -436,37 +551,88 @@ fn parse_template(template: &str, re: &PyRegex) -> Result<Vec<TemplatePart>, PyR
                 if chars.get(i) != Some(&'<') {
                     return Err(bad("missing <".into()));
                 }
-                let close = chars[i..]
-                    .iter()
-                    .position(|&x| x == '>')
-                    .ok_or_else(|| bad("missing >, unterminated name".into()))?;
-                let name: String = chars[i + 1..i + close].iter().collect();
-                i += close + 1;
-                let idx = if let Ok(k) = name.parse::<usize>() {
-                    k
-                } else {
-                    re.group_index(&name)
-                        .ok_or_else(|| bad(format!("unknown group name {name:?}")))?
-                };
-                if idx > re.groups {
-                    return Err(bad(format!("invalid group reference {idx}")));
+                i += 1;
+                // Tokenizer.getuntil: a backslash and the next character are one token, never the terminator
+                let mut name = String::new();
+                loop {
+                    let Some(&x) = chars.get(i) else {
+                        return Err(bad(if name.is_empty() {
+                            "missing group name".into()
+                        } else {
+                            "missing >, unterminated name".into()
+                        }));
+                    };
+                    i += 1;
+                    if x == '>' {
+                        if name.is_empty() {
+                            return Err(bad("missing group name".into()));
+                        }
+                        break;
+                    }
+                    name.push(x);
+                    if x == '\\' {
+                        let Some(&y) = chars.get(i) else {
+                            return Err(bad("bad escape (end of pattern)".into()));
+                        };
+                        i += 1;
+                        name.push(y);
+                    }
                 }
-                flush(&mut parts, &mut text);
-                parts.push(TemplatePart::Group(idx));
+                let idx = if name.bytes().all(|b| b.is_ascii_digit()) {
+                    name.parse::<usize>().unwrap_or(usize::MAX)
+                } else if let Some(k) = re.group_index(&name) {
+                    k
+                } else if name
+                    .chars()
+                    .next()
+                    .is_some_and(|f| f == '_' || f.is_alphabetic())
+                    && name.chars().all(|x| x == '_' || x.is_alphanumeric())
+                {
+                    return Err(bad(format!("unknown group name {name:?}")));
+                } else {
+                    return Err(bad(format!("bad character in group name {name:?}")));
+                };
+                addgroup(&mut parts, &mut text, idx)?;
             }
-            '0' => text.push('\0'),
+            '0' => {
+                let mut v = 0;
+                for _ in 0..2 {
+                    match chars.get(i) {
+                        Some(&d) if is_octal(d) => {
+                            v = v * 8 + (u32::from(d) - u32::from('0'));
+                            i += 1;
+                        }
+                        _ => break,
+                    }
+                }
+                text.push(octal_char(v));
+            }
             '1'..='9' => {
                 let mut digits = String::from(n);
+                let mut octal = false;
                 if let Some(&d) = chars.get(i).filter(|d| d.is_ascii_digit()) {
                     digits.push(d);
                     i += 1;
+                    if is_octal(n)
+                        && is_octal(d)
+                        && let Some(&e) = chars.get(i).filter(|&&e| is_octal(e))
+                    {
+                        digits.push(e);
+                        i += 1;
+                        octal = true;
+                        let v = u32::from_str_radix(&digits, 8).unwrap_or(u32::MAX);
+                        if v > 0o377 {
+                            return Err(bad(format!(
+                                "octal escape value \\{digits} outside of range 0-0o377"
+                            )));
+                        }
+                        text.push(octal_char(v));
+                    }
                 }
-                let idx: usize = digits.parse().unwrap_or(usize::MAX);
-                if idx > re.groups {
-                    return Err(bad(format!("invalid group reference {idx}")));
+                if !octal {
+                    let idx: usize = digits.parse().unwrap_or(usize::MAX);
+                    addgroup(&mut parts, &mut text, idx)?;
                 }
-                flush(&mut parts, &mut text);
-                parts.push(TemplatePart::Group(idx));
             }
             'a' => text.push('\u{7}'),
             'b' => text.push('\u{8}'),

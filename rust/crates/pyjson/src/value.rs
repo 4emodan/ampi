@@ -98,7 +98,11 @@ impl fmt::Display for PyInt {
 }
 
 /// A JSON value as Python holds it after `json.loads`.
-#[derive(Debug, Clone, PartialEq)]
+///
+/// `Clone`, `PartialEq` and `Debug` are written by hand without recursion (as `Drop` is), so that a document
+/// nested as deeply as [`crate::loads`] accepts can be cloned, compared and printed on a small thread stack.
+/// `Debug` prints what `#[derive(Debug)]` would (also with `{:#?}`); `PartialEq` follows Python's `==` for
+/// dicts (the order of keys does not matter) and IEEE `==` for floats (NaN is not equal to itself).
 pub enum Value {
     /// `None`
     Null,
@@ -114,6 +118,275 @@ pub enum Value {
     List(Vec<Value>),
     /// A `dict`.
     Dict(Dict),
+}
+
+/// A container being copied by `Value::clone`, with the children still to do.
+enum CloneFrame<'a> {
+    List {
+        rest: std::slice::Iter<'a, Value>,
+        out: Vec<Value>,
+    },
+    Dict {
+        rest: indexmap::map::Iter<'a, PyStr, Value>,
+        out: Dict,
+        key: Option<PyStr>,
+    },
+}
+
+/// What the top frame wants next.
+enum CloneNext<'a> {
+    Child(&'a Value),
+    Finished,
+}
+
+impl Clone for Value {
+    fn clone(&self) -> Self {
+        // enters a value: a leaf is a finished copy, a container pushes a frame
+        fn enter<'a>(v: &'a Value, stack: &mut Vec<CloneFrame<'a>>) -> Option<Value> {
+            match v {
+                Value::Null => Some(Value::Null),
+                Value::Bool(b) => Some(Value::Bool(*b)),
+                Value::Int(i) => Some(Value::Int(i.clone())),
+                Value::Float(f) => Some(Value::Float(*f)),
+                Value::Str(s) => Some(Value::Str(s.clone())),
+                Value::List(items) => {
+                    stack.push(CloneFrame::List {
+                        rest: items.iter(),
+                        out: Vec::with_capacity(items.len()),
+                    });
+                    None
+                }
+                Value::Dict(map) => {
+                    stack.push(CloneFrame::Dict {
+                        rest: map.iter(),
+                        out: Dict::with_capacity(map.len()),
+                        key: None,
+                    });
+                    None
+                }
+            }
+        }
+        let mut stack: Vec<CloneFrame<'_>> = Vec::new();
+        let mut done = enter(self, &mut stack);
+        loop {
+            if let Some(v) = done.take() {
+                match stack.last_mut() {
+                    None => return v,
+                    Some(CloneFrame::List { out, .. }) => out.push(v),
+                    Some(CloneFrame::Dict { out, key, .. }) => {
+                        if let Some(k) = key.take() {
+                            out.insert(k, v);
+                        }
+                    }
+                }
+            }
+            let next = match stack.last_mut() {
+                None => return Value::Null,
+                Some(CloneFrame::List { rest, .. }) => {
+                    rest.next().map_or(CloneNext::Finished, CloneNext::Child)
+                }
+                Some(CloneFrame::Dict { rest, key, .. }) => match rest.next() {
+                    Some((k, v)) => {
+                        *key = Some(k.clone());
+                        CloneNext::Child(v)
+                    }
+                    None => CloneNext::Finished,
+                },
+            };
+            match next {
+                CloneNext::Child(child) => done = enter(child, &mut stack),
+                CloneNext::Finished => {
+                    done = match stack.pop() {
+                        Some(CloneFrame::List { out, .. }) => Some(Value::List(out)),
+                        Some(CloneFrame::Dict { out, .. }) => Some(Value::Dict(out)),
+                        None => return Value::Null,
+                    };
+                }
+            }
+        }
+    }
+}
+
+impl PartialEq for Value {
+    fn eq(&self, other: &Self) -> bool {
+        let mut pending: Vec<(&Value, &Value)> = vec![(self, other)];
+        while let Some((a, b)) = pending.pop() {
+            match (a, b) {
+                (Value::Null, Value::Null) => {}
+                (Value::Bool(x), Value::Bool(y)) if x == y => {}
+                (Value::Int(x), Value::Int(y)) if x == y => {}
+                (Value::Float(x), Value::Float(y)) if x == y => {}
+                (Value::Str(x), Value::Str(y)) if x == y => {}
+                (Value::List(x), Value::List(y)) if x.len() == y.len() => {
+                    pending.extend(x.iter().zip(y))
+                }
+                (Value::Dict(x), Value::Dict(y)) if x.len() == y.len() => {
+                    for (k, v) in x {
+                        match y.get(k) {
+                            Some(w) => pending.push((v, w)),
+                            None => return false,
+                        }
+                    }
+                }
+                _ => return false,
+            }
+        }
+        true
+    }
+}
+
+/// One step of printing a value without recursion: text to write, or a value to expand at an indent level.
+enum Print<'a> {
+    Text(String),
+    Value(&'a Value, usize),
+}
+
+impl fmt::Debug for Value {
+    /// The text `#[derive(Debug)]` gives (`Int(PyInt { .. })`, `List([..])`, `Dict({..})`), also pretty-printed
+    /// with `{:#?}`, written with an explicit stack.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let pretty = f.alternate();
+        let pad = |level: usize| {
+            if pretty {
+                "    ".repeat(level)
+            } else {
+                String::new()
+            }
+        };
+        // a leaf's own Debug text, with its lines moved to the indent level
+        let leaf = |text: String, level: usize| text.replace('\n', &format!("\n{}", pad(level)));
+        // `Name(` <inner> `)`: on one line, or the inner part on lines of its own
+        let open = |name: &str| {
+            if pretty {
+                format!("{name}(\n")
+            } else {
+                format!("{name}(")
+            }
+        };
+        let close = |level: usize| {
+            if pretty {
+                format!(",\n{})", pad(level))
+            } else {
+                ")".to_owned()
+            }
+        };
+        let mut out = String::new();
+        let mut work: Vec<Print<'_>> = vec![Print::Value(self, 0)];
+        while let Some(step) = work.pop() {
+            let (v, level) = match step {
+                Print::Text(t) => {
+                    out.push_str(&t);
+                    continue;
+                }
+                Print::Value(v, level) => (v, level),
+            };
+            // pushed in reverse: the work stack pops the last pushed first
+            match v {
+                Value::Null => out.push_str("Null"),
+                Value::Bool(b) => {
+                    out.push_str(&format!(
+                        "{}{}{b}{}",
+                        open("Bool"),
+                        pad(level + 1),
+                        close(level)
+                    ));
+                }
+                Value::Int(i) => {
+                    let text = leaf(
+                        if pretty {
+                            format!("{i:#?}")
+                        } else {
+                            format!("{i:?}")
+                        },
+                        level + 1,
+                    );
+                    out.push_str(&format!(
+                        "{}{}{text}{}",
+                        open("Int"),
+                        pad(level + 1),
+                        close(level)
+                    ));
+                }
+                Value::Float(x) => {
+                    out.push_str(&format!(
+                        "{}{}{x:?}{}",
+                        open("Float"),
+                        pad(level + 1),
+                        close(level)
+                    ));
+                }
+                Value::Str(s) => {
+                    out.push_str(&format!(
+                        "{}{}{s:?}{}",
+                        open("Str"),
+                        pad(level + 1),
+                        close(level)
+                    ));
+                }
+                Value::List(items) => {
+                    out.push_str(&open("List"));
+                    out.push_str(&pad(level + 1));
+                    if items.is_empty() {
+                        out.push_str("[]");
+                        out.push_str(&close(level));
+                    } else {
+                        out.push_str(if pretty { "[\n" } else { "[" });
+                        work.push(Print::Text(format!(
+                            "{}]{}",
+                            if pretty {
+                                pad(level + 1)
+                            } else {
+                                String::new()
+                            },
+                            close(level)
+                        )));
+                        for (n, item) in items.iter().enumerate().rev() {
+                            work.push(Print::Text(if pretty {
+                                ",\n".to_owned()
+                            } else if n + 1 < items.len() {
+                                ", ".to_owned()
+                            } else {
+                                String::new()
+                            }));
+                            work.push(Print::Value(item, level + 2));
+                            work.push(Print::Text(pad(level + 2)));
+                        }
+                    }
+                }
+                Value::Dict(map) => {
+                    out.push_str(&open("Dict"));
+                    out.push_str(&pad(level + 1));
+                    if map.is_empty() {
+                        out.push_str("{}");
+                        out.push_str(&close(level));
+                    } else {
+                        out.push_str(if pretty { "{\n" } else { "{" });
+                        work.push(Print::Text(format!(
+                            "{}}}{}",
+                            if pretty {
+                                pad(level + 1)
+                            } else {
+                                String::new()
+                            },
+                            close(level)
+                        )));
+                        for (n, (k, item)) in map.iter().enumerate().rev() {
+                            work.push(Print::Text(if pretty {
+                                ",\n".to_owned()
+                            } else if n + 1 < map.len() {
+                                ", ".to_owned()
+                            } else {
+                                String::new()
+                            }));
+                            work.push(Print::Value(item, level + 2));
+                            work.push(Print::Text(format!("{}{k:?}: ", pad(level + 2))));
+                        }
+                    }
+                }
+            }
+        }
+        f.write_str(&out)
+    }
 }
 
 impl Drop for Value {

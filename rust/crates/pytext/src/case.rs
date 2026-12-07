@@ -110,6 +110,21 @@ pub fn iscased(cp: u32) -> bool {
     simple_lower(cp) != cp || simple_upper(cp) != cp
 }
 
+/// Every code point whose `simple_upper` differs from itself, with that upper-case, sorted by code point (built
+/// once on first use).
+#[must_use]
+pub fn uppered_points() -> &'static [(u32, u32)] {
+    static CHANGED: OnceLock<Vec<(u32, u32)>> = OnceLock::new();
+    CHANGED.get_or_init(|| {
+        (0..=0x10FFFFu32)
+            .filter_map(|cp| {
+                let up = simple_upper(cp);
+                (up != cp).then_some((cp, up))
+            })
+            .collect()
+    })
+}
+
 /// Every code point whose `simple_lower` differs from itself, with that lower-case, sorted by code point
 /// (about 1,400 entries; built once on first use).
 #[must_use]

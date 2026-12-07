@@ -1,7 +1,8 @@
 //! `str` methods with Python 3.12.3 semantics: `strip`, `split`, `splitlines`, `lower`, the `is*` family and
 //! `permissions.visible`. All driven by the generated tables (see [`crate::tables`]).
 
-use crate::chars;
+use crate::tables as t;
+use crate::{case, chars};
 
 /// `s.strip()` with no argument.
 #[must_use]
@@ -56,27 +57,55 @@ pub fn splitlines(s: &str) -> Vec<&str> {
 
 /// `s.lower()`: the full Unicode lower-case mapping (U+0130 becomes `i` + U+0307), with the final-sigma rule.
 ///
-/// The mapping comes from Rust's standard library (Unicode 16.0), which has no table to replace it with here.
-/// A code point that Python 3.12.3 (Unicode 15.0.0) does not know yet is left alone, as Python leaves it, so a
-/// character added in 16.0 never changes. That is done by lowering the text between such characters
-/// separately; the only difference left is the final-sigma context across an unassigned character, which is
-/// not worth a table. The test `lower_matches_python_for_every_code_point` pins the rest.
+/// Each character maps on its own: U+0130 to `i` + U+0307, every other character to [`case::simple_lower`] (Rust's
+/// mapping from the standard library, Unicode 16.0, except that a character unassigned in Python's Unicode
+/// 15.0.0 stays as it is, as in Python). A capital sigma (U+03A3) becomes `ς` at the end of a word and `σ`
+/// otherwise: CPython's `handle_capital_sigma`, the Unicode Final_Sigma condition, evaluated with Python's own
+/// `Cased` and `Case_Ignorable` data (the tables `SIGMA_CASED` and `SIGMA_CASE_IGNORABLE`, measured from
+/// Python 3.12.3). Rust's `str::to_lowercase` is not used because it applies the same rule with Unicode 16
+/// data, and the two differ for characters that changed category between the versions (U+1171E: Mn in 15.0,
+/// Mc in 16.0). The test `lower_matches_python_for_every_code_point` pins every code point, alone and in
+/// final-sigma contexts.
 #[must_use]
 pub fn lower(s: &str) -> String {
-    if !s.chars().any(|c| chars::is_unassigned(u32::from(c))) {
-        return s.to_lowercase();
-    }
+    let chars: Vec<char> = s.chars().collect();
     let mut out = String::with_capacity(s.len());
-    let mut run_start = 0;
-    for (i, c) in s.char_indices() {
-        if chars::is_unassigned(u32::from(c)) {
-            out.push_str(&s[run_start..i].to_lowercase());
-            out.push(c);
-            run_start = i + c.len_utf8();
+    for (i, &c) in chars.iter().enumerate() {
+        match c {
+            '\u{3a3}' => out.push(if final_sigma(&chars, i) {
+                '\u{3c2}'
+            } else {
+                '\u{3c3}'
+            }),
+            '\u{130}' => out.push_str("i\u{307}"),
+            _ => out.push(char::from_u32(case::simple_lower(u32::from(c))).unwrap_or(c)),
         }
     }
-    out.push_str(&s[run_start..].to_lowercase());
     out
+}
+
+/// CPython's `handle_capital_sigma`: skipping case-ignorable characters backwards from `i` finds a cased one, and
+/// skipping them forwards finds the end of the text or an uncased one.
+fn final_sigma(chars: &[char], i: usize) -> bool {
+    let ignorable = |c: char| t::contains(t::SIGMA_CASE_IGNORABLE, u32::from(c));
+    let cased = |c: char| t::contains(t::SIGMA_CASED, u32::from(c));
+    let before = chars
+        .get(..i)
+        .unwrap_or_default()
+        .iter()
+        .rev()
+        .copied()
+        .find(|&c| !ignorable(c));
+    if !before.is_some_and(cased) {
+        return false;
+    }
+    let after = chars
+        .get(i + 1..)
+        .unwrap_or_default()
+        .iter()
+        .copied()
+        .find(|&c| !ignorable(c));
+    !after.is_some_and(cased)
 }
 
 fn all_of(s: &str, pred: fn(char) -> bool) -> bool {

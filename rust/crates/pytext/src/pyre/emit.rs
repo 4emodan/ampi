@@ -62,6 +62,52 @@ pub fn emit(node: &Node, flags: Flags, mode: Mode) -> Result<Emitted, PyReError>
     })
 }
 
+/// The largest [`weight`] of a pattern that is translated. About 30 microseconds of compile time per unit in an
+/// unoptimized build (a few microseconds with optimizations) and three compilations per pattern, so the worst
+/// accepted pattern takes seconds, never minutes. `\w{200}` (749 ranges a copy) is accepted, `\w{201}` is not.
+pub const MAX_WEIGHT: u64 = 150_000;
+
+/// A rough measure of how large the compiled automaton will be: the ranges of every class, multiplied out through
+/// the repeats. The Rust engines expand `x{n}` into `n` copies, and a Unicode class of hundreds of ranges is a
+/// large automaton by itself, so a repeat of `\w` is expensive to compile where Python's matcher just loops.
+#[must_use]
+pub fn weight(node: &Node, flags: Flags) -> u64 {
+    let ignore_case = flags.contains(Flags::I);
+    let word = u64::try_from(tables::RE_W.len()).unwrap_or(u64::MAX);
+    match node {
+        Node::Empty
+        | Node::Begin
+        | Node::End
+        | Node::BeginString
+        | Node::EndString
+        | Node::Backref(_) => 1,
+        Node::Lit(_) => {
+            if ignore_case {
+                4
+            } else {
+                1
+            }
+        }
+        Node::Any => 2,
+        Node::Set { negate, items } => {
+            let class = set_class(*negate, items, ignore_case).without_surrogates();
+            u64::try_from(class.ranges().len())
+                .unwrap_or(u64::MAX)
+                .max(1)
+        }
+        Node::Cat(v) | Node::Alt(v) => v
+            .iter()
+            .fold(0u64, |acc, n| acc.saturating_add(weight(n, flags))),
+        Node::Group { node, .. } => weight(node, flags),
+        Node::Look { node, .. } => weight(node, flags).saturating_add(1),
+        Node::WordBoundary | Node::NotWordBoundary => word.saturating_mul(2),
+        Node::Repeat { node, min, max, .. } => {
+            let copies = max.unwrap_or_else(|| min.saturating_add(1)).max(1);
+            weight(node, flags).saturating_mul(copies)
+        }
+    }
+}
+
 fn never() -> &'static str {
     "[^\\x{0}-\\x{10FFFF}]"
 }
@@ -174,18 +220,35 @@ fn range_has_cased(a: u32, b: u32) -> bool {
     (a..=b.min(MAX_CP)).any(case::iscased)
 }
 
+/// `RANGE_UNI_IGNORE`: the characters `L` (already lower-cased by the matcher) with `a <= L <= b` or
+/// `a <= upper(L) <= b` (`_sre` `SRE(charset)`).
+fn range_uni_ignore(a: u32, b: u32) -> CharClass {
+    let uppered = case::uppered_points()
+        .iter()
+        .filter(|&&(_, up)| a <= up && up <= b)
+        .map(|&(c, _)| (c, c));
+    CharClass::from_ranges(std::iter::once((a, b)).chain(uppered))
+}
+
+/// Python's `_optimize_charset` keeps a character above U+FFFF out of the 64K bitmap: a literal stays as written
+/// (so under `re.I` it matches the characters that lower-case to it, which for an upper-case literal is none) and
+/// a range becomes `RANGE_UNI_IGNORE`. Either forces the case-insensitive treatment of the whole set.
+const BMP_END: u32 = 0xFFFF;
+
 fn set_class(negate: bool, items: &[ClassItem], ignore_case: bool) -> CharClass {
     let hascased = ignore_case
         && items.iter().any(|it| match *it {
-            ClassItem::Lit(cp) => case::iscased(cp),
-            ClassItem::Range(a, b) => range_has_cased(a, b),
+            ClassItem::Lit(cp) => cp > BMP_END || case::iscased(cp),
+            ClassItem::Range(a, b) => b > BMP_END || range_has_cased(a, b),
             ClassItem::Cat(_) => false,
         });
     let mut ranges: Vec<(u32, u32)> = Vec::new();
     for it in items {
         match *it {
             ClassItem::Lit(cp) => {
-                if hascased {
+                if hascased && cp > BMP_END {
+                    ranges.push((cp, cp));
+                } else if hascased {
                     ranges.extend_from_slice(literal_map(cp).ranges());
                 } else {
                     ranges.push((cp, cp));
@@ -193,7 +256,12 @@ fn set_class(negate: bool, items: &[ClassItem], ignore_case: bool) -> CharClass 
             }
             ClassItem::Range(a, b) => {
                 if hascased {
-                    ranges.extend_from_slice(range_map(a, b).ranges());
+                    if a <= BMP_END {
+                        ranges.extend_from_slice(range_map(a, b.min(BMP_END)).ranges());
+                    }
+                    if b > BMP_END {
+                        ranges.extend_from_slice(range_uni_ignore(a, b).ranges());
+                    }
                 } else {
                     ranges.push((a, b));
                 }

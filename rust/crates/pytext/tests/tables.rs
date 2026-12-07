@@ -36,6 +36,28 @@ fn in_ranges(r: &[(u32, u32)], cp: u32) -> bool {
 }
 
 #[test]
+fn sigma_tables_are_those_of_the_file() {
+    let doc = vector("py_unicode_tables.json");
+    assert_eq!(
+        tables::SIGMA_CASE_IGNORABLE,
+        ranges(&doc, "sigma_case_ignorable")
+    );
+    assert_eq!(tables::SIGMA_CASED, ranges(&doc, "sigma_cased"));
+    // U+1171E (Ahom consonant sign medial ra) is case-ignorable in Unicode 15, as a nonspacing mark
+    assert!(pytext::tables::contains(
+        tables::SIGMA_CASE_IGNORABLE,
+        0x1171E
+    ));
+    // the two sets are disjoint by construction
+    for &(a, b) in tables::SIGMA_CASED {
+        assert!(
+            !in_ranges(tables::SIGMA_CASE_IGNORABLE, a)
+                && !in_ranges(tables::SIGMA_CASE_IGNORABLE, b)
+        );
+    }
+}
+
+#[test]
 fn versions_are_those_of_the_reference_python() {
     let doc = vector("py_unicode_tables.json");
     assert_eq!(text(get(&doc, "python")), tables::PYTHON_VERSION);

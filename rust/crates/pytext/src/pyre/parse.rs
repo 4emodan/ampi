@@ -384,6 +384,13 @@ impl Parser {
                         match self.bump() {
                             None => return Err(syntax("missing ), unterminated comment", start)),
                             Some(')') => break,
+                            // the tokenizer reads a backslash and the next character as one token, so `\)` does
+                            // not end the comment (sre_parse.Tokenizer.__next)
+                            Some('\\') => {
+                                if self.bump().is_none() {
+                                    return Err(syntax("bad escape (end of pattern)", self.pos));
+                                }
+                            }
                             Some(_) => {}
                         }
                     }

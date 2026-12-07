@@ -84,10 +84,14 @@ impl Parser<'_> {
             .is_some_and(|rest| rest.starts_with(lit.as_bytes()))
     }
 
-    fn recursion(&self) -> LoadError {
+    /// `what` is `object` or `array`: CPython's `Py_EnterRecursiveCall(" while decoding a JSON <what> from a
+    /// unicode string")`.
+    fn recursion(&self, what: &str) -> LoadError {
         LoadError {
             kind: LoadErrorKind::Recursion,
-            msg: "maximum recursion depth exceeded while decoding a JSON document".to_owned(),
+            msg: format!(
+                "maximum recursion depth exceeded while decoding a JSON {what} from a unicode string"
+            ),
             pos: 0,
             lineno: 1,
             colno: 1,
@@ -120,7 +124,7 @@ impl Parser<'_> {
                 Some(b'"') => Value::Str(self.parse_string()?),
                 Some(b'{') => {
                     if stack.len() >= MAX_DEPTH {
-                        return Err(self.recursion());
+                        return Err(self.recursion("object"));
                     }
                     self.i += 1;
                     self.skip_ws();
@@ -138,7 +142,7 @@ impl Parser<'_> {
                 }
                 Some(b'[') => {
                     if stack.len() >= MAX_DEPTH {
-                        return Err(self.recursion());
+                        return Err(self.recursion("array"));
                     }
                     self.i += 1;
                     self.skip_ws();
