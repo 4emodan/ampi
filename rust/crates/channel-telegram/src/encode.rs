@@ -299,3 +299,27 @@ pub async fn new_thread(api: &Api, chat: &ConvKey, title: &str) -> Result<ConvKe
         )),
     }
 }
+
+/// `getFile` then `download_file` (`bot.py:916-921`): a missing `file_id` or `file_path` is Python's `KeyError`, which the
+/// caller reports as "download failed", and here is an `Other` error before (or after) the one call it skips.
+///
+/// # Errors
+/// The mapped Bot API error, or `Other` for a handle with no file id or a reply with no path.
+pub async fn fetch(api: &Api, file_id: &str, dest: &Path) -> Result<(), ChannelError> {
+    if file_id.is_empty() {
+        return Err(ChannelError::new(
+            ErrorKind::Other,
+            "getFile",
+            "the message has no file_id",
+        ));
+    }
+    let info = api.get_file(file_id).await.map_err(|e| api_err(&e))?;
+    let Some(path) = info.get("file_path").and_then(Value::as_str) else {
+        return Err(ChannelError::new(
+            ErrorKind::Other,
+            "getFile",
+            "the reply has no file_path",
+        ));
+    };
+    api.download_file(path, dest).await.map_err(|e| api_err(&e))
+}

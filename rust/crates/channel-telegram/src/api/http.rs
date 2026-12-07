@@ -185,10 +185,9 @@ fn walk_for_tls(e: &(dyn StdError + 'static)) -> bool {
         if err.downcast_ref::<rustls::Error>().is_some() {
             return true;
         }
+        // tokio-rustls wraps a handshake failure in an io::Error, which hyper-util wraps in another one
         if let Some(io) = err.downcast_ref::<std::io::Error>()
-            && io
-                .get_ref()
-                .is_some_and(|inner| inner.downcast_ref::<rustls::Error>().is_some())
+            && io.get_ref().is_some_and(|inner| walk_for_tls(inner))
         {
             return true;
         }

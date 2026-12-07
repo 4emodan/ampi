@@ -3,6 +3,7 @@
 
 pub mod api;
 pub mod card;
+pub mod channel;
 pub mod decode;
 pub mod encode;
 pub mod errmap;
