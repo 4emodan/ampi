@@ -182,13 +182,20 @@ def owner_says(tg: TelegramFake, text: str, thread: int = 0, **extra: Any) -> in
     return update["message"]["message_id"]
 
 
-def tap(tg: TelegramFake, message_id: int, data: str, user: int = OWNER, text: str = "", chat: int = OWNER) -> str:
-    """A tap on an inline button of the bot's message `message_id` (with its text); returns the callback query's id."""
+def tap(tg: TelegramFake, message_id: int, data: str, user: int = OWNER, text: str = "", chat: int = OWNER,
+        edit_date: int | None = None, with_message: bool = True) -> str:
+    """A tap on an inline button of the bot's message `message_id` (with its text); returns the callback query's id.
+    `edit_date` marks the message as edited (a tampered request); `with_message=False` is a press Telegram delivers without
+    `message` (an inaccessible or inline message): the update has no `message` key at all."""
     message = {"message_id": message_id, "date": int(time.time()), "chat": {"id": chat, "type": "private"},
                "from": {"id": 123456, "is_bot": True, "first_name": "Fake", "username": "fake_bot"}, "text": text}
+    if edit_date is not None:
+        message["edit_date"] = edit_date
     cq_id = "cb-" + uuid.uuid4().hex[:8]
-    tg.push_update(TOKEN, {"callback_query": {"id": cq_id, "from": {"id": user, "is_bot": False, "first_name": "Owner"},
-                                              "message": message, "chat_instance": "fake", "data": data}})
+    query = {"id": cq_id, "from": {"id": user, "is_bot": False, "first_name": "Owner"}, "chat_instance": "fake", "data": data}
+    if with_message:
+        query["message"] = message
+    tg.push_update(TOKEN, {"callback_query": query})
     return cq_id
 
 
