@@ -256,10 +256,22 @@ def observed_args(ct: ContractEnv, argv: list[str]) -> dict:
                 env["AMPI_RUN"] = "<run-token>"
             if "AMPI_PERMISSION_SOCKET" in env:
                 env["AMPI_PERMISSION_SOCKET"] = env["AMPI_PERMISSION_SOCKET"].replace(str(ct.runtime_dir), "<runtime>")
+            if "AMPI_WATCHERS_SOCKET" in env:  # (a social run's server: the bridge's own sockets)
+                env["AMPI_WATCHERS_SOCKET"] = env["AMPI_WATCHERS_SOCKET"].replace(str(ct.runtime_dir), "<runtime>")
+            if env.get("AMPI_TOOLS_SOCKET") == str(tools_socket_path(ct)):
+                env["AMPI_TOOLS_SOCKET"] = "<tools-socket>"
     if "--permission-prompt-tool" in argv:
         tool = value_after(argv, "--permission-prompt-tool")
     system = value_after(argv, "--append-system-prompt") if "--append-system-prompt" in argv else None
     return {"append_system_prompt": system, "mcp_config": mcp, "permission_prompt_tool": tool}
+
+
+def claude_signals(ct: ContractEnv) -> list[dict]:
+    """The signals fake claude (modes "term" and "stubborn") has seen, in order: {"signal": "TERM", "pid": ...}."""
+    path = ct.claude_log.with_name(ct.claude_log.name + ".signals")
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text().splitlines()]
 
 
 def children_of(pid: int) -> list[int]:
