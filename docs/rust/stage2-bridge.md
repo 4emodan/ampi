@@ -4,7 +4,9 @@ Design for stage 2 of the Rust rewrite (`Trends-watch/docs/plan-ampi-rust.md`, d
 The plan is the authority; this document makes the decisions the plan leaves to the stage and lists what the
 owner must settle. It writes no code. Same shape as `stage0-contract-harness.md` and `stage1b-dashboard.md`.
 
-Status: design, not started. Branch `stage2`, from `main` at 1149ab3.
+Status: design, not started (draft 2, applies skeptic review 1). Branch `stage2`, from `main` at 1149ab3.
+**Section 18 ("Changes after skeptic review 1") at the end overrides earlier sections.** Plain factual errors
+are also fixed in place; where a decision changed, the earlier text stays and the S-item says so.
 
 Line references are to `src/assistant_bridge/` at that commit unless a path says otherwise.
 
@@ -56,7 +58,7 @@ Process and start-up:
 - `main.py:71-97`: `--check` runs `claude --version` (60 s timeout) and `getMe` per profile; exit 2 for bad
   config (nothing on stdout), 1 for a failed check, 0 and `OK` otherwise.
 - `main.py:134-146`: `make_undumpable` calls `prctl(PR_SET_DUMPABLE, 0)` through ctypes. That is what makes
-  `/proc/<bridge pid>/environ` unreadable to the claude children (pinned by `test_bridge_lifecycle.py:105`).
+  `/proc/<bridge pid>/environ` unreadable to the claude children (pinned by `tests/contract/test_bridge_lifecycle.py:106`; line 105 is its `skipif` decorator).
   Python sets no `setsid`, no process group and no `NO_NEW_PRIVS`; the unit sets `NoNewPrivileges`.
 - `main.py:149-268`: `serve`. `AMPI_WATCHERS_SOCKET` is put into the environment at `main.py:159`.
 - `main.py:257-268`: `main` returns 0 even when a poller crashed. With `Restart=on-failure` this means a
@@ -65,14 +67,17 @@ Process and start-up:
 
 Claude runner (`claude_runner.py`):
 
-- `clean_env` removes `BILLING_ENV_VARS` (19-39): `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and the bot
-  token variables. Everything else passes through (pinned by the harness).
+- `clean_env` (38-39) removes `BILLING_ENV_VARS` (line 19: only `ANTHROPIC_API_KEY` and
+  `ANTHROPIC_AUTH_TOKEN`) and, separately, the bot token variables passed in as `secret_names`. Everything else
+  passes through (pinned by the harness).
 - `DENIED_TOOLS` (49-72), `WATCHERS_DENY` (77), `scope_tools` (80-89), `build_args` (92-130), `parse_output`
   (133-158). The argv is a derived value: byte for byte (rule 2).
 - `_exec` (184-227): `create_subprocess_exec` with cwd, env, three pipes, no `setsid`. `AMPI_ORIGIN` is set
   when an origin is given. `on_spawn` runs before the prompt is written to stdin. The prompt goes on stdin;
   `wait_for(communicate, timeout)`.
-- `_stop` (293-303): SIGTERM, wait 10 s, then SIGKILL; only the claude process is signalled.
+- `_stop` (293-303): SIGTERM, wait 10 s, then SIGKILL; only the claude process is signalled. It is called
+  on timeout (215-217) and on cancellation (218-220, `/cancel` and shutdown), and `on_exit`
+  (`runs.unregister`, 221-224) runs afterwards in `finally` on every path.
 - `run_turn` (229-290): one retry on "no conversation found" or "already in use".
 
 Telegram (`telegram.py`):
@@ -92,12 +97,16 @@ Store (`store.py:13-69`): tables `conversations`, `runs`, `watch_state`, `social
 seconds with `+00:00`; `json.dumps` defaults for `skills` and `watch_state`. Watchers (`watch/db.py`): tables
 `wt_triggers`, `wt_items` (AUTOINCREMENT), `wt_runs`, `wt_parked`, `wt_builders`; `wt_triggers.state` is
 `json.dumps` default (ensure_ascii on), `wt_items.item` and `wt_parked.ctx` use `ensure_ascii=False`; run ids
-are `%Y%m%d-%H%M%S-` plus 6 hex digits. Only the bridge touches `bridge.sqlite3`.
+are `%Y%m%d-%H%M%S-` plus 6 hex digits. Nothing but the bridge reads `bridge.sqlite3` (it holds two
+connections to it: `store.py:106` and `watch/db.py:59`). `runs` is `AUTOINCREMENT` too (`store.py:27`).
 
 Sockets: the watchers socket (`watch/control.py`): umask 0o077 so mode 0700; the caller is identified by
-`SO_PEERCRED` pid, then a `/proc/<pid>/stat` parent walk (at most 64 hops) to a registered run; read line
-within 10 s; oversize or bad JSON closes silently; replies `ensure_ascii=False`. The permission socket
-(`permissions.py`): umask 0o077, 1 MiB limit, 10 s read timeout. Both sets of rules are pinned in part by
+`SO_PEERCRED` pid, then a `/proc/<pid>/stat` parent walk (at most 64 hops) to a registered run. Order
+(`control.py:115-135`): the line is read first (10 s; oversize or bad JSON closes silently), then the pid is
+resolved, then a caller that maps to no run gets the REFUSED JSON reply (pinned: `test_bridge_watchers.py:50`
+and `:53`); replies `ensure_ascii=False`. There is no "refuse before reading". The permission socket
+(`permissions.py`): umask 0o077, 1 MiB limit, 10 s read timeout; while a request waits, "gone" means EOF only
+(`permissions.py:167`, `reader.read()`), see S4. Both sets of rules are pinned in part by
 `test_bridge_watchers.py:47` and `test_bridge_permissions.py`.
 
 MCP servers: `permission_mcp.py` is stdlib stdio JSON-RPC (protocol 2025-06-18; tools `approve` and
@@ -216,11 +225,13 @@ with `max_connections`, `on_full: Wait | Close`, `pre_read`, `on_refusal`; a han
 at EOF; after a reply, `shutdown(Both)`. rustix needs the `event` feature for `poll`.
 
 The Python behaviour the Rust bridge needs from it: two listeners (permission socket, watchers socket), both
-with umask 0o077; per-connection read timeout 10 s and a size limit (1 MiB on permissions); `pre_read` for the
-watchers socket's caller resolution (peer pid to registered run, refused before the request is read, silently
-for oversize); and, for the permission socket, a handler that waits up to 600 s for the owner's tap while
+with umask 0o077; per-connection read timeout 10 s and a size limit (1 MiB on permissions); a handler that reads the line
+first and only then resolves the caller (peer pid to registered run; the refusal is a JSON reply, not a close;
+oversize closes silently), so `pre_read` is not used for the watchers socket (corrected, see S4); and, for the permission socket, a handler that waits up to 600 s for the owner's tap while
 noticing that the MCP child has gone (`Disconnect`). BufReader semantics matter: a client that sends its line
 and closes is "gone" by EOF but its line must still be served. That is why `is_gone` checks the buffer first.
+Caveat: that designed `is_gone` counts any readable byte as gone; Python's permission socket counts EOF only
+(`permissions.py:167`), so a half-close also withdraws in Python. Fixed by S4 (two explicit modes).
 
 The constraint: Shared-crates main is frozen until Vigla's `graph-doc` branch (checked out in
 `.worktrees/graph-doc`, Vigla's stage 4 consumer) merges. Three ways to sequence:
@@ -315,7 +326,7 @@ assert the formatted error and the log capture contain neither (Python's `--chec
 
 ### 6.5 Multipart
 
-`sendDocument`, `sendPhoto`, `sendVoice` and file uploads are `multipart/form-data`. About 60 lines of
+`sendDocument` and `sendPhoto` (there is no `sendVoice` anywhere in the bridge) are `multipart/form-data`. About 60 lines of
 hand-rolled body building (boundary, field parts, a file part with the original name), tested with the fake's
 parser. No multipart crate. The part order and field names are copied from `telegram.py` and pinned by the
 new attachment tests (section 9).
@@ -349,8 +360,10 @@ Rust constants with a vector test that dumps them from Python (the plan's requir
    every rejected construct.
 2. `_as_text`: floats are formatted with `:g`. Rust has no `:g`; implement it with vectors covering `1e16`,
    `1e-5`, `0.1+0.2`, `-0.0`, `nan`, integers-as-floats.
-3. Hash input: `snapshot_hash` hashes a canonical JSON. That JSON is Python `json.dumps` output (separators,
-   key sorting rules, `ensure_ascii`). The `pyjson` formatter is therefore on the hash path.
+3. Hash input (corrected): `snapshot_hash` (`watch_spec.py:303-307`) is not JSON. It sorts the file paths and
+   feeds sha256 with `path + NUL + sha256-hex(raw file bytes) + "\n"` per file. No formatter is on that
+   path. `pyjson` is on the `trigger_identity` path only (`:573`: `json.dumps(ident, sort_keys=True)`, default
+   separators, `ensure_ascii` on) and on the DB text columns.
 4. Regex: `web.change` `ignore` patterns are user text, compiled and searched with `re.I`. Rust `regex` is
    not equivalent (no lookaround, different `\w`, `\s`, case folding). `fancy-regex` is closer but still not
    identical on Unicode classes. Two mitigations: (a) a Python-side pre-flight that runs every pattern of every
@@ -395,7 +408,8 @@ starts 3 s after the bridge (the contract test waits for it), a constant to copy
 Without `unsafe`:
 
 - `tokio::process::Command` with `args`, `env_clear` then the cleaned environment, `current_dir`, stdin,
-  stdout, stderr piped, `kill_on_drop(true)`. No shell, ever.
+  stdout, stderr piped. No shell, ever. (`kill_on_drop(true)` and drop-based cancellation were wrong here:
+  they SIGKILL at once. Replaced by S2.)
 - Prompt: written to stdin after spawn, then stdin closed. `on_spawn` (registers the pid with the runs
   registry and with `runs.register` on the tools daemon) runs before the write, as Python does (`:184-227`),
   because the watchers and permission sockets resolve the caller by pid and the child may connect at once.
@@ -413,7 +427,8 @@ Without `unsafe`:
 - `/proc/<pid>/environ`: the Rust bridge calls `rustix::process::set_dumpable_behavior(NotDumpable)` first
   thing in `main` (rustix 1.1.6, `prctl.rs:140`; safe). This is the same prctl as `make_undumpable`. Test:
   `test_a_run_cannot_read_the_bridges_environment` unchanged, and a new unit test that reads the dumpable
-  flag from `/proc/self/status` equivalents is not possible, so the contract test is the check. The token
+  flag from `/proc/self/status` equivalents is not possible, so the contract test is the check (corrected: a
+  unit test of the dumpable flag is possible, through rustix `dumpable_behavior()`). The token
   must also never be in `cmdline`: it is read from the environment and not passed in argv (copy of Python).
 - Stdout/stderr size: Python buffers whole output in memory. The Rust version does the same (the same cap,
   none; a run that prints gigabytes is a claude bug and the unit has `MemoryMax=2G`).
@@ -438,14 +453,15 @@ Compatibility rules:
   database made by `make_sample_dbs.py`.
 - Pragmas set explicitly, not left to defaults: `foreign_keys` off (Python's default, and the schema has no
   FKs the porter should switch on), `journal_mode` default (DELETE; do not turn on WAL, because the file is
-  shared with a possible switch-back to Python and with the dashboard's reads), `busy_timeout` 5000 ms (Python
-  `sqlite3.connect` default is 5 s).
+  shared with a possible switch-back to Python; corrected: the dashboard does not read this file), `busy_timeout`
+  5000 ms (Python `sqlite3.connect` default is 5 s; it matters because the bridge itself opens two connections,
+  the store's and the watchers' `WatchDB`, so they can block each other).
 - Autocommit semantics: Python's `sqlite3` module opens implicit transactions before DML. Rust code uses
   explicit transactions where Python did `commit()`; the places are listed from `store.py` and `db.py` in the
   porting checklist, because a missed commit loses data after a crash and an extra one changes isolation.
-- Connection model: one `Mutex<Connection>`, never held across `.await`; DB work runs in `spawn_blocking` or a
-  dedicated thread. The Python bridge uses a single connection with a lock, so lock-order behaviour is the
-  same.
+- Connection model: one `Mutex<Connection>` per Python connection (two, as in Python), never held across
+  `.await`; DB work runs in `spawn_blocking` or a dedicated thread. (Corrected: Python has two connections,
+  not one.)
 - Time: ISO UTC seconds with `+00:00` (`2026-12-07T10:00:00+00:00`), produced by `jiff` or plain integer math.
   Vector test: 20 timestamps including leap seconds boundaries and year ends.
 - JSON columns: through `pyjson`. `skills` and `watch_state` use default `json.dumps` text; the watcher
@@ -535,7 +551,9 @@ The Python unit tests that have no process aspect (`test_bot` 264 lines, `groups
 harness is). They are the reason the effort estimate has a test line for every sub-stage.
 
 Estimate of new test material before the port: about 2,000 lines of Python tests and generators and about 600
-vectors, which is roughly a quarter of the stage's work and the part with the best value per hour.
+vectors (raised to 4,000-5,000 lines by S11), which is roughly a quarter of the stage's work and the part with
+the best value per hour. Group lists are extended by S10 (more behaviours) and the Python unit tests to read
+as case sources also include `test_watch_spec`, `test_relay`, `test_origin` and `test_watchers`.
 
 ## 10. Text: lookaround, Unicode and Python string semantics
 
@@ -545,18 +563,20 @@ vectors, which is roughly a quarter of the stage's work and the part with the be
    catastrophic patterns).
 2. Hand-written scanners: faster, no dependency, riskier; every regex becomes 20 to 60 lines.
 
-Decision: hand-written scanners for the fixed `text.py` rules (they are fixed, few, and the 89 plus new vectors
-test them densely), and `fancy-regex` only where the pattern is user data (`web.change` `ignore`). If the
-owner declines `fancy-regex` (Q2) the `ignore` feature loses lookaround and non-ASCII case folding and the
+Decision (superseded by S5; it contradicted section 4, which lists `fancy-regex` for Python-compatible
+regex generally): hand-written scanners for the fixed `text.py` rules, and `fancy-regex` only for user data.
+If the owner declines `fancy-regex` (Q2) the `ignore` feature loses lookaround and non-ASCII case folding and the
 pre-flight (7.3.4) says which deployed watchers are affected.
 
 Python semantics the Rust port must define explicitly in `tg-text` helpers, each tested by the A6 vectors:
 `is_space(c)` as `str.isspace` (includes U+001C..U+001F, U+0085, U+00A0, U+1680, U+2000..U+200A, U+2028,
 U+2029, U+202F, U+205F, U+3000), `is_word(c)` as Python `\w` (Unicode alphanumeric plus `_`, per
-`str.isalnum`), `strip`, `split()` with no argument (splits on the space class, drops empties), `splitlines`
-(the larger set of line boundaries than `\n`), and UTF-16 length for Telegram offsets (`utf16_len`). Rust's
-`char::is_whitespace` differs at U+001C..U+001F and U+0085 relative to Python, which is why the helpers are
-explicit instead of using the std names.
+`str.isalnum`: letters and all numeric categories including No and Nl, but not combining marks), `strip`,
+`split()` with no argument (splits on the space class, drops empties), `splitlines` (boundaries: `\n`, `\r`,
+`\r\n`, `\x0b`, `\x0c`, `\x1c`-`\x1e`, `\x85`, U+2028, U+2029; used at `triggers.py:178`), and UTF-16 length
+for Telegram offsets (`utf16_len`). Rust's `char::is_whitespace` already includes U+0085 and differs from Python
+only at U+001C..U+001F; the regex crate's `\w` and `\s` differ more (marks in, No out). The helpers are explicit
+instead of using the std names.
 
 The chunk limit `CHUNK_LIMIT = 3800` is counted in code points in Python; the Telegram limit is UTF-16 units
 4096. Keep code points (the derived value must match); a vector with astral characters near the limit
@@ -588,9 +608,7 @@ stdout and stderr as today:
   names: `OSError`, `TimeoutError`, `SystemExit`; documented, vector-tested).
 - `AMPI_SOCIAL_TOOLS` selects the tools.
 - Finding the commands: they are in the venv, `/home/assistant/app/.venv/bin`, which is not in the unit's
-  PATH. New optional config key `[tools] bin_dir`, default `/home/assistant/app/.venv/bin`, handed to the MCP
-  server through its env (additive, so a Python bridge ignores it, rule 3 holds). Without it the server fails
-  at the first call with a clear text.
+  PATH. (Superseded: no new config key, and social-mcp itself is in question; see S7 and S9.)
 - Same stdio capture and exit semantics: `failed` is a non-zero exit code.
 - `AMPI_ORIGIN=forwarded:social` is set for the child; the rest of the environment passes through as today.
 
@@ -631,7 +649,7 @@ timeout.
 ### 13.1 Mirror of stage 1b
 
 `deploy/install-bridge.sh` (new, modelled on `install-dash.sh`): `--rust PATH` or `--python`; for `--rust`:
-verify the binary against `rust/dist/manifest.txt` (sha256), copy it to `/home/assistant/app/bin/`, write a
+verify the binary against `rust/dist/manifest.txt` (sha256), copy it to `/usr/local/lib/ampi-bridge/` (root-owned, 0755; not `/home/assistant/app`, see S8), write a
 drop-in `claude-assistant.service.d/rust.conf` with an empty `ExecStart=` then the new `ExecStart=`,
 `daemon-reload`, restart. `--python` removes the drop-in, reloads, restarts. The unit file itself is not
 edited: the sandbox lines (`ProtectSystem=strict`, `ReadWritePaths=/home/assistant`, `ProtectProc=invisible`,
@@ -757,7 +775,7 @@ Real risks, short:
 8. The unit's PATH lacks the venv bin for `social-mcp`: needs the `bin_dir` key (11.2). If the owner does not
    want a config key, the alternative is a drop-in `Environment=PATH=...`.
 
-Open questions (the five that block most, first):
+Open questions (superseded: the single ordered list is in S14, section 18; kept for the original wording):
 
 - Q1. Install `musl-tools` on the build host (WSL, `apt install musl-tools`) and the musl rust target, or
   accept a glibc build (amends D-RW-6)? The spike is blocked on this. Recommendation: install; it is the
@@ -799,3 +817,249 @@ Open questions (the five that block most, first):
 6. Seven days on the server without a rollback trigger.
 7. The doc, the plan's stage 2 row and D-RW-8 updated by the plan's owner (this document does not edit the
    plan).
+
+## 18. Changes after skeptic review 1 (override earlier sections)
+
+Each item was checked against the code at 5ffdfbd. Where the reviewer was right it says so with the line; where a
+detail differed, the item says that. Paths: `src/assistant_bridge/` unless stated, tests under `tests/contract/`.
+
+S1. **Sub-stages re-ordered and re-gated (overrides section 3 and the gates in section 14).** Verified: the
+old gate for 2b (`test_bridge_telegram`) needs a running bridge (config, offsets, runner, an owner message);
+2c's gates (`lifecycle`, `permissions`, `messages`) need the bot (`/cancel` at `test_bridge_lifecycle.py:73`,
+`pm:` callbacks at `permissions.py:314`); 2d needs pieces of 2e (`Control.on_spawn`, `main.py:216-217`;
+`protected_chats`, `main.py:120-130`, which reads the engines' watchers; the `WatchUI` of `tgui.py`). Decision:
+2a, 2b and 2c are gated by unit tests, vectors and virtual-time tests only (plus the MCP contract tests D1 in 2c,
+which spawn the MCP binaries against fake sockets and need no bot). A vertical-slice sub-stage 2v is the first
+contract-test gate. The control registry (`Control` on_spawn/on_exit and the runs registry) moves into 2c; the
+tgui and `protected_chats` stubs (traits with a watcher-less implementation; `/watchers` answers "not ported yet")
+move into 2d and are replaced in 2e. Letters stay stable; 2v sits between 2c and 2d.
+
+| Sub-stage | Content | Gate (all must pass) | Size |
+|---|---|---|---|
+| 2a | `watch-spec`, `pyjson` (formatter and the parser of S5/S13), generated Unicode data (S5), `ampi_tools.permissions` mirror | vectors byte-identical in Rust and Python; unit tests. No process, no socket. Q2 answered first | L |
+| 2b | `tg-text`, `tg-api`, harness cert fix | unit tests; `text_render`, `text_hashes` and new text vectors; retry and back-off schedule in virtual time against an in-process fake; the cert fix gated on its own (Python bridge green before and after) | L |
+| 2c | config, store (rusqlite), runner with the S2 cancel design, control registry (`Control`, runs registry), rpc `Server` module (S4), permission socket and broker, MCP binaries (S7), `--check`, dumpable | unit, argv/config/json_columns vectors, virtual-time tests, a Rust integration test of the runner against the contract's fake claude (signals, S2), D1 MCP contract tests | XL |
+| 2v | vertical slice: binary wiring of config, store, tg-api, runner, plain message path, offsets, `/cancel`, `pm:` permission buttons, restart message, poller supervision | first contract gate: `test_bridge_telegram`, `lifecycle`, `permissions`, the runner part of `messages` | L |
+| 2d | rest of the bot: commands, batching, social, attachments, approvals relay (`ap:`), tools-socket client, device-quiet; tgui and `protected_chats` stubs | `messages`, `approvals`, new command/attachment/batching tests, with watchers stubbed | XL |
+| 2e | watchers: engine, control socket, pipeline, triggers, real tgui, migrate only if kept (S9) | `watchers`, engine vectors, DST vectors | XL |
+| 2f | lifecycle, memory, release and install scripts, switch | full harness and soak | M |
+
+S2. **Cancellation is an explicit, awaited stop; never a dropped future (overrides the first bullets of 8.1).**
+Verified: Python's cancel and timeout paths call `_stop` (SIGTERM, 10 s, SIGKILL, `claude_runner.py:293-303`),
+from `:215-220`, and `finally` then runs `on_exit`, i.e. `runs.unregister` (`:221-224`). `kill_on_drop(true)` plus
+drop-based cancellation would send SIGKILL at once and skip both. Decision: `kill_on_drop(false)`; the runner owns
+the `Child` outside any `select!`; one `select!` over collection, the timeout and a cancel token (a
+`tokio::sync::watch` or `Notify`, no new crate); the losing arms never own the child; every exit path (finished,
+timeout, `/cancel`, bridge shutdown) goes through one `async fn stop(&mut Child)` that sends SIGTERM through
+rustix, waits 10 s, SIGKILLs, and reaps; `on_exit` is awaited explicitly after it, on all paths, not in a `Drop`.
+Shutdown cancels the token and awaits the tasks; it never aborts them. New contract test, listed among the tests-first
+gaps (section 9, group B): the fake claude gets a mode that traps SIGTERM and writes the signal name to a file,
+then exits; `/cancel` and the timeout each must leave "TERM" in that file (and nothing else before it), and the
+fake tools daemon must see `runs.unregister` after the process is gone. The existing 10.5 s test covers the
+SIGKILL leg. The same fake runs in 2c's Rust integration test, so this does not wait for 2v.
+
+S3. **`snapshot_hash` corrected (7.3 item 3, fixed in place).** Verified `watch_spec.py:303-307`: sha256 of
+`path + NUL + sha256-hex(raw bytes) + "\n"` per sorted path; no JSON. `pyjson` is needed for `trigger_identity`
+(`:573`, `json.dumps(ident, sort_keys=True)`, default separators, `ensure_ascii`) and the DB text columns. The 12
+`snapshot_hash` vectors need only raw-byte inputs, including non-UTF-8 content and path encoding (`path.encode()`).
+
+S4. **Server: two disconnect modes, required per socket, no default (overrides 5; Disconnect part).** Verified:
+the watchers socket reads the line first (10 s), then resolves the pid, then replies REFUSED as JSON
+(`control.py:115-135`; pinned by `test_bridge_watchers.py:50` and `:53`), so there is no `pre_read` there: the
+handler does it, and `pre_read` is dropped from the Rust use (it stays in the designed API only if another
+consumer wants it). The permission socket's "gone" is EOF only (`permissions.py:167`, `reader.read()`; bytes
+sent after the request are drained, a half-close withdraws). The designed `is_gone` counts any readable byte. Decision, with the
+Vigla session's input: `Server::serve` takes a required `DisconnectMode` argument, with no `Default` and no
+builder default, so every consumer must choose: `AnyByte` (the designed behaviour: buffered bytes, a readable
+peek, or EOF) or `EofOnly` (poll for EOF, discarding data). Vigla's control channel needs neither; a third
+variant `Ignore` (never gone) is proposed so such a consumer chooses explicitly, to be confirmed with the Vigla
+session, not added until then. The permission socket uses `EofOnly`; the Rust `permission-mcp` must therefore
+not half-close its write side after sending (the Python one keeps the socket open), and a test sends the request,
+half-closes, and expects the Python outcome (request withdrawn). The watchers socket needs no mode: it
+answers one line and closes. Sequencing is settled with the Vigla session: Option A (build the module in Ampi
+first, upstream after graph-doc merges). Q5 is closed.
+
+S5. **Regex, Unicode and the generated data (overrides 10 and 7.3 item 4; removes the contradiction between 4 and
+10).** Count (rg, in scope): 83 `re.<fn>(` call sites plus about 45 calls of compiled patterns, about 130 uses. Decision: one
+Rust table of the patterns as Python source text, each with flags and the use kind (match, search, fullmatch,
+sub, finditer), built through one function that expands the Python classes `\w`, `\s`, `\d` (and `\b`) into classes
+generated from Python 3.12.3's `unicodedata`, then compiles with `regex` when the pattern has no lookaround,
+backreference or `\b`, and with `fancy-regex` otherwise. Hand-written scanners only where a pattern is trivial
+(a prefix test, a split). `fancy-regex` is therefore used for the fixed `text.py` patterns too (the lazy lookbehind patterns at
+`text.py:127-131` and `pipeline.py:416, 423-428`), not only for user `ignore`; a step limit is set. Python specifics to reproduce, each with
+vectors: `\w` is `str.isalnum` plus `_` (includes No and Nl, excludes combining marks; the regex crate's differs both ways);
+`\s` includes U+001C..U+001F (the std `char::is_whitespace` already has U+0085, so only those four differ);
+`\b` follows Python's `\w`; `\d` is Unicode Nd (so `TIME_RE`, `FIELD_RE`, `LIST_RE` accept non-ASCII digits and
+`int()` must accept them too); `re.I` uses simple case folding; `.lower()` is the full mapping.
+Unicode versions: Python 3.12 has Unicode 15.0, Rust 1.88's std has 16.0. `visible()` treats category Cn as hidden
+(`permissions.py:54`, a display-safety rule), and a codepoint assigned in 16.0 would show in Rust and hide in
+Python. Decision: the class tables (`\w`, `\s`, `\d`, `Cc/Cf/Co/Cn/Zl/Zp`, `isspace`, `isalnum`) are generated by a
+script from Python 3.12.3's `unicodedata`, committed as data, embedded with `include_str!` or a build script, and
+used instead of the std and regex-crate tables; a test regenerates them under the pinned Python and diffs.
+Location of the generator and data is for the vectors worker (proposal: next to the vectors); Rust never calls
+`char::is_alphanumeric` or `is_whitespace` for Python semantics.
+
+`$` and the trailing newline. Verified: `re.match` with `^...$` accepts a trailing `\n`: `_NAME_RE.match` at
+`config.py:171`, `:196`, `:292` and `PACKAGE_RE.match` at `permissions.py:210` (a package "vim\n" passes in
+Python, and then goes into the apt plan request). All the `watch_spec` patterns use `fullmatch` and are not
+affected. Decision: treat it as a Python bug and fix it in Python first (`fullmatch`, with a test), as a small
+separate change before 2c (port rule: behaviour changes land in both languages, Python first). Rust uses
+`fullmatch` semantics. Until the Python fix merges, the vector "vim\n" is marked `python_bug` and is expected
+accepted by Python only. If the owner declines the Python fix, Rust must reproduce the acceptance. Owner question
+Q11.
+
+Inventory. `watch_spec.py`, all patterns (engine column: R = `regex` crate on expanded classes, F = `fancy-regex`):
+
+| file:line | pattern (shortened) | flags | use | engine |
+|---|---|---|---|---|
+| watch_spec.py:22 | `NAME_RE` `^[a-z0-9][a-z0-9_-]{0,39}$` | none | fullmatch (:786 and engine, control) | R |
+| :23 | `STEP_ID_RE` | none | fullmatch (:328, :617) | R |
+| :24 | `PATH_RE` | none | fullmatch (:275) | R |
+| :25 | `TIME_RE` `([01]\d\|2[0-3]):[0-5]\d` | none | fullmatch (:531) | R, Nd table |
+| :33 | `MODEL_ID_RE` | none | fullmatch (:658) | R |
+| :232 | `HIDDEN_RE` explicit code points | none | search (:240, :262), sub (:943) | R |
+| :318 | `FIELD_RE` with `\d` | none | fullmatch (:338) | R, Nd table |
+| :319 | `LIST_RE` with `\d` | none | fullmatch (:343) | R, Nd table |
+| :320 | `ENUM_RE` | none | fullmatch (:346) | R |
+| :417 | `REF_RE` with `\s` | none | sub (:456), finditer (:466) | R, `\s` table |
+| :418 | `WHOLE_REF_RE` with `\s` | none | fullmatch (:453) | R, `\s` table |
+| :486 | `(item\|steps\|run)(\.[A-Za-z0-9_-]{1,40}){1,6}` | none | fullmatch | R |
+| :546 | app id | none | fullmatch | R |
+| :547 | denylist of Telegram client names, on `.lower()` | none | search | R (+ `.lower()` vector) |
+| :550 | `https://[^\s{}]{4,490}` | none | fullmatch | R, `\s` table |
+| :555 | user `ignore` pattern, compile check only | none | compile | F (acceptance must match Python) |
+| :589 | `https://[a-z0-9.-]{3,253}(:\d{1,5})?` | none | fullmatch | R, Nd table |
+| :596 | card name | none | fullmatch | R |
+| :604 | `AGENT_TOOL_RE` | none | fullmatch (:674; migrate.py:43) | R |
+| :636, :638 | `lib/...`, `scripts/...` run paths | none | fullmatch | R |
+| :677 | `Bash\(([a-z0-9-]+):\*\)` | none | fullmatch | R |
+| :691 | op `[a-z]+\.[a-z_]+` | none | fullmatch | R |
+| :718 | `https://[^\s{}]{4,490}` | none | fullmatch | R, `\s` table |
+| :793 | `[a-z][a-z0-9-]{0,30}(\.[a-z0-9_]{1,20}){0,2}` | none | fullmatch | R |
+| :879 | `AGENT_CHANGING_TOOLS` `^(Edit\|Write\|Bash\(.*\))$` | none | fullmatch (:902, :1012; pipeline.py:325) | R |
+| triggers.py:179 | user `ignore` patterns | `re.I` | search, per line | F, case folding vectors |
+
+The rest, grouped:
+
+| group | sites | engine and note |
+|---|---|---|
+| ASCII name-like checks | abilities.py:11; approvals.py:46; bot.py:254, 271, 273, 1077; config.py:16 (`.match`, see `$` above), :219; permissions.py:43 (`.match`), :67, :68, :94; engine.py:129, 134, 556; chatlog.py:26; claude_runner.py:21, 22 (`re.I`) | R; `\w` in `bot.py:254, 271, 273` uses the `\w` table |
+| `\s`, `\w`, lookaround or `\b` in fixed text rules | text.py:11, 12, 83, 87, 90, 94, 109, 111, 119, 122, 127-131; pipeline.py:109, 416, 423-428 (`re.I`); bot.py:36 (`re.M`), 1249-1254; persona.py:40 (lookahead, `re.I`); reactions.py:15, 16, 32; approvals.py:106 | F where lookaround or `\b` (text.py:127-131, pipeline.py:416, 423-428, persona.py:40, bot.py:1254), else R with tables |
+| big alternations, `re.I`, non-Latin | permissions.py:71 `SECURITY_RE` (`\b`, Cyrillic and Greek case folding); engine.py:35 `TRANSIENT`, :39 `REFUSED` (`\w`) | F; vectors for the Cyrillic and Greek words under `re.I` |
+| scan loops | engine.py:692 (`finditer` over `watcher.toml`); watch_spec.py:456 | R |
+
+`bot.py:1254` regex and `.strip`/`.split` uses elsewhere (for example `store.py:76`, `text.py`) use the Python
+`strip`/`split` helpers of section 10.
+
+S6. **DST: civil arithmetic only (overrides 7.3 item 5).** Verified `triggers.py:195-216`: `_at` builds
+`datetime(y, m, d, hh, mm, tzinfo=tz)` (naive wall clock with a tzinfo attached), compares `slot <= now` and
+`now - due` on wall clock (same tzinfo object), and formats key and slot with `strftime`. A slot inside a DST gap is not normalised: it stays "02:30" in the
+key and the slot text. jiff's `compatible` disambiguation would move it to 03:30 and produce a different key and slot string.
+Decision: use `jiff::civil::DateTime` and `civil::Date` only; never `Zoned` arithmetic or comparison. A `Zoned` is used
+once, to turn `now_utc` into the civil time and offset of `now` (`isoformat(timespec="seconds")` at `:216`). Weekday and
+`(now - timedelta(days=n)).date()` are civil. Additional vectors: `%A` (`triggers.py:215`, English, C locale);
+the `/new` default title from `datetime.now()` with `%b` (`bot.py:1018`, `Chat %d %b %H:%M`, process-local time, not the
+config zone); the attachment path stamp `%Y-%m-%d/%H%M%S` (`bot.py:890`, also process-local). For the process-local ones the Rust
+side must resolve the same local zone as Python (`TZ`, then `/etc/localtime`); vectors set `TZ` explicitly. `_every`
+and the rest of 7.3 item 5 stand.
+
+S7. **social-mcp: two options, recommendation, owner question (overrides 11.2 and 11.3 for social).** Two problems
+with the Rust server of 11.2. (1) Python's server returns only `"{name} failed (ExcName)"` for an exception
+(`social_mcp.py:58-59`); a Rust server that spawns the commands and returns their output would return traceback
+text, which the exception rule exists to prevent. (2) It would resolve `instagram` through `PATH`, which starts with
+`/home/assistant/.local/bin` (`claude-assistant.service:13`), where runs can write (the unit's `ReadWritePaths` is
+`/home/assistant`); today the commands run in-process from the root-owned venv. Option A: a `python -I` shim, called by
+a Rust server, that calls `instagram_main` and `threads_main` in process and prints exactly the Python result
+(same stdout/stderr capture and exception text); a Rust layer on top of a Python process, so no gain. Option B: keep
+`social_mcp.py` as it is until the `ampi_tools` client is ported (stage 6, as the review proposes; not re-checked
+against the plan's table here): the Rust bridge writes the same `--mcp-config` for social (`bot.py:1236`:
+command `sys.executable`, args `-I -m assistant_bridge.social_mcp`), with the interpreter path taken from an
+`AMPI_PYTHON` variable set in the `rust.conf` drop-in (a deployment input, not a config key). Recommendation: B.
+It changes D-RW-8, so it is an owner question (Q8). With B the `social-mcp` crate and binary leave sections 4, 11
+and 13.2; the manifest lists two binaries; the `[tools] bin_dir` key of 11.2 is dropped either way (Q6 answered: no new
+config key, plan rule 1). `permission-mcp` stays Rust; its `command` is the absolute path of the installed binary.
+
+S8. **Binary location (overrides 13.1 and 13.2 where they say `/home/assistant/app/bin`).** Verified `install.sh:52-53`:
+`/home/assistant/app` is `root:assistant` with `g-w`; its EXIT trap re-owns it on every install. Decision: root-owned
+0755 binaries (and directory) in `/usr/local/lib/ampi-bridge/` (`ampi-bridge`, `permission-mcp`), the same pattern as
+`/usr/local/lib/ampi-dash` (`install-dash.sh:16`). The drop-in's `ExecStart` and the MCP `command` point there. Owner
+confirmation: Q9.
+
+S9. **Cuts and scope (overrides the in-scope table in 1).** (a) `bot.run_watcher` and `_watcher_prompt`
+(`bot.py:704-793`) are not ported: the only caller is `watchers.py:103`, and nothing in `src/` imports `watchers.py`.
+(b) `watch_state` writes (`set_watch_state`, `store.py:280`, called only from `watchers.py`) are not ported;
+the table stays in the DDL verbatim, and the two reads stay (`get_watch_state`: `main.py:114` in `protected_chats`,
+`migrate.py:96`). (c) `migrate.py` (and the 20 s `migrate_later` task, `main.py:243-254`) is probably cut: it returns at
+once when the marker `_migrated_v2` is set for the profile (`migrate.py:77`, set at `:117-118`). Whether the live
+database carries the marker is unknown to the design and is an owner question (Q3'); until answered, the plan
+keeps it as a late item of 2e. If it has not run, cutting it leaves old v1 watchers unconverted and not running. (d)
+`watchers.py` stays (Q8 of the old list, answered: `tests/test_watchers.py:12, 211` imports it).
+
+S10. **More observable behaviour, each with a test first (adds to section 9).** Group A and B vectors, group C
+contract tests, all run against Python first:
+- restart message for pending batches on shutdown (`bot.py:324-332`: the text, 5 s per message, sent after the
+  pollers are cancelled, `main.py:261-265`);
+- any poller ending stops the bridge (`main.py:253-257`; with Q3 kept at exit 0): crash a poller, expect the exit;
+- the `set_my_commands` payload (`COMMANDS`, `bot.py:60`, call at `:228`), and the `/start`, `/help` and `/cancel`
+  reply texts (`_cmd_start` `bot.py:1009`, `_cmd_cancel` `:1050`; `/help` located when the test is written);
+- device-quiet notes (`DEVICE_QUIET = 20`, `bot.py:58`; the hold logic `:265-292`; `device_quiet.py`);
+- error text built from Python exception class names that reaches claude: `services.py:22` and `:28`
+  (`ServiceUnavailable`/`ServiceError`, `type(e).__name__`) into `permissions.py:217`. The Rust client maps
+  `io::ErrorKind` to the Python names (`FileNotFoundError`, `ConnectionRefusedError`, `PermissionError`,
+  `TimeoutError`, `OSError`); tested with a missing, a refusing and a stalled fake package socket;
+- `network error: {e!r}` on `--check` stdout (`telegram.py:59`): the tail is httpx's `repr` and cannot be
+  reproduced. Decision: pin the prefix `network error: ` and the absence of the token; the test normalises the tail;
+- timers, each through the injected `Clock` in virtual time: approvals relay 3 s (`approvals.py:132`) and
+  protect poll 300 s (`:128`); engine `SYNC_EVERY` 60, `PARKED_EVERY` 20 (`engine.py:30-31`), start delay 3 s (`:183`),
+  worker sleep 60 s (`:361`); typing refresh 4.5 s (`bot.py:830`); transcript wait 60 s and poll 3 s (`bot.py:30-31`);
+  migrate delay 20 s (`main.py:244`, only if migrate is kept);
+- the social `--mcp-config` (`bot.py:1236`) in the argv vector normalisation (command and `-I -m` args normalise to
+  `<python>` and the module, as the permission one does).
+Also group E (section 9) is extended to read `test_watch_spec.py`, `test_relay.py`, `test_origin.py` and
+`test_watchers.py` as case sources.
+
+S11. **Size (overrides 14).** The tests-first estimate (groups A to E, vectors, generators, the Unicode data and
+its generator, the S2 signal test) is raised from about 2,000 to about 4,000-5,000 lines; total test and vector lines
+from about 14,000 to about 16,500; elapsed time about one week more for one person (11-14 weeks single, 6-8 with two
+workers). The cuts of S9 remove under 150 Python lines of work. The new `pyjson` parser (S13) adds about 300 Rust
+lines to 2a.
+
+S12. **SQLite (overrides the pragma reasoning in 8.2; fixed in place there).** Two connections (`store.py:106`,
+`watch/db.py:59`) are kept as two `Mutex<Connection>`. `runs` is AUTOINCREMENT too (`store.py:27`), so the
+cross-language id test covers both tables. Nothing else reads `bridge.sqlite3` (the dashboard does not). Decision
+stands: no WAL, `busy_timeout` 5000 ms, with the corrected reason: switch-back to Python, and the bridge's own two
+connections.
+
+S13. **Dependencies and JSON numbers.**
+(a) `toml/preserve_order` (and `serde_json/preserve_order`) in Ampi's workspace: needed, because `outputs` key order
+feeds `--json-schema` argv (`pipeline.py:118-121` iterates `schema.items()` in file order). D-RW-5's ban on `toml`
+`preserve_order` and `fast_hash` is stated for Vigla's `check.sh` (plan D-RW-5; the hash trap is Vigla's config hash,
+plan section on Shared-crates), not for Ampi's script, which gets an allowlist `deny.toml` that lists the
+features. Feature unification would also switch it on for graph-doc whenever Ampi's workspace builds both. Per the Vigla
+session: graph-doc is being changed to sort keys itself and will no longer depend on the feature, so enabling it in
+Ampi's workspace is acceptable. A later stage 4 build that compiles graph-doc in Ampi's workspace relies on that
+graph-doc fix; until it merges, Ampi's workspace does not build graph-doc.
+(b) `_as_text` on ints (`watch_spec.py:443`, `str(v)`): Python ints are unbounded, and serde_json's default turns an
+integer beyond u64 into a lossy f64. `arbitrary_precision` is rejected: it is a workspace-wide switch that changes `Value` behaviour
+for the dashboard too. Decision: `pyjson` gains a small parser and value type for the values that reach
+`_as_text`, `render` and the DB columns (exact big ints as digit strings, Python float repr, key order, last duplicate wins,
+`NaN` and `Infinity` accepted as `json.loads` does); serde_json stays for Telegram and tools-socket envelopes.
+Vectors: ints beyond i64 and u64, `-0`, `1e400`, `NaN`.
+
+S14. **Owner questions: one list (replaces section 15's list), most blocking first.**
+1. **Q2 (answer before any Rust code of 2a starts).** Approve `rusqlite` (bundled), `fancy-regex`, `jiff`, and `toml` with
+   `preserve_order` under D-RW-5. 2a needs three of them at once (`toml`, `jiff`, `fancy-regex`). Recommendation: yes to all four.
+2. **Q1.** Install `musl-tools` on the build host, or accept a glibc build (amends D-RW-6)? Blocks the build spike
+   that opens 2c. Recommendation: install.
+3. **Q3'.** Has `migrate.py`'s migration run on the live database (the `_migrated_v2` marker rows in `wt_triggers`
+   state)? If yes, `migrate.py` is cut (S9). Blocks the scope of 2e only.
+4. **Q8.** `social_mcp`: Option A (python shim) or B (keep in Python until stage 6; amends D-RW-8)? Recommendation: B (S7).
+5. **Q9.** Confirm the binaries install to root-owned `/usr/local/lib/ampi-bridge/` (S8).
+6. **Q4.** Run the regex pre-flight over the deployed watchers and tell which time zones they use, before 2e (read access to live specs, which a worker does not have).
+7. **Q11.** Fix the `$`-matches-trailing-newline bug in Python first (config names, package names; S5)? Tightening only.
+8. **Q7.** Is a 7-day soak right, and who does the switch-back drill?
+
+Settled by this review, not asked again: Q3 (exit code): keep exit 0 for the switch (plan rule 5), fix in both
+languages afterwards (section 16); Rust returns 0 too. Q5: Option A for the Server, agreed with the Vigla session. Q6: the
+binary path travels through the `rust.conf` drop-in (`AMPI_PYTHON`) or the MCP config env; no new config key (rule 1).
+Old Q8 (`watchers.py`): kept, `tests/test_watchers.py` uses it (S9).
