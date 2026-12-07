@@ -79,7 +79,7 @@ def test_proc_wait_socket_and_environment(ct):
 @pytest.fixture
 def api(tg, monkeypatch):
     """An httpx client that trusts the fake only through SSL_CERT_FILE, as the bridge does."""
-    monkeypatch.setenv("SSL_CERT_FILE", str(tg.cert_file))
+    monkeypatch.setenv("SSL_CERT_FILE", str(tg.ca_file))
     monkeypatch.setenv("NO_PROXY", "127.0.0.1")
     with httpx.Client(base_url=f"{tg.url}/bot{TOKEN}", timeout=15) as client:
         yield client
@@ -89,6 +89,29 @@ def test_telegram_fake_answers_getme_over_tls(tg, api):
     body = api.post("/getMe", json={}).json()
     assert body["ok"] and body["result"]["username"] == "fake_bot" and body["result"]["id"] == 123456
     assert [c.method for c in tg.calls()] == ["getMe"]
+
+
+def _openssl_text(path) -> str:
+    import subprocess
+    return subprocess.run(["openssl", "x509", "-noout", "-text", "-in", str(path)], check=True, capture_output=True, text=True).stdout
+
+
+def test_telegram_fake_presents_a_leaf_signed_by_a_separate_ca(tg):
+    """The chain a client that is strict about CA certificates accepts (rustls-webpki: CaUsedAsEndEntity): SSL_CERT_FILE names
+    a CA certificate, the server presents another one, a leaf (CA:FALSE, serverAuth, the SANs) signed by it."""
+    import ssl
+    import subprocess
+    assert tg.ca_file != tg.cert_file
+    ca, leaf = _openssl_text(tg.ca_file), _openssl_text(tg.cert_file)
+    assert "CA:TRUE" in ca and "CA:FALSE" in leaf and "CA:TRUE" not in leaf
+    assert "TLS Web Server Authentication" in leaf and "IP Address:127.0.0.1" in leaf and "DNS:localhost" in leaf
+    assert "Certificate Sign" in ca and "Certificate Sign" not in leaf
+    assert "CN = Ampi contract test CA" in ca and "CN = localhost" in leaf  # (different subjects)
+    subprocess.run(["openssl", "verify", "-x509_strict", "-purpose", "sslserver", "-CAfile", str(tg.ca_file), str(tg.cert_file)],
+                   check=True, capture_output=True)
+    host, port = tg.url.removeprefix("https://").split(":")
+    served = ssl.get_server_certificate((host, int(port)))  # (PEM of what the server really presents)
+    assert served.strip() == tg.cert_file.read_text().strip()
 
 
 def test_telegram_fake_is_not_trusted_without_its_certificate(tg, monkeypatch):

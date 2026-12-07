@@ -1,10 +1,12 @@
 """A fake Telegram Bot API: real HTTPS on 127.0.0.1, in a thread of the test process.
 
 Serves /bot<token>/<method> (JSON, form or multipart bodies) and /file/bot<token>/<path>. Per bot token it keeps a queue
-of updates and a log of every call. The certificate is self-signed (see make_cert); a process under test trusts it
-through SSL_CERT_FILE=<fake.cert_file> and reaches the fake at fake.url (the bridge's `telegram_api` setting).
+of updates and a log of every call. The server presents a leaf certificate signed by a throwaway CA (see make_cert); a
+process under test trusts the CA through SSL_CERT_FILE=<fake.ca_file> and reaches the fake at fake.url (the bridge's
+`telegram_api` setting).
 
-    fake = TelegramFake(cert_file, key_file).start()
+    tls = make_cert(directory)                        # Tls(ca, cert, key)
+    fake = TelegramFake(tls.cert, tls.key, tls.ca).start()
     fake.push_private(TOKEN, 111, "hello")            # an update for getUpdates
     fake.fail_429("sendMessage", retry_after=1)       # the next sendMessage answers 429
     call = fake.wait_call("sendMessage", token=TOKEN) # blocks until the bridge calls it
@@ -24,25 +26,44 @@ from dataclasses import dataclass, field
 from email.parser import BytesParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, NamedTuple
 from urllib.parse import parse_qsl, unquote, urlsplit
 
 
-def make_cert(directory: Path) -> tuple[Path, Path]:
-    """A self-signed certificate for 127.0.0.1 and localhost (also a CA, so it works as SSL_CERT_FILE). Needs openssl."""
+class Tls(NamedTuple):
+    """What make_cert wrote: the CA certificate (the trust anchor: SSL_CERT_FILE), the leaf certificate the server presents,
+    and the leaf's private key."""
+
+    ca: Path
+    cert: Path
+    key: Path
+
+
+def make_cert(directory: Path) -> Tls:
+    """A two-level chain for 127.0.0.1 and localhost: a CA (CA:TRUE; its certificate is what SSL_CERT_FILE names) and a leaf
+    signed by it (CA:FALSE, serverAuth, the SANs) that the server presents. One self-signed certificate that is both CA and
+    server would pass Python's ssl but not rustls-webpki, which refuses a CA certificate as the end entity
+    (CaUsedAsEndEntity); a real server's certificate is never one. Needs openssl."""
     if shutil.which("openssl") is None:
         raise RuntimeError("openssl is needed to make the fake Telegram API's certificate")
-    cert, key = directory / "fake-telegram.crt", directory / "fake-telegram.key"
-    conf = directory / "fake-telegram.cnf"  # (explicit, so the system's openssl.cnf adds nothing twice)
-    conf.write_text("[req]\ndistinguished_name = dn\nprompt = no\nx509_extensions = ext\n[dn]\nCN = localhost\n[ext]\n"
-                    "subjectAltName = IP:127.0.0.1, DNS:localhost\nbasicConstraints = critical, CA:TRUE\n"
-                    "keyUsage = critical, digitalSignature, keyCertSign\nsubjectKeyIdentifier = hash\n")
-    subprocess.run(
-        ["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "2",
-         "-config", str(conf), "-keyout", str(key), "-out", str(cert)],
-        check=True, capture_output=True)
-    return cert, key
-
+    ca, ca_key = directory / "fake-telegram-ca.crt", directory / "fake-telegram-ca.key"
+    cert, key, csr = directory / "fake-telegram.crt", directory / "fake-telegram.key", directory / "fake-telegram.csr"
+    # (explicit configs, so the system's openssl.cnf adds nothing twice)
+    ca_conf, leaf_conf = directory / "fake-telegram-ca.cnf", directory / "fake-telegram.cnf"
+    ca_conf.write_text("[req]\ndistinguished_name = dn\nprompt = no\nx509_extensions = ext\n[dn]\nCN = Ampi contract test CA\n[ext]\n"
+                       "basicConstraints = critical, CA:TRUE, pathlen:0\nkeyUsage = critical, keyCertSign, cRLSign\n"
+                       "subjectKeyIdentifier = hash\n")
+    leaf_conf.write_text("[req]\ndistinguished_name = dn\nprompt = no\n[dn]\nCN = localhost\n[ext]\n"
+                         "basicConstraints = critical, CA:FALSE\nkeyUsage = critical, digitalSignature\n"
+                         "extendedKeyUsage = serverAuth\nsubjectAltName = IP:127.0.0.1, DNS:localhost\n"
+                         "subjectKeyIdentifier = hash\nauthorityKeyIdentifier = keyid\n")
+    ec = ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes"]
+    run = lambda *argv: subprocess.run(["openssl", *argv], check=True, capture_output=True)  # noqa: E731
+    run("req", "-x509", *ec, "-days", "2", "-config", str(ca_conf), "-keyout", str(ca_key), "-out", str(ca))
+    run("req", "-new", *ec, "-config", str(leaf_conf), "-keyout", str(key), "-out", str(csr))
+    run("x509", "-req", "-in", str(csr), "-CA", str(ca), "-CAkey", str(ca_key), "-CAcreateserial", "-days", "2",
+        "-extfile", str(leaf_conf), "-extensions", "ext", "-out", str(cert))
+    return Tls(ca, cert, key)
 
 @dataclass
 class Call:
@@ -88,8 +109,11 @@ class _Bot:
 
 
 class TelegramFake:
-    def __init__(self, cert_file: Path, key_file: Path):
+    def __init__(self, cert_file: Path, key_file: Path, ca_file: Path | None = None):
+        """`cert_file`/`key_file`: what the server presents. `ca_file`: what a client trusts (SSL_CERT_FILE); the certificate
+        itself when it is its own anchor."""
         self.cert_file, self.key_file = Path(cert_file), Path(key_file)
+        self.ca_file = Path(ca_file) if ca_file is not None else self.cert_file
         self.cv = threading.Condition()
         self.bots: dict[str, _Bot] = {}
         self.log: list[Call] = []

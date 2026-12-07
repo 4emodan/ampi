@@ -81,7 +81,7 @@ def targets(tmp_path_factory) -> Targets:
 # --- fakes ------------------------------------------------------------------------------------------------------
 
 @pytest.fixture(scope="session")
-def tg_cert(tmp_path_factory) -> tuple[Path, Path]:
+def tg_cert(tmp_path_factory):  # -> contract.fakes.telegram_api.Tls: the CA (trusted), the leaf and its key (presented)
     from contract.fakes.telegram_api import make_cert
     try:
         return make_cert(tmp_path_factory.mktemp("tls"))
@@ -93,8 +93,8 @@ def tg_cert(tmp_path_factory) -> tuple[Path, Path]:
 def tg(ct, tg_cert):
     """The fake Telegram Bot API. tg.url is the bridge's `telegram_api`; SSL_CERT_FILE is set in ct's environment."""
     from contract.fakes.telegram_api import TelegramFake
-    fake = TelegramFake(*tg_cert).start()
-    ct.base_env["SSL_CERT_FILE"] = str(fake.cert_file)
+    fake = TelegramFake(tg_cert.cert, tg_cert.key, tg_cert.ca).start()
+    ct.base_env["SSL_CERT_FILE"] = str(fake.ca_file)  # (the CA, not the leaf: the trust anchor is never the end entity)
     yield fake
     fake.stop()
 
