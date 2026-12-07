@@ -7,7 +7,6 @@ use crate::consts::{LIMITS, MAX_STEPS, NAME_RE, USES_RE};
 use crate::error::{Error, Result};
 use crate::py::{dict_of, get, has, repr, repr_str};
 use crate::step::{check_social_shape, is_social_spec, step};
-use crate::toml_value;
 use crate::trigger::trigger;
 
 /// `[limits]` after defaults (`LIMIT_DEFAULTS`).
@@ -72,12 +71,22 @@ fn lossy(s: &PyStr) -> String {
 /// `parse(files, expected_name)` (`:778`): checks a snapshot and returns the spec it describes.
 ///
 /// # Errors
-/// The `SpecError` text of Python (the first problem found, in Python's order); [`Error::Toml`] for a document
-/// that is not TOML; a `TypeError` for a trigger `type` that is a list or table.
+/// The `SpecError` text of Python (the first problem found, in Python's order), `watcher.toml: <tomllib's text>`
+/// for a document that is not TOML; a crash ([`Error::Crash`]) for what Python does not catch (`RecursionError`,
+/// `ValueError` for a 4301-digit decimal integer, a `TypeError` for a trigger `type` that is a list or table).
 pub fn parse(files: &Files, expected_name: Option<&str>) -> Result<Spec> {
     check_snapshot(files)?;
     let doc = text_of(files, "watcher.toml")?;
-    let raw = toml_value::loads(&doc).map_err(|m| Error::Toml(format!("watcher.toml: {m}")))?;
+    // `except tomllib.TOMLDecodeError` is the only exception `parse` catches; the others (RecursionError for a
+    // document nested past Python's limit, ValueError for a decimal integer of more than 4300 digits) are crashes.
+    let raw = match pytoml::loads(&doc) {
+        Ok(table) => pytoml::Value::Table(table).to_json(),
+        Err(pytoml::LoadError::Decode(m)) => return Err(Error::spec(format!("watcher.toml: {m}"))),
+        Err(pytoml::LoadError::Python {
+            error_type,
+            message,
+        }) => return Err(Error::crash(error_type, message)),
+    };
     let Value::Dict(raw) = &raw else {
         return Err(Error::crash("TypeError", "tomllib returned no table"));
     };

@@ -271,7 +271,7 @@ pub fn schema_prompt(schema: &Value) -> Result<PyStr> {
                 line.push_str("exactly one of ");
                 line.push_py(
                     &dumps_py(values, &DumpOptions::no_ascii())
-                        .map_err(|e| Error::crash("ValueError", e.to_string()))?,
+                        .map_err(|e| Error::from_dump(&e))?,
                 );
             }
             "list" => {

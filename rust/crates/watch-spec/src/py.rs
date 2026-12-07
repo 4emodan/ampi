@@ -87,6 +87,8 @@ pub fn truthy(v: &Value) -> bool {
         Value::Str(s) => !s.is_empty(),
         Value::List(l) => !l.is_empty(),
         Value::Dict(d) => !d.is_empty(),
+        // a date, time or datetime is always true (a time at midnight too, since Python 3.5)
+        Value::Foreign(_) => true,
     }
 }
 
@@ -190,6 +192,7 @@ pub fn repr_value(v: &Value) -> String {
         Value::Int(n) => n.to_string(),
         Value::Float(f) => float::repr(*f),
         Value::Str(s) => repr_str(s),
+        Value::Foreign(o) => o.repr.clone(),
         Value::List(l) => {
             let items: Vec<String> = l.iter().map(repr_value).collect();
             format!("[{}]", items.join(", "))

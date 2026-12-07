@@ -251,8 +251,8 @@ pub fn trigger_identity(t: &Value) -> Result<String> {
         set(&mut ident, "at", field("at")?);
         set(&mut ident, "days", field("days")?);
     }
-    let json = dumps(&Value::Dict(ident), &DumpOptions::sorted())
-        .map_err(|e| Error::crash("ValueError", e.to_string()))?;
+    let json =
+        dumps(&Value::Dict(ident), &DumpOptions::sorted()).map_err(|e| Error::from_dump(&e))?;
     let mut digest = crate::check::sha256_hex(json.as_bytes());
     digest.truncate(16);
     Ok(digest)

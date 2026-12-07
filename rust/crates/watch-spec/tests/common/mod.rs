@@ -163,9 +163,6 @@ pub fn spec_result(spec: &Spec) -> Result<Value, Error> {
 pub struct Tally {
     name: String,
     pub passed: usize,
-    /// Cases where Python's error is `tomllib`'s wording and Rust refuses the document with the `toml` crate's.
-    pub toml_wording: Vec<usize>,
-    wording_pairs: Vec<String>,
     failures: Vec<String>,
 }
 
@@ -174,8 +171,6 @@ impl Tally {
         Self {
             name: name.to_owned(),
             passed: 0,
-            toml_wording: Vec::new(),
-            wording_pairs: Vec::new(),
             failures: Vec::new(),
         }
     }
@@ -228,26 +223,6 @@ impl Tally {
                     format!("want error {want:?} but got output {}", clip(&show(&v))),
                 );
             }
-            (None, Some(want), Err(Error::Toml(m))) => {
-                if m == *want {
-                    // the same words (a byte order mark)
-                    self.passed += 1;
-                } else if case.error_type.is_none()
-                    && want.starts_with("watcher.toml: ")
-                    && m.starts_with("watcher.toml: ")
-                {
-                    self.toml_wording.push(case.index);
-                    self.wording_pairs.push(format!(
-                        "#{}: python {want:?}\n        rust   {m:?}",
-                        case.index
-                    ));
-                } else {
-                    self.fail(
-                        case,
-                        format!("want error {want:?} but got a TOML error {m:?}"),
-                    );
-                }
-            }
             (None, Some(want), Err(e)) => {
                 let same_type = e.error_type().map(str::to_owned) == case.error_type;
                 if same_type && e.message() == want {
@@ -272,19 +247,11 @@ impl Tally {
     /// Prints the count and fails the test if any case differs.
     pub fn finish(self, total: usize) {
         eprintln!(
-            "{}: {} of {total} cases match exactly; {} differ only in tomllib's wording of a TOML error; {} fail",
+            "{}: {} of {total} cases match exactly; {} fail",
             self.name,
             self.passed,
-            self.toml_wording.len(),
             self.failures.len()
         );
-        if !self.toml_wording.is_empty() {
-            eprintln!(
-                "{}: tomllib-worded cases:\n{}",
-                self.name,
-                self.wording_pairs.join("\n")
-            );
-        }
         assert!(
             self.failures.is_empty(),
             "{} cases fail in {}:\n{}",
@@ -297,7 +264,7 @@ impl Tally {
                 .collect::<Vec<_>>()
                 .join("\n")
         );
-        assert_eq!(self.passed + self.toml_wording.len(), total);
+        assert_eq!(self.passed, total);
     }
 }
 

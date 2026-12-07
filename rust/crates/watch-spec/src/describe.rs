@@ -42,8 +42,8 @@ pub fn c(v: &Value, limit: usize) -> Result<String> {
     let text = match v {
         Value::Str(s) => searchable(s).into_owned(),
         other => {
-            let dumped = dumps_py(other, &DumpOptions::no_ascii())
-                .map_err(|e| Error::crash("ValueError", e.to_string()))?;
+            let dumped =
+                dumps_py(other, &DumpOptions::no_ascii()).map_err(|e| Error::from_dump(&e))?;
             searchable(&dumped).into_owned()
         }
     };

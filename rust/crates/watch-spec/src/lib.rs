@@ -9,9 +9,9 @@
 //! * Python-internal crashes (a `KeyError` on a hand-built entry, a `TypeError` for a list where a text was
 //!   expected) are [`Error::Crash`] with Python's exception type and text; a refusal of the spec is
 //!   [`Error::Spec`] with Python's `SpecError` text.
-//! * TOML is read with the `toml` crate (TOML 1.0, as `tomllib`). Where the documents differ the crate's error
-//!   wording differs from `tomllib`'s: that is [`Error::Toml`], which a caller treats as "not valid TOML" only.
-//!   A TOML date or time becomes a one-key table (see [`toml_value::DATETIME_KEY`]); integers are 64 bit.
+//! * TOML is read with `pytoml`, a port of Python 3.12's `tomllib`: the same documents, error texts and
+//!   positions, exact integers. A TOML date, time or datetime is a [`pyjson::Value::Foreign`] (Python's
+//!   `datetime` object: no table, list, str or number; `json.dumps` of it is a `TypeError`).
 //! * Every regular expression goes through `pytext::PyRegex`, never `regex` directly.
 
 pub mod check;
@@ -27,7 +27,6 @@ pub mod retry;
 pub mod schema;
 pub mod step;
 pub mod template;
-pub mod toml_value;
 pub mod trigger;
 
 pub use check::{

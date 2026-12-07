@@ -48,7 +48,7 @@ pub fn lookup<'a>(ctx: &'a Value, path: &str) -> Result<Option<&'a Value>> {
 fn text_of_found(found: Option<&Value>) -> Result<PyStr> {
     match found {
         None => Ok(PyStr::new()),
-        Some(v) => as_text(v).map_err(|e| Error::crash("ValueError", e.to_string())),
+        Some(v) => as_text(v).map_err(|e| Error::from_dump(&e)),
     }
 }
 

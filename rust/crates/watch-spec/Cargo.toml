@@ -13,9 +13,8 @@ workspace = true
 indexmap = "2"
 pyjson = { path = "../pyjson" }
 pytext = { path = "../pytext" }
+pytoml = { path = "../pytoml" }
 sha2 = "0.10"
-# TOML 1.0, like Python 3.12's tomllib (toml 1.x speaks TOML 1.1, which accepts what tomllib refuses).
-toml = { version = "0.8", features = ["preserve_order"] }
 
 [dev-dependencies]
 base64 = "0.22"

@@ -7,7 +7,7 @@ mod common;
 use common::{Tally, entries_of, files_b64, files_of, load, spec_result};
 use pyjson::Value;
 use watch_spec::check::check_snapshot_entries;
-use watch_spec::py::{dict_of, get, has, obj, str_list};
+use watch_spec::py::{dict_of, get, obj, str_list};
 use watch_spec::{Error, Result, Spec, describe, grant_list, manifest, parse, risk, trigger_text};
 
 fn parse_input(input: &Value, b64: bool) -> Result<Spec> {
@@ -95,19 +95,6 @@ fn spec_starter() {
                 ]))
             })(),
         };
-        // A refused document is `{ok: false, error}` here; the TOML wording is compared like in the other file.
-        let want_ok = get(dict_of(c.output.unwrap()).unwrap(), "ok");
-        if matches!(want_ok, Value::Bool(false))
-            && matches!(&got, Ok(g) if !has(dict_of(g).unwrap(), "name"))
-            && let Ok(g) = &got
-            && get(dict_of(g).unwrap(), "error")
-                != get(dict_of(c.output.unwrap()).unwrap(), "error")
-            && let Value::Str(m) = get(dict_of(g).unwrap(), "error")
-            && m.to_string_lossy().starts_with("watcher.toml: ")
-        {
-            t.toml_wording.push(c.index);
-            continue;
-        }
         t.record(c, got);
     }
     t.finish(cases.len());
