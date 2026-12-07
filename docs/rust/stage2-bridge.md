@@ -308,8 +308,33 @@ The contract tests pin these; the Rust client reproduces Python's schedule exact
 | `send_file` | timeout 300 s, 1 attempt | none |
 | downloads | timeout 120 s, written to `<name>.part` then renamed | none |
 
-Offset handling is in the bot (saved before the update is handled: at-most-once), pinned by three tests in
-`test_bridge_telegram.py` (`:83`, `:96`, `:114`).
+**What a timeout means (httpx semantics, not a deadline).** `timeout=T` in httpx is per operation: `T` to connect,
+`T` for each write, `T` for each read. The Rust client reproduces that, not one deadline for the whole request: a
+POST may take `T` to connect, `T` for each chunk of the body to be taken by the socket (the body goes out in 64 KiB
+frames and hyper asks for the next when the previous is written), `T` from the last chunk to the first byte of
+the reply, and `T` for each chunk of the reply. So a 300 s upload that keeps moving is never cut off and one that
+stalls for 300 s is (tested against a throttled server). Long polling is the same rule with `T` = 65 s: the 50 s
+the server holds the request is inside the wait for the first byte. Two approximations, both harmless: hyper may
+poll a frame ahead of the socket by its write buffer (about 400 KiB), and the connect wait and the write waits share
+one clock that restarts at each chunk. A download's `T` is per chunk (idle) as before.
+
+**Offset handling** is in the channel (`TelegramChannel::run`, S16 19.6). It keeps the offset itself, `update_id + 1`
+(`bot.py:238`), and saves it to the `OffsetStore` **before** the update is handled (at-most-once), pinned by three
+tests in `test_bridge_telegram.py` (`:83`, `:96`, `:114`). An update that decodes to nothing (a channel post, a chat
+that is not ours) still advances it. Python's `update["update_id"]` and `store.set_offset` raise when they fail,
+which ends the poller and so the bridge (`main.py:253-257`); `run` does the same, returning an error, instead of
+carrying on without advancing (that would ask Telegram for the same updates again at once, a hot loop). The
+`getUpdates` reply is read as `json.loads` reads it (`pyjson`): a lone surrogate, `NaN`, `1e400` and integers of
+any size are accepted, as Python accepts them, so such an update never makes a whole batch "not JSON". The other
+Bot API replies (`getMe`, `sendMessage`, `getFile` ...) are read for the envelope with `pyjson` as well and then
+handed on as `serde_json` values: they hold ids, ASCII and text we sent ourselves, so none of those four can arise
+there (and where one did, it would become U+FFFD or `null` in a field nobody reads).
+
+**Differences from httpx, accepted and documented.** No `User-Agent`, `Accept` or `Accept-Encoding` header is sent
+(httpx sends `python-httpx/<version>`, `*/*` and `gzip, deflate`); the Bot API does not look at them and does not
+compress replies. Trust roots are the operating system's store when `SSL_CERT_FILE` is not set (httpx uses
+`certifi`'s bundle), so a root that one has and the other has not is a difference; `SSL_CERT_FILE` and
+`SSL_CERT_DIR` are honoured as in 6.2. Proxy variables are ignored (6.2).
 
 Timing is injectable. The client takes a `Clock` (sleep function) so unit tests check the schedule in virtual
 time (no slow tests), while the contract tests still check real time. Two schedules are therefore tested twice
@@ -330,6 +355,15 @@ assert the formatted error and the log capture contain neither (Python's `--chec
 hand-rolled body building (boundary, field parts, a file part with the original name), tested with the fake's
 parser. No multipart crate. The part order and field names are copied from `telegram.py` and pinned by the
 new attachment tests (section 9).
+
+Byte parity with httpx 0.28.1 in the part headers: `name` and `filename` go through `_format_form_param`
+(`"` becomes `%22`, `\` becomes `\\`, and the control characters U+0000 to U+001F except ESC become `%XX`, upper
+case); a file part has `Content-Type` from Python's `mimetypes.guess_type(filename)`, else
+`application/octet-stream`. The guess is reproduced from Python 3.12.3's built-in table plus the files of
+`mimetypes.knownfiles` read at run time in Python's order (`/etc/mime.types` first), so **the server's
+`/etc/mime.types` decides**, as it does for the Python bridge: `.md` is `text/markdown` where that file says so and
+`application/octet-stream` where it does not. The tests carry values taken from Python on the WSL host and are
+skipped where `/etc/mime.types` is missing.
 
 ## 7. Decisions 7 and 8 (watchers): the Rust `watch-spec`, the engine, and what parity needs
 
@@ -1103,7 +1137,7 @@ Telegram appears in two roles; they stay apart.
 
 | Case | Side | Why |
 |---|---|---|
-| `tg_reader` (voice transcript, `bot.py:928-944`, `tg_request`) | tool | owner's account. Reached only through `Channel::transcript` (19.4): `TelegramChannel` is given the tg-reader client at construction. Bot logic sees `Option<String>` |
+| `tg_reader` (voice transcript, `bot.py:928-944`, `tg_request`) | tool | the owner's own Telegram account, so tool territory. **Transcription belongs to bot logic** (2d), which calls the tg-reader client and builds the prompt lines; the channel is not given the client and has no `transcript` method. The channel supplies only a `TranscriptCtx` on each voice or video message's `Attachment` (peer, date, duration, kind; peer is the bot's own id in a private chat, else the chat id, `bot.py:932`) |
 | `ops_telegram`, the daemon's telegram store, `telegram.read/send/edit/delete/mark_read` (`watch_spec.py:105-108`) | tool | run in the daemon as the owner's account; the bridge never executes them. They stay in `watch-spec` as vocabulary |
 | `telegram.new` trigger, `kind = "telegram"` v1 watchers, `peer_id` | tool | read through tg-reader |
 | watcher `notify` step (`watch_spec.py:700-714`: keys `template`/`text`/`format`, **no target**) | channel | the engine sends it with `_send_text(owner_chat_id, thread, ...)` (`engine.py:145-175`): "message the owner" via the bot, not "write to a Telegram chat" |
@@ -1184,7 +1218,7 @@ Interaction:
 | edit of Ampi's message keeping entities; `edit_date` tamper check | `approvals.py:280, 371-374`, `permissions.py:310`, `tgui.py:96`, `info_ui.py:100` | neutral edit, TG entities | `edit` + `FormatToken`; `ButtonPress.edited` |
 | attachments: photo (largest, `photo[-1]`), document, voice, audio, video, video note, animation | `bot.py:889-926` | neutral | decode (19.3) |
 | location and contact lines (Python `str()` of float, int or `None`) | `bot.py:871-877` | TG fields | decode builds the lines; needs `pyjson` repr |
-| voice transcript | `bot.py:928-944` | TG feature, tool | `Channel::transcript` |
+| voice transcript | `bot.py:928-944` | TG feature, tool | bot logic asks tg-reader (2d); decode supplies `Attachment::transcript: Option<TranscriptCtx>` |
 | dashboard link deleted after 300 s | `info_ui.py:58-78` | neutral | `delete` |
 | `is_from_offline`, `date` for device-quiet | `bot.py:262-303` | TG fields | `Message.deferred`, `sent_at` |
 | dashboard-key scrub of message updates | `bot.py:337-338` | neutral security rule | decode (19.3) |
@@ -1202,8 +1236,8 @@ with `send_choices`, `edit` and `answer_press` and needs nothing else.
 
 | Crate | Holds |
 |---|---|
-| `channel` | neutral types, `Channel` and `Inbox` traits, `ChannelError`, helpers (`fit`, `utf16_len`, `fallback_main`), `channel::testing`: `FakeChannel` and the conformance suite. No network, no Telegram. Depends on std, serde, serde_json |
-| `channel-telegram` | `api` (old `tg-api`), `text` (old `tg-text`), `decode` (update JSON to `Inbound`, scrub, entities, forward and attachment notes), `encode` (`Content` to API calls, HTML-400 fallback, cards), `ids` (the column conversion, 19.7), `TelegramChannel: Channel`, `tool_exposure()`. Depends on `channel`, hyper stack (6.1, 6.2 unchanged) and `pyjson` (float and int `str()` for the location and contact lines) |
+| `channel` | neutral types, `Channel` and `Inbox` traits, `ChannelError`, helpers (`fit`, `utf16_len`, `fallback_main`), the `ColumnCodec` trait, and `channel::testing`: `FakeChannel` and the conformance suite (behind the `testing` cargo feature, enabled by dev-dependencies, so it is not compiled into the bridge). No network, no Telegram. Depends on `tokio` (sync, time) and `log` |
+| `channel-telegram` | `api` (old `tg-api`), `text` (old `tg-text`), `decode` (update JSON to `Inbound`, scrub, entities, forward and attachment notes), `encode` (`Content` to API calls, HTML-400 fallback, cards), `ids` (`TelegramColumns: ColumnCodec`, 19.7), `TelegramChannel: Channel`, `tool_exposure()`; `api::testing` (`ScriptedHttp`) behind the `testing` feature. Depends on `channel`, hyper stack (6.1, 6.2 unchanged), `pyjson` (the `getUpdates` reply read as `json.loads` reads it, and float and int `str()` for the location and contact lines) and `pytext` |
 | `ampi-bridge` | bot logic against `dyn Channel`; names `channel_telegram` only in `main.rs` wiring |
 
 Both new crates are Ampi-only. Types (in `channel`), only what Python reads:
@@ -1238,8 +1272,11 @@ Quote {                             one reply_to_message
   is_thread_root: bool,             forum_topic_created OR (is_topic_message AND id == thread) (bot.py:416-417)
 }
 Forward { note: String, origin: User{own_bot: bool} | Anonymous | Unknown }
-Attachment { kind, name, size: Option<u64>, duration: Option<u32>, handle: opaque }   in Python's field order
-Moved { from: ConvKey, to: ConvKey, from_owner: bool, sent_at: Option<i64> }          the filters see it too
+Attachment { kind, name, size: Option<u64>, duration: Option<u32>, handle: opaque,
+             transcript: Option<TranscriptCtx> }                  in Python's field order; Some only for voice and video notes
+TranscriptCtx { peer: Option<i64>, date: Option<i64>, duration: u32, kind }   what `_transcript` asks (bot.py:928-933); asking is bot logic's
+Moved { from: ConvKey, to: ConvKey, from_owner: bool, sent_at: Option<i64>,
+        deferred: bool, note_to: ConvKey }                                    the filters see it too (a held note goes to note_to)
 ButtonPress { id: PressId, from_owner: bool, conv_kind, choice: ChoiceId,
               on: Option<MessageRef>, shown: Option<Shown>, edited: bool }              (cq.message may be absent)
 Shown { text: String, token: FormatToken }       FormatToken is opaque (TG: bold and blockquote entities)
@@ -1281,19 +1318,26 @@ trait Channel: Send + Sync {
   fn owner_conversation(&self) -> ConvKey;            config.py:93
   fn reaction_set(&self) -> Option<&ReactionSet>;     None = no reactions (today's hasattr test)
   fn run<'a>(&'a self, inbox: Arc<dyn Inbox>, stop: Cancel) -> Fut<'a, Result<(), ChannelError>>;
-  // sending
-  fn send_chunked<'a>(&'a self, to: &'a ConvKey, c: Content, topic: Fallback) -> Fut<'a, Result<Vec<Sent>, SendFailed>>;
+         // Err when it could not connect, and when the poll cursor cannot be kept (an update with no id, a store that
+         // refuses the save): Python's poller dies of those too. A failed poll is waited out (5 s), never returned.
+  // sending (no topic-fallback parameter: the fallback to the main conversation is the helper `fallback_main`, below)
+  fn send_chunked<'a>(&'a self, to: &'a ConvKey, c: Content) -> Fut<'a, Result<Vec<Sent>, SendFailed>>;
   fn send_exact<'a>(&'a self, to: &'a ConvKey, text: &'a str) -> Fut<'a, Result<Sent, ChannelError>>;
   fn send_choices<'a>(&'a self, to: &'a ConvKey, c: Content, rows: &'a [Vec<Choice>]) -> Fut<'a, Result<Sent, ChannelError>>;
   fn edit<'a>(&'a self, at: &'a MessageRef, text: &'a str, keep: Option<&'a FormatToken>) -> Fut<'a, Result<(), ChannelError>>;
   fn delete / answer_press / typing / react / send_file(.., as_photo: bool) / new_thread(chat, title)
   fn fetch<'a>(&'a self, a: &'a Attachment, dest: &'a Path) -> Fut<'a, Result<(), ChannelError>>;
-  fn transcript<'a>(&'a self, at: &'a TranscriptCtx, a: &'a Attachment) -> Fut<'a, Option<String>>;
+  // no `transcript`: tg-reader is the owner's own account, tool territory (19.1). Bot logic asks it, from the
+  // `TranscriptCtx` that decode puts on a voice or video message's `Attachment`.
 }
-trait Inbox: Send + Sync { fn on_event<'a>(&'a self, ev: Inbound) -> Fut<'a, ()>; }
+trait Inbox: Send + Sync {
+  fn on_event<'a>(&'a self, ev: Inbound) -> Fut<'a, ()>;
+  fn commands(&self) -> Vec<BotCommand>;                      COMMANDS (bot.py:60-76), announced by `run` after getMe
+}
 struct SendFailed { sent: Vec<Sent>, error: ChannelError }    the chunks that DID go out (A2)
-struct TranscriptCtx { conv: ConvKey, kind, sent_at: Option<i64> }   peer = bot id if private else chat (bot.py:932)
 ```
+(`Inbox::commands` is an addition to what this section first said: the list has to come to the channel from bot logic
+somewhere, and the inbox is bot logic's side. `Channel::transcript` was in the first version and is gone, 19.1.)
 
 Boxed futures, not `async fn` in the trait and no `async-trait` (rule 8), so `Arc<dyn Channel>` works. Every
 method is required: there are no capability flags and no `Unsupported`. `FakeChannel` implements all of them; a
@@ -1321,8 +1365,10 @@ future channel that lacks one returns an error and the gap is listed in 19.9.
 "the content or the target was not accepted", and that includes a deleted topic** (Telegram says 400 for both); a
 channel must map "target gone" to `Refused` so the topic fallbacks work. The token never appears (6.4).
 
-**Fallbacks to the main conversation, three call shapes, one helper.** `channel::fallback_main(thread, f)` runs
-`f(thread)` and on `Refused` runs `f(main)` once. The three uses differ and stay different: the engine's
+**Fallbacks to the main conversation, three call shapes, one helper.** `channel::fallback_main(key, f)` (an async
+function in `channel`; it replaces the `Fallback` argument the first sketch put on `send_chunked`) runs `f(key)` and,
+on `Refused` when `key` is not already the main conversation, runs `f(key.main_of())` once. The three uses differ and
+stay different: the engine's
 `send_chunked` (`engine.py:158-166`, with `links`/`social` kept); notices' `send_exact` with the rule "only if a
 thread was given" (`approvals.py:181-187`); approval and permission `send_choices`, where the card's own HTML-400
 fallback sits **inside each attempt** (`approvals.py:238-261`, `permissions.py:288-298`). The restart message goes
@@ -1363,7 +1409,9 @@ channel, and a profile whose approvals channel is missing behaves as one with no
   `_already_running` and `_typed_on_ampis_phone` (network calls, up to 3 s for `device.quiet`) before it spawns the
   handler (`bot.py:240-247`). Those filters therefore live in the bot's `on_event`, on the poll task, and see
   every `Inbound` variant (a group upgrade is held too, B2; the note goes to `note_to`, the raw thread). The
-  channel saves the offset before `on_event`. Back-pressure: the next `getUpdates` waits for `on_event`. A bounded
+  channel keeps the offset itself (`update_id + 1`, also for an update that decodes to nothing) and saves it before
+  `on_event`; an update without an `update_id` or a store that refuses the save ends `run` with an error, as the same
+  failures end Python's poller (6.3). Back-pressure: the next `getUpdates` waits for `on_event`. A bounded
   channel would move the filters to another task and change ordering; not done.
 - Per-conversation order is the bot's locks and timers, unchanged.
 - Supervision (S10): `run` is one of the supervised tasks `poll-<profile>`; if it ends the bridge stops
@@ -1375,7 +1423,7 @@ channel, and a profile whose approvals channel is missing behaves as one with no
 **Stage 2 keeps the Python schema.** `ConvKey` and `MessageId` are opaque in the neutral layer; Telegram's
 channel holds `i64`s. The store reads and writes today's columns and settings keys through an explicit per-channel
 conversion, `channel-telegram::ids` (`to_columns(&ConvKey) -> (chat, thread)`, `from_columns`, `thread_label`),
-reached through a small `ColumnCodec` trait the store is given. The same conversion builds the daemon's `scope`
+reached through a small `ColumnCodec` trait (in `channel`; `TelegramColumns` implements it) the store is given. The same conversion builds the daemon's `scope`
 strings and the chat-log directory names (`chatlog.py:19-27`), which Python derives from the integers. The poll
 cursor is `offsets.next_update_id`, saved before the update is handled, through an `OffsetStore` the channel is
 given (the channel crate does not depend on rusqlite). Watcher pseudo-topics (negative threads) are not ported
