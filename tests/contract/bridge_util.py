@@ -248,15 +248,52 @@ def golden_args(scenario: str) -> dict:
     raise AssertionError(f"no golden case {scenario!r} in {GOLDEN_ARGS}")
 
 
+PYTHON_MCP_ARGS = {"ampi": ["-I", "-m", "assistant_bridge.permission_mcp"], "social": ["-I", "-m", "assistant_bridge.social_mcp"]}
+RUST_PERMISSION_MCP = "permission-mcp"  # the installed binary's name (docs/rust/stage2-bridge.md S8: /usr/local/lib/ampi-bridge/permission-mcp)
+PERMISSION_MCP_ENV = "AMPI_CT_PERMISSION_MCP"  # a path to the Rust binary: what the bridge under test writes as the `ampi` command
+
+
+def normalize_mcp_server(name: str, server: dict) -> str:
+    """Normalises one server of an observed --mcp-config in place, strictly, and returns which form it was: "python" or "rust".
+
+    The golden file (bridge_claude_args.json) holds the Python form: command "<python>", args `-I -m assistant_bridge.<module>`.
+    Accepted, and nothing else:
+      - python: an absolute interpreter path (last component starts with `python`) and exactly the args of PYTHON_MCP_ARGS[name] (any server);
+      - rust (only the permission server "ampi"): an absolute path to the `permission-mcp` binary (the path in
+        $AMPI_CT_PERMISSION_MCP when that is set, else any absolute path whose last component is `permission-mcp`) and `args == []`.
+    The Rust form is then written in the golden's form (command "<python>", the Python args), so that one golden serves both: the
+    env part of the config is compared as it is, with the same normalisation either way. A social server is always the Python one
+    (social stays Python: S7 option B)."""
+    command, args = server["command"], server["args"]
+    assert isinstance(command, str) and command.startswith("/"), f"MCP server {name}: command is not an absolute path: {command!r}"
+    if args == PYTHON_MCP_ARGS[name]:
+        assert command.rsplit("/", 1)[-1].startswith("python"), f"MCP server {name}: the interpreter is not a python: {command!r}"
+        form = "python"
+    else:
+        pinned = os.environ.get(PERMISSION_MCP_ENV)
+        assert name == "ampi" and args == [], f"MCP server {name}: neither the Python form nor the Rust form: {command!r} {args!r}"
+        assert command == pinned if pinned else command.rsplit("/", 1)[-1] == RUST_PERMISSION_MCP, \
+            f"MCP server {name}: the Rust command is not {pinned or RUST_PERMISSION_MCP!r}: {command!r}"
+        form = "rust"
+    server["command"], server["args"] = "<python>", list(PYTHON_MCP_ARGS[name])
+    return form
+
+
+def mcp_command_form(argv: list[str]) -> str:
+    """"python" or "rust": the form of the permission server's command in a claude argv (asserts it is one of the two)."""
+    config = json.loads(value_after(argv, "--mcp-config"))
+    return normalize_mcp_server("ampi", config["mcpServers"]["ampi"])
+
+
 def observed_args(ct: ContractEnv, argv: list[str]) -> dict:
-    """What a claude argv carries of the golden case, normalised the way the golden file says: the MCP server's interpreter
-    becomes "<python>", the runtime folder "<runtime>", the run token (32 hex digits, random) "<run-token>"."""
+    """What a claude argv carries of the golden case, normalised the way the golden file says: the MCP server's command becomes
+    "<python>" (normalize_mcp_server: the Python form or, for the permission server, the Rust binary), the runtime folder
+    "<runtime>", the run token (32 hex digits, random) "<run-token>"."""
     mcp = tool = None
     if "--mcp-config" in argv:
         mcp = json.loads(value_after(argv, "--mcp-config"))
-        for server in mcp["mcpServers"].values():
-            assert isinstance(server["command"], str)
-            server["command"] = "<python>"
+        for name, server in mcp["mcpServers"].items():
+            normalize_mcp_server(name, server)
             env = server.get("env", {})
             if "AMPI_RUN" in env:
                 assert re.fullmatch(r"[0-9a-f]{32}", env["AMPI_RUN"]), env["AMPI_RUN"]
