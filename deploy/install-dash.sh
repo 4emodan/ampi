@@ -227,7 +227,12 @@ if [[ -n $RUST_BIN ]]; then
 fi
 
 echo "==> Check"
-curl -sS -o /dev/null -w '    page: %{http_code}\n' "https://$HOST/ampi/"
-curl -sS -o /dev/null -w '    without signing in: %{http_code}\n' -H 'X-Ampi-Hub: web' "https://$HOST/ampi/api/overview"
+if [[ -f $DROPIN ]]; then  # the Rust binary has no /api/: its pages are answered signed out (401) without a cookie
+  curl -sS -o /dev/null -w '    sign-in page (no key, so refused): %{http_code}\n' "https://$HOST/ampi/login"
+  curl -sS -o /dev/null -w '    without signing in: %{http_code}\n' "https://$HOST/ampi/"
+else
+  curl -sS -o /dev/null -w '    page: %{http_code}\n' "https://$HOST/ampi/"
+  curl -sS -o /dev/null -w '    without signing in: %{http_code}\n' -H 'X-Ampi-Hub: web' "https://$HOST/ampi/api/overview"
+fi
 curl -sS -o /dev/null -w '    anything else: %{http_code}\n' "https://$HOST/"
 echo "Done. Send /dashboard to Ampi."
