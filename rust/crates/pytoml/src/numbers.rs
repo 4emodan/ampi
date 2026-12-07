@@ -134,7 +134,7 @@ pub(crate) fn parse_int(text: &str) -> Result<PyInt, LoadError> {
         }
         digits
     } else {
-        power_of_two_to_decimal(&digits, radix)
+        crate::bignum::power_of_two_to_decimal(&digits, radix)
     };
     let signed = if negative && decimal != "0" {
         format!("-{decimal}")
@@ -145,50 +145,4 @@ pub(crate) fn parse_int(text: &str) -> Result<PyInt, LoadError> {
         error_type: "ValueError",
         message: format!("invalid literal for int() with base 0: {text:?}"),
     })
-}
-
-/// The decimal digits of the integer written with `radix` 2, 8 or 16 digits (no underscores): the bits go into
-/// 32-bit limbs, which are divided by 10^9 until nothing is left.
-fn power_of_two_to_decimal(digits: &str, radix: u32) -> String {
-    let bits_per_digit = radix.trailing_zeros() as usize;
-    let mut limbs: Vec<u32> = Vec::new();
-    for (i, c) in digits.chars().rev().enumerate() {
-        let d = c.to_digit(radix).unwrap_or(0);
-        let bit = i * bits_per_digit;
-        let (word, shift) = (bit / 32, bit % 32);
-        if limbs.len() <= word + 1 {
-            limbs.resize(word + 2, 0);
-        }
-        let wide = u64::from(d) << shift;
-        limbs[word] |= (wide & 0xFFFF_FFFF) as u32;
-        limbs[word + 1] |= (wide >> 32) as u32;
-    }
-    while limbs.last() == Some(&0) {
-        limbs.pop();
-    }
-    if limbs.is_empty() {
-        return "0".to_owned();
-    }
-    let mut chunks: Vec<u32> = Vec::new();
-    while !limbs.is_empty() {
-        let mut rem: u64 = 0;
-        for limb in limbs.iter_mut().rev() {
-            let cur = (rem << 32) | u64::from(*limb);
-            *limb = (cur / 1_000_000_000) as u32;
-            rem = cur % 1_000_000_000;
-        }
-        chunks.push(rem as u32);
-        while limbs.last() == Some(&0) {
-            limbs.pop();
-        }
-    }
-    let mut out = String::new();
-    for (i, chunk) in chunks.iter().rev().enumerate() {
-        if i == 0 {
-            out.push_str(&chunk.to_string());
-        } else {
-            out.push_str(&format!("{chunk:09}"));
-        }
-    }
-    out
 }

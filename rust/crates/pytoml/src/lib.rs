@@ -20,11 +20,12 @@
 //! `tomllib` is recursive, and a document nested deeper than Python's recursion limit ends in a
 //! `RecursionError`, which is [`LoadError::Python`] here; the parser counts the Python frames each construct
 //! takes (`RECURSION_LIMIT`, 1000 frames), so the same documents fail and the Rust stack stays small. Input is linear
-//! except where `tomllib` itself is not (a long `0x` literal is converted to decimal digits, quadratic in
-//! its length, about a second for 256 KB).
+//! except for `0x`/`0o`/`0b` literals, which are converted to decimal digits with Karatsuba multiplication
+//! (subquadratic, tens of milliseconds for 256 KB in release).
 //!
 //! `parse_float` is not offered: the default (`float`) is the only one Ampi uses.
 
+mod bignum;
 mod datetime;
 mod error;
 mod flags;

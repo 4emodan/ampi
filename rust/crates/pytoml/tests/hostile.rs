@@ -110,3 +110,22 @@ fn a_long_hex_literal_converts_in_reasonable_time() {
         assert!(n.digits().len() > 240_000);
     });
 }
+
+/// Quadratic conversion took 1.9-3.3 s for these; the Karatsuba one takes tens of ms. Release only, generous limit.
+#[cfg(not(debug_assertions))]
+#[test]
+fn radix_literals_of_256_kb_convert_fast() {
+    on_small_stack(|| {
+        for prefix in ["0x", "0o", "0b"] {
+            let len = if prefix == "0b" { 128_000 } else { 256_000 };
+            let digit = if prefix == "0b" { "1" } else { "7" };
+            let start = Instant::now();
+            loads(&format!("x = {prefix}{}", digit.repeat(len))).unwrap();
+            assert!(
+                start.elapsed() < Duration::from_millis(1000),
+                "{prefix}: {:?}",
+                start.elapsed()
+            );
+        }
+    });
+}
