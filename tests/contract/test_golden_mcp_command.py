@@ -21,6 +21,12 @@ RUST = "/usr/local/lib/ampi-bridge/permission-mcp"
 CT = SimpleNamespace(runtime_dir=Path(RUNTIME), root=Path("/r"))
 
 
+@pytest.fixture(autouse=True)
+def _no_binary_under_test(monkeypatch):
+    """These cases check the normaliser on hand-written commands, so the binary a run is told to test must not leak in."""
+    monkeypatch.delenv(PERMISSION_MCP_ENV, raising=False)
+
+
 def argv_with(command: str, args: list[str], name: str = "ampi") -> list[str]:
     env = {"AMPI_PERMISSION_SOCKET": f"{RUNTIME}/permission-main.sock", "AMPI_RUN": TOKEN}
     config = {"mcpServers": {name: {"command": command, "args": args, "env": env}}}
