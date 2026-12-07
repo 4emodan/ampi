@@ -1,0 +1,13 @@
+[package]
+name = "pyjson"
+description = "Python 3.12.3's json module for Ampi's Rust port: json.loads and json.dumps with exact big ints, float repr and str.format 'g'."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+indexmap = "2"
