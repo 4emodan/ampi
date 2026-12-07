@@ -299,7 +299,8 @@ impl Parser {
                 if !hi.is_empty() {
                     let m = parse_count(&hi, here)?;
                     if m < min {
-                        return Err(syntax("min repeat greater than max repeat", here));
+                        // `source.tell() - here`: the position after the `{`
+                        return Err(syntax("min repeat greater than max repeat", here + 1));
                     }
                     max = Some(m);
                 }
@@ -370,7 +371,11 @@ impl Parser {
                         let Some(c) = self.bump() else {
                             return Err(syntax("unexpected end of pattern", self.pos));
                         };
-                        return Err(syntax(format!("unknown extension ?P{c}"), self.pos));
+                        // `source.error(msg, len(char) + 2)`: the position of the `?`
+                        return Err(syntax(
+                            format!("unknown extension ?P{c}"),
+                            self.pos.saturating_sub(3),
+                        ));
                     }
                 }
                 ':' => capture = false,
@@ -395,7 +400,13 @@ impl Parser {
                 c if "aiLmsux-".contains(c) => {
                     return self.parse_inline_flags(c, first, start);
                 }
-                c => return Err(syntax(format!("unknown extension ?{c}"), self.pos)),
+                c => {
+                    // `source.error(msg, len(char) + 1)`: the position of the `?`
+                    return Err(syntax(
+                        format!("unknown extension ?{c}"),
+                        self.pos.saturating_sub(2),
+                    ));
+                }
             }
         }
         let index = if capture {
@@ -443,7 +454,10 @@ impl Parser {
                 return Err(syntax("unexpected end of pattern", self.pos));
             };
             if c != '=' && c != '!' {
-                return Err(syntax(format!("unknown extension ?<{c}"), self.pos));
+                return Err(syntax(
+                    format!("unknown extension ?<{c}"),
+                    self.pos.saturating_sub(3),
+                ));
             }
             kind = c;
             behind = true;
@@ -461,7 +475,11 @@ impl Parser {
         if behind {
             let (lo, hi) = self.width(&inner, start)?;
             if lo != hi {
-                return Err(syntax("look-behind requires fixed-width pattern", start));
+                // Python raises it with `error(msg)`, without a position
+                return Err(PyReError::new(
+                    ErrorKind::Syntax,
+                    "look-behind requires fixed-width pattern",
+                ));
             }
         }
         Ok(Node::Look {
@@ -710,6 +728,7 @@ impl Parser {
             if this == ']' && !items.is_empty() {
                 break;
             }
+            let this_start = self.pos - 1;
             let code1 = if this == '\\' {
                 self.set_escape()?
             } else {
@@ -724,19 +743,26 @@ impl Parser {
                     items.push(ClassItem::Lit(u32::from('-')));
                     break;
                 }
+                let that_start = self.pos - 1;
                 let code2 = if that == '\\' {
                     self.set_escape()?
                 } else {
                     SetAtom::Lit(u32::from(that))
                 };
+                // `bad character range %s-%s`, the two tokens as written; at the first one
+                let bad_range = |p: &Self| {
+                    let first: String = p.src[this_start..that_start - 1].iter().collect();
+                    let second: String = p.src[that_start..p.pos].iter().collect();
+                    syntax(format!("bad character range {first}-{second}"), this_start)
+                };
                 match (code1, code2) {
                     (SetAtom::Lit(lo), SetAtom::Lit(hi)) => {
                         if hi < lo {
-                            return Err(syntax("bad character range", here));
+                            return Err(bad_range(self));
                         }
                         items.push(ClassItem::Range(lo, hi));
                     }
-                    _ => return Err(syntax("bad character range", here)),
+                    _ => return Err(bad_range(self)),
                 }
             } else {
                 items.push(code1.into_item());
@@ -821,6 +847,30 @@ fn simple_escape(c: char) -> Option<u32> {
     }
 }
 
+/// `repr(name)` of an ASCII str.
+fn ascii_repr(s: &str) -> String {
+    let quote = if s.contains('\'') && !s.contains('"') { '"' } else { '\'' };
+    let mut out = String::from(quote);
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c == quote => {
+                out.push('\\');
+                out.push(c);
+            }
+            c if (c as u32) < 0x20 || c as u32 == 0x7f => {
+                out.push_str(&format!("\\x{:02x}", c as u32));
+            }
+            c => out.push(c),
+        }
+    }
+    out.push(quote);
+    out
+}
+
 fn parse_count(digits: &str, at: usize) -> Result<u64, PyReError> {
     match digits.parse::<u64>() {
         Ok(v) if v < MAXREPEAT => Ok(v),
@@ -840,7 +890,9 @@ fn check_identifier(name: &str, at: usize) -> Result<(), PyReError> {
         return Ok(());
     }
     if name.is_ascii() {
-        Err(syntax(format!("bad character in group name {name:?}"), at))
+        // `source.error(msg, len(name) + 1)`: where the name starts; `%r` of the name
+        let start = at.saturating_sub(name.chars().count() + 1);
+        Err(syntax(format!("bad character in group name {}", ascii_repr(name)), start))
     } else {
         Err(unsupported("non-ASCII group names are not translated", at))
     }
