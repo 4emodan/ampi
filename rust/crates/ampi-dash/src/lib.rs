@@ -11,4 +11,6 @@ pub mod view;
 #[cfg(target_os = "linux")]
 pub mod app;
 #[cfg(target_os = "linux")]
+pub mod rpc;
+#[cfg(target_os = "linux")]
 pub mod server;

@@ -7,6 +7,37 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+/// The most items a list in a reply may have. The log's page is 60 rows; a list of an ops adapter, a
+/// topic list, a grant list are tens to a few hundred. Past it the reply is refused as unreadable, so a
+/// reply of many tiny objects cannot become many large structs (P18, the README's memory numbers).
+pub const MAX_LIST: usize = 1000;
+
+fn list<'de, D, T>(d: D) -> Result<Vec<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    struct Capped<T>(std::marker::PhantomData<T>);
+    impl<'de, T: Deserialize<'de>> serde::de::Visitor<'de> for Capped<T> {
+        type Value = Vec<T>;
+
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            write!(f, "a list of at most {MAX_LIST} items")
+        }
+
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Vec<T>, A::Error> {
+            let mut out = Vec::new();
+            while let Some(item) = seq.next_element()? {
+                if out.len() == MAX_LIST {
+                    return Err(serde::de::Error::custom("a list is too long"));
+                }
+                out.push(item);
+            }
+            Ok(out)
+        }
+    }
+    d.deserialize_seq(Capped(std::marker::PhantomData))
+}
 /// A JSON scalar (a route value, a limit, a revoke key part).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
@@ -63,17 +94,21 @@ pub struct Action {
     pub label: String,
     pub args_summary: String,
     pub result: String,
+    #[serde(deserialize_with = "list")]
     pub detail: Vec<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct Home {
+    #[serde(deserialize_with = "list")]
     pub pending: Vec<Pending>,
     pub stopped: bool,
     pub changes: String,
+    #[serde(deserialize_with = "list")]
     pub watchers: Vec<HomeWatcher>,
     pub today: BTreeMap<String, i64>,
+    #[serde(deserialize_with = "list")]
     pub recent: Vec<Action>,
 }
 
@@ -106,14 +141,18 @@ pub struct Watcher {
     pub limits: Limits,
     pub description: String,
     pub actions_today: i64,
+    #[serde(deserialize_with = "list")]
     pub triggers: Vec<String>,
+    #[serde(deserialize_with = "list")]
     pub tools: Vec<String>,
+    #[serde(deserialize_with = "list")]
     pub grants: Vec<Grant>,
 }
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct Watchers {
+    #[serde(deserialize_with = "list")]
     pub watchers: Vec<Watcher>,
 }
 
@@ -128,7 +167,9 @@ pub struct Topic {
     pub seen: Option<f64>,
     pub set: i64,
     pub changes: String,
+    #[serde(deserialize_with = "list")]
     pub off: Vec<String>,
+    #[serde(deserialize_with = "list")]
     pub watchers: Vec<String>,
     pub private: bool,
     pub waiting: BTreeMap<String, String>,
@@ -137,6 +178,7 @@ pub struct Topic {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct Topics {
+    #[serde(deserialize_with = "list")]
     pub topics: Vec<Topic>,
 }
 
@@ -144,6 +186,7 @@ pub struct Topics {
 #[serde(default)]
 pub struct GivenRow {
     pub kind: String,
+    #[serde(deserialize_with = "list")]
     pub key: Vec<Scalar>,
     pub what: String,
     pub until: Option<f64>,
@@ -152,6 +195,7 @@ pub struct GivenRow {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct Given {
+    #[serde(deserialize_with = "list")]
     pub given: Vec<GivenRow>,
 }
 
@@ -173,9 +217,11 @@ pub struct PhoneApp {
 pub struct Phone {
     pub configured: bool,
     pub default: String,
+    #[serde(deserialize_with = "list")]
     pub apps: Vec<PhoneApp>,
     pub waiting: BTreeMap<String, String>,
     pub confirm_on_phone: bool,
+    #[serde(deserialize_with = "list")]
     pub guard: Vec<String>,
     pub known: bool,
 }
@@ -184,6 +230,7 @@ pub struct Phone {
 #[serde(default)]
 pub struct Section {
     pub title: String,
+    #[serde(deserialize_with = "list")]
     pub rows: Vec<OverviewRow>,
 }
 
@@ -199,6 +246,7 @@ pub struct OverviewRow {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct Overview {
+    #[serde(deserialize_with = "list")]
     pub sections: Vec<Section>,
 }
 
@@ -207,6 +255,7 @@ pub struct Overview {
 pub struct AbilityOp {
     pub op: String,
     pub mode: String,
+    #[serde(deserialize_with = "list")]
     pub modes: Vec<String>,
     pub write: bool,
     pub now: Option<String>,
@@ -220,8 +269,11 @@ pub struct Adapter {
     pub adapter: String,
     pub name: String,
     pub mode: String,
+    #[serde(deserialize_with = "list")]
     pub modes: Vec<String>,
+    #[serde(deserialize_with = "list")]
     pub ops: Vec<AbilityOp>,
+    #[serde(deserialize_with = "list")]
     pub never: Vec<String>,
 }
 
@@ -230,6 +282,7 @@ pub struct Adapter {
 pub struct Abilities {
     pub scope: String,
     pub changes: String,
+    #[serde(deserialize_with = "list")]
     pub adapters: Vec<Adapter>,
     pub waiting: BTreeMap<String, String>,
 }
@@ -258,8 +311,11 @@ pub struct Change {
 #[serde(default)]
 pub struct Activity {
     #[serde(rename = "watchers")]
+    #[serde(deserialize_with = "list")]
     pub actions: Vec<Action>,
+    #[serde(deserialize_with = "list")]
     pub chat: Vec<Asked>,
+    #[serde(deserialize_with = "list")]
     pub changes: Vec<Change>,
 }
 

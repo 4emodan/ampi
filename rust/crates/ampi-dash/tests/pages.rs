@@ -418,3 +418,93 @@ async fn done_notices_are_fixed_sentences() {
     let r = site.get("/topics?done=stale").await;
     assert!(text_of(&r.doc()).contains("open too long"));
 }
+
+#[tokio::test]
+async fn a_hostile_topic_scope_stays_text_everywhere() {
+    let nasty = "topic:p/private/1\"><script>alert(1)</script>&x#y?z javascript:1";
+    let base = daemon("t", "watcher:p/w1");
+    let site = Site::new(move |req| match req["cmd"].as_str().unwrap_or("") {
+        "hub.topics" => ok(
+            json!({"topics": [{"scope": nasty, "title": nasty, "where": nasty,
+            "role": nasty, "seen": null, "set": 0, "changes": "default", "off": [nasty],
+            "watchers": [], "private": true, "waiting": {"role": nasty}}]}),
+        ),
+        "hub.role" | "hub.forget" | "hub.deliver" => err(nasty),
+        _ => base(req),
+    });
+    let encoded = serde_urlencoded::to_string([("scope", nasty)]).unwrap();
+    for path in [
+        "/topics".to_string(),
+        "/flows".to_string(),
+        "/adapters".to_string(),
+        format!("/adapters?{encoded}"),
+    ] {
+        let r = site.get(&path).await;
+        assert_eq!(r.status, StatusCode::OK, "{path}");
+        assert_clean(&path, &r);
+        assert_headers(&path, &r);
+        walk(&path, &r);
+    }
+    let r = site.get("/topics").await;
+    assert!(text_of(&r.doc()).contains("<script>alert(1)</script>"));
+    // The scope in a hidden field comes back to the daemon as it was.
+    site.fake.clear();
+    let asked = site.get(&format!("/adapters?{encoded}")).await;
+    assert_eq!(site.fake.requests()[0]["scope"], nasty);
+    assert!(
+        asked
+            .doc()
+            .select(&sel("form[action='/ampi/set'] input[name=scope]"))
+            .all(|e| e.value().attr("value") == Some(nasty))
+    );
+    // A refusal that quotes it is text too.
+    for (path, fields) in [
+        ("/role", vec![("scope", nasty), ("role", "x")]),
+        ("/forget", vec![("scope", nasty)]),
+        ("/deliver", vec![("scope", nasty), ("topic", nasty)]),
+    ] {
+        let r = site.post(path, &fields).await;
+        assert_eq!(r.status, StatusCode::CONFLICT, "{path}");
+        assert_clean(path, &r);
+        assert_headers(path, &r);
+        assert!(text_of(&r.doc()).contains("<script>alert(1)</script>"));
+    }
+}
+
+#[tokio::test]
+async fn replies_are_read_typed_within_the_caps() {
+    let rows = |n: usize| (0..n).map(|_| json!({})).collect::<Vec<_>>();
+    // At the list cap: read. One more: unreadable (a 502 page, no partial page).
+    for (n, status) in [
+        (ampi_dash::model::MAX_LIST, StatusCode::OK),
+        (ampi_dash::model::MAX_LIST + 1, StatusCode::BAD_GATEWAY),
+    ] {
+        let site = Site::new(move |_| ok(json!({"recent": rows(n)})));
+        let r = site.get("/").await;
+        assert_eq!(r.status, status, "{n} rows");
+        assert_clean("rows", &r);
+        assert_headers("rows", &r);
+    }
+    // Over the byte cap: the same page, whatever the shape.
+    let big = "x".repeat(ampi_dash::app::MAX_REPLY);
+    let site = Site::new(move |_| ok(json!({"changes": big})));
+    let r = site.get("/").await;
+    assert_eq!(r.status, StatusCode::BAD_GATEWAY);
+    assert!(text_of(&r.doc()).contains("can't read"));
+    // A field of the wrong type, and a reply that is not an object at all.
+    for reply in [
+        ok(json!({"recent": "no"})),
+        Reply::Json(json!([1, 2])),
+        Reply::Json(json!("ok")),
+    ] {
+        let reply = std::sync::Mutex::new(Some(reply));
+        let site = Site::new(move |_| {
+            reply
+                .lock()
+                .unwrap()
+                .take()
+                .unwrap_or_else(|| ok(json!({})))
+        });
+        assert_eq!(site.get("/").await.status, StatusCode::BAD_GATEWAY);
+    }
+}

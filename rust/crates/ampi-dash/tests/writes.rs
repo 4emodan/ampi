@@ -387,38 +387,32 @@ async fn the_adapters_form_takes_60_changes_and_refuses_61_duplicates_and_strang
         .await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
     assert_headers("61", &r);
+    assert_clean("61", &r);
 
-    let dup = adapter_body(&t, 1, 3, &[("m.gmail.op000", "off")]);
-    assert_eq!(
-        site.post_raw("/set", &[("cookie", &c)], &dup).await.status,
-        StatusCode::BAD_REQUEST
-    );
-    let dup = adapter_body(&t, 1, 3, &[("scope", "chat")]);
-    assert_eq!(
-        site.post_raw("/set", &[("cookie", &c)], &dup).await.status,
-        StatusCode::BAD_REQUEST
-    );
-    let stranger = adapter_body(&t, 1, 3, &[("everything", "true")]);
-    assert_eq!(
-        site.post_raw("/set", &[("cookie", &c)], &stranger)
-            .await
-            .status,
-        StatusCode::BAD_REQUEST
-    );
-    let badmode = adapter_body(&t, 1, 3, &[("old.x", "default"), ("m.x", "full")]);
-    assert_eq!(
-        site.post_raw("/set", &[("cookie", &c)], &badmode)
-            .await
-            .status,
-        StatusCode::BAD_REQUEST
-    );
-    let noold = adapter_body(&t, 1, 3, &[("m.zzz", "ask")]);
-    assert_eq!(
-        site.post_raw("/set", &[("cookie", &c)], &noold)
-            .await
-            .status,
-        StatusCode::BAD_REQUEST
-    );
+    for (what, body) in [
+        (
+            "400 duplicate m.",
+            adapter_body(&t, 1, 3, &[("m.gmail.op000", "off")]),
+        ),
+        (
+            "400 duplicate scope",
+            adapter_body(&t, 1, 3, &[("scope", "chat")]),
+        ),
+        (
+            "400 stranger",
+            adapter_body(&t, 1, 3, &[("everything", "true")]),
+        ),
+        (
+            "400 bad mode",
+            adapter_body(&t, 1, 3, &[("old.x", "default"), ("m.x", "full")]),
+        ),
+        ("400 no old", adapter_body(&t, 1, 3, &[("m.zzz", "ask")])),
+    ] {
+        let r = site.post_raw("/set", &[("cookie", &c)], &body).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{what}");
+        assert_headers(what, &r);
+        assert_clean(what, &r);
+    }
     assert!(
         site.fake.requests().is_empty(),
         "nothing refused reached the daemon"
@@ -579,6 +573,7 @@ async fn bodies_and_methods_are_checked_and_every_refusal_carries_the_headers() 
     let r = site.post_raw("/role", &[("cookie", &c)], &big).await;
     assert_eq!(r.status, StatusCode::PAYLOAD_TOO_LARGE);
     assert_headers("413", &r);
+    assert_clean("413", &r);
     // the same without a declared length (chunked): the reader's cap
     let r = site
         .send(
@@ -619,6 +614,7 @@ async fn bodies_and_methods_are_checked_and_every_refusal_carries_the_headers() 
             .await;
         assert_eq!(r.status, StatusCode::UNSUPPORTED_MEDIA_TYPE, "{ctype:?}");
         assert_headers("415", &r);
+        assert_clean("415", &r);
     }
     // a charset parameter is fine
     let body = format!("csrf={t}");
@@ -642,10 +638,12 @@ async fn bodies_and_methods_are_checked_and_every_refusal_carries_the_headers() 
         .await;
     assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_headers("422", &r);
+    assert_clean("422", &r);
 
     let r = site.get_with("/stop", &[("cookie", &c)]).await;
     assert_eq!(r.status, StatusCode::METHOD_NOT_ALLOWED);
     assert_headers("405", &r);
+    assert_clean("405", &r);
     let r = site
         .send(
             Method::DELETE,
@@ -656,6 +654,7 @@ async fn bodies_and_methods_are_checked_and_every_refusal_carries_the_headers() 
         .await;
     assert_eq!(r.status, StatusCode::METHOD_NOT_ALLOWED);
     assert_headers("405 delete", &r);
+    assert_clean("405 delete", &r);
     let r = site
         .send(
             Method::PUT,
@@ -666,6 +665,7 @@ async fn bodies_and_methods_are_checked_and_every_refusal_carries_the_headers() 
         .await;
     assert!(matches!(r.status, StatusCode::METHOD_NOT_ALLOWED));
     assert_headers("405 put", &r);
+    assert_clean("405 put", &r);
     let r = site.get("/no/such").await;
     assert_eq!(r.status, StatusCode::NOT_FOUND);
     assert_headers("404", &r);
@@ -754,4 +754,108 @@ async fn bad_cookies_are_signed_out_without_a_daemon_call() {
         assert!(r.cookies().is_empty());
     }
     assert!(site.fake.requests().is_empty());
+}
+
+/// A plain daemon whose every answer comes after `d`.
+fn slow(d: Duration) -> impl Fn(&Value) -> Reply + Send + Sync + 'static {
+    let base = plain_daemon();
+    move |req: &Value| match base(req) {
+        Reply::Json(v) => Reply::Late(d, v),
+        other => other,
+    }
+}
+
+#[tokio::test]
+async fn the_asks_of_one_request_share_one_budget() {
+    // Each answer comes in time; two of them together do not.
+    let site = Site::with(slow(Duration::from_millis(300)), |a| {
+        a.with_budget(Duration::from_millis(500))
+    });
+    let r = site.get("/log").await;
+    assert_eq!(r.status, StatusCode::SERVICE_UNAVAILABLE, "a read");
+    assert!(text_of(&r.doc()).contains("didn't answer in time"));
+    assert_eq!(site.fake.cmds(), vec!["hub.activity", "hub.watchers"]);
+
+    // A write whose first ask (the read of the phone's modes) used most of the time: the change may have happened.
+    site.fake.clear();
+    let t = site.token().await;
+    let body = serde_urlencoded::to_string([
+        ("csrf", t.as_str()),
+        ("app", "com.wolt.android"),
+        ("mode", "read"),
+    ])
+    .unwrap();
+    let c = Site::cookie();
+    let r = site.post_raw("/phoneset", &[("cookie", &c)], &body).await;
+    assert_eq!(r.status, StatusCode::GATEWAY_TIMEOUT);
+    assert!(text_of(&r.doc()).contains("may or may not have happened"));
+    assert_clean("budget", &r);
+    assert_headers("budget", &r);
+}
+
+#[tokio::test]
+async fn the_read_before_a_phone_write_has_the_reads_error_mapping() {
+    let site = Site::with(
+        |r| {
+            if r["cmd"] == "hub.phone" {
+                Reply::Late(Duration::from_millis(600), json!({"ok": true}))
+            } else {
+                ok(json!({}))
+            }
+        },
+        |a| a.with_timeouts(Duration::from_millis(150)),
+    );
+    let r = site
+        .post(
+            "/phoneset",
+            &[("app", "com.wolt.android"), ("mode", "read")],
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(!text_of(&r.doc()).contains("may or may not"));
+}
+
+#[tokio::test]
+async fn a_login_that_got_no_answer_says_the_link_may_have_been_used() {
+    let site = Site::with(
+        |r| {
+            if r["cmd"] == "web.login" {
+                Reply::Late(Duration::from_millis(600), json!({"ok": true}))
+            } else {
+                ok(json!({}))
+            }
+        },
+        |a| a.with_timeouts(Duration::from_millis(150)),
+    );
+    let body = serde_urlencoded::to_string([("k", KEY)]).unwrap();
+    let r = site.post_raw("/login", &[], &body).await;
+    assert_eq!(r.status, StatusCode::SERVICE_UNAVAILABLE);
+    let text = text_of(&r.doc());
+    assert!(text.contains("may have been used"), "{text}");
+    assert!(text.contains("/dashboard"), "{text}");
+    assert!(!text.contains("isn't reachable"), "{text}");
+    assert!(r.cookies().is_empty());
+}
+
+#[tokio::test]
+async fn op_ids_up_to_the_daemons_longest_are_taken() {
+    // The longest op id the daemon knows is a phone app's package name: 549 characters.
+    let site = Site::new(plain_daemon());
+    let t = site.token().await;
+    let c = Site::cookie();
+    for (len, status) in [
+        (ampi_dash::app::MAX_OP_ID, StatusCode::SEE_OTHER),
+        (ampi_dash::app::MAX_OP_ID + 1, StatusCode::BAD_REQUEST),
+    ] {
+        let op = "a".repeat(len);
+        let body = serde_urlencoded::to_string([
+            ("csrf", t.as_str()),
+            ("scope", "chat"),
+            (&format!("old.{op}"), "default"),
+            (&format!("m.{op}"), "ask"),
+        ])
+        .unwrap();
+        let r = site.post_raw("/set", &[("cookie", &c)], &body).await;
+        assert_eq!(r.status, status, "{len}");
+    }
 }

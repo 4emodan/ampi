@@ -6,7 +6,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::Router;
 use axum::body::Body;
@@ -19,7 +19,7 @@ use http::request::Parts;
 use http::{HeaderValue, StatusCode};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
-use unix_rpc::{AskError, Limits, client};
+use unix_rpc::{AskError, Limits};
 use web_session::cookie::SessionCookie;
 use web_session::csrf::Csrf;
 use web_session::guard::{Access, Guard};
@@ -29,12 +29,21 @@ use crate::model::{
     Abilities, Activity, Done, Given, Home, Login, MODES, Overview, PHONE_MODES, Phone, Scalar,
     Topics, Watchers,
 };
+use crate::rpc::{self, Reply};
 use crate::util::{self, before, first, has_duplicates, is_package, link, pairs, url};
 use crate::view::{self, AdapterQuery, Chrome, LogQuery, Nav, Notice};
 
 pub const MAX_BODY: usize = 16 * 1024;
 /// The daemon's own limit on one `hub.set` / `hub.phoneset`.
 pub const MAX_CHANGES: usize = 60;
+/// The longest op id the daemon knows: a phone app's package name (`APP_RE` in ops_device.py: 61 + 8 x 61
+/// characters). Every other op id (`telegram.send`, `flow:NAME`) is shorter.
+pub const MAX_OP_ID: usize = 549;
+/// The most bytes of one reply of the tools service (the largest real one, an activity page of 60 rows, is
+/// a few hundred KB): see the README's memory numbers. Lists are capped too (model::MAX_LIST).
+pub const MAX_REPLY: usize = 1024 * 1024;
+/// All the asks of one request share this time, below the connection's 60 s (server.rs).
+const REQUEST_BUDGET: Duration = Duration::from_secs(45);
 const CSS: &str = include_str!("../assets/ampi.css");
 const FORM: &str = "application/x-www-form-urlencoded";
 
@@ -45,6 +54,7 @@ pub struct App {
     socket: PathBuf,
     limits: Limits,
     clock: fn() -> f64,
+    budget: Duration,
 }
 
 fn system_clock() -> f64 {
@@ -61,7 +71,7 @@ impl App {
         let csrf = Csrf::new().map_err(|e| format!("no randomness for the CSRF key: {e}"))?;
         let limits = Limits {
             max_request: MAX_BODY,
-            max_reply: 4 * 1024 * 1024,
+            max_reply: MAX_REPLY,
             connect_timeout: Duration::from_secs(10),
             request_timeout: Duration::from_secs(20),
             reply_timeout: Duration::from_secs(20),
@@ -74,6 +84,7 @@ impl App {
             socket,
             limits,
             clock: system_clock,
+            budget: REQUEST_BUDGET,
         })
     }
 
@@ -86,6 +97,17 @@ impl App {
     pub fn with_timeouts(mut self, reply: Duration) -> App {
         self.limits.reply_timeout = reply;
         self
+    }
+
+    /// For tests: the time all the asks of one request share.
+    pub fn with_budget(mut self, budget: Duration) -> App {
+        self.budget = budget;
+        self
+    }
+
+    /// When the request that starts now has to be answered.
+    fn deadline(&self) -> Instant {
+        Instant::now() + self.budget
     }
 }
 
@@ -162,35 +184,36 @@ enum Fail {
     Odd,
 }
 
-fn open<T: DeserializeOwned>(v: Value) -> Result<T, Fail> {
-    let Value::Object(m) = v else {
-        return Err(Fail::Odd);
-    };
-    if m.get("ok") != Some(&Value::Bool(true)) {
-        let error = m.get("error").and_then(Value::as_str).unwrap_or("refused");
-        if error.starts_with("signed out") || error.starts_with("this link") {
-            return Err(Fail::SignedOut);
-        }
-        return Err(Fail::Refused(error.chars().take(400).collect()));
+/// One ask of the tools service, within the request's `deadline` (the budget all its asks share). A
+/// request whose time is up gets `Unsure`, as a daemon that did not answer in time.
+async fn ask<T: DeserializeOwned>(app: &App, deadline: Instant, request: Value) -> Result<T, Fail> {
+    // Only the command is logged, never the daemon's data.
+    let cmd = request.get("cmd").and_then(Value::as_str).unwrap_or("?");
+    if Instant::now() >= deadline {
+        log::warn!("tools service: {cmd}: the request's time is used up");
+        return Err(Fail::Unsure);
     }
-    serde_json::from_value(Value::Object(m)).map_err(|e| {
-        log::warn!("unexpected reply from the tools service: {e}");
-        Fail::Odd
-    })
-}
-
-async fn ask<T: DeserializeOwned>(app: &App, request: Value) -> Result<T, Fail> {
-    let reply = client::ask_async(&app.socket, &request, &app.limits)
+    let reply = rpc::ask::<T>(&app.socket, &request, &app.limits, deadline)
         .await
         .map_err(|e| {
-            log::warn!("tools service: {e}");
+            log::warn!("tools service: {cmd}: {e}");
             match e {
+                AskError::Connect(_) if Instant::now() >= deadline => Fail::Unsure,
                 AskError::Connect(_) => Fail::Down,
                 AskError::Timeout | AskError::Empty | AskError::Io(_) => Fail::Unsure,
                 AskError::TooLarge | AskError::BadJson => Fail::Odd,
             }
         })?;
-    open(reply)
+    match reply {
+        Reply::Done(t) => Ok(t),
+        Reply::Refused(text) => {
+            let error = text.as_deref().unwrap_or("refused");
+            if error.starts_with("signed out") || error.starts_with("this link") {
+                return Err(Fail::SignedOut);
+            }
+            Err(Fail::Refused(error.chars().take(400).collect()))
+        }
+    }
 }
 
 fn request(cmd: &str, session: &str, rest: &[(&str, Value)]) -> Value {
@@ -255,6 +278,7 @@ fn who(app: &App, parts_headers: &http::HeaderMap) -> Option<Who> {
 /// A page read: signed in (or the signed-out page), with the query already parsed.
 pub struct Get {
     who: Who,
+    deadline: Instant,
     query: Vec<(String, String)>,
     chrome: Chrome,
 }
@@ -315,7 +339,12 @@ impl FromRequestParts<Shared> for Get {
             notice,
             now: (app.clock)(),
         };
-        Ok(Get { who, query, chrome })
+        Ok(Get {
+            who,
+            deadline: app.deadline(),
+            query,
+            chrome,
+        })
     }
 }
 
@@ -334,7 +363,7 @@ impl Get {
     ) -> Result<T, Response> {
         let mut all = vec![("scope", json!("chat"))];
         all.extend(rest.iter().cloned());
-        ask(app, request(cmd, &self.who.session, &all))
+        ask(app, self.deadline, request(cmd, &self.who.session, &all))
             .await
             .map_err(|f| fail_response(app, &self.who, nav, f, false))
     }
@@ -349,6 +378,7 @@ impl Get {
 /// token belongs to this session; a handler answers a bad one with a redirect, before any daemon call.
 pub struct Post {
     who: Who,
+    deadline: Instant,
     pairs: Vec<(String, String)>,
     csrf_ok: bool,
 }
@@ -357,6 +387,7 @@ impl FromRequest<Shared> for Post {
     type Rejection = Response;
 
     async fn from_request(req: Request, app: &Shared) -> Result<Post, Response> {
+        let deadline = app.deadline();
         let (parts, body) = req.into_parts();
         let Some(who) = who(app, &parts.headers) else {
             return Err(signed_out_response(app, false));
@@ -384,6 +415,7 @@ impl FromRequest<Shared> for Post {
         let csrf_ok = app.csrf.verify(&who.session, &token);
         Ok(Post {
             who,
+            deadline,
             pairs: all,
             csrf_ok,
         })
@@ -456,6 +488,7 @@ impl Post {
         plain(StatusCode::BAD_REQUEST, "Odd form.", text)
     }
 
+    /// A write: a timeout says the change may have happened.
     async fn call<T: DeserializeOwned>(
         &self,
         app: &App,
@@ -463,9 +496,22 @@ impl Post {
         cmd: &str,
         rest: &[(&str, Value)],
     ) -> Result<T, Response> {
-        ask(app, request(cmd, &self.who.session, rest))
+        ask(app, self.deadline, request(cmd, &self.who.session, rest))
             .await
             .map_err(|f| fail_response(app, &self.who, nav, f, true))
+    }
+
+    /// A read made on the way to a write: nothing has changed yet, so a timeout is the read's.
+    async fn read<T: DeserializeOwned>(
+        &self,
+        app: &App,
+        nav: Nav,
+        cmd: &str,
+        rest: &[(&str, Value)],
+    ) -> Result<T, Response> {
+        ask(app, self.deadline, request(cmd, &self.who.session, rest))
+            .await
+            .map_err(|f| fail_response(app, &self.who, nav, f, false))
     }
 }
 
@@ -712,6 +758,7 @@ async fn login_form(uri: http::Uri) -> Response {
 }
 
 async fn login_post(State(app): State<Shared>, req: Request) -> Response {
+    let deadline = app.deadline();
     let (parts, body) = req.into_parts();
     let bytes = match form_body(&parts, body).await {
         Ok(b) => b,
@@ -728,7 +775,8 @@ async fn login_post(State(app): State<Shared>, req: Request) -> Response {
         [(k, v)] if k == "k" && util::is_key(v) => v.clone(),
         _ => return html(StatusCode::UNAUTHORIZED, view::login_refused(), false),
     };
-    let reply: Result<Login, Fail> = ask(&app, json!({"cmd": "web.login", "key": key})).await;
+    let reply: Result<Login, Fail> =
+        ask(&app, deadline, json!({"cmd": "web.login", "key": key})).await;
     match reply {
         Ok(l) => match app.cookie.set(&l.session, 43_200) {
             Some(cookie) => see_other(&url("/"), Some(cookie)),
@@ -747,10 +795,16 @@ async fn login_post(State(app): State<Shared>, req: Request) -> Response {
         Err(Fail::SignedOut | Fail::Refused(_)) => {
             html(StatusCode::UNAUTHORIZED, view::login_refused(), false)
         }
-        Err(Fail::Down | Fail::Unsure) => plain(
+        Err(Fail::Down) => plain(
             StatusCode::SERVICE_UNAVAILABLE,
             "Can't reach Ampi.",
             "Ampi's tools service isn't reachable; try again.",
+        ),
+        // The key went out and no answer came: the daemon may have used it up.
+        Err(Fail::Unsure) => plain(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "No answer in time.",
+            "The sign-in link may have been used already. If it doesn't work again, send /dashboard to Ampi for a new one.",
         ),
         Err(Fail::Odd) => plain(
             StatusCode::BAD_GATEWAY,
@@ -767,7 +821,8 @@ async fn logout(State(app): State<Shared>, p: Post) -> Response {
     if let Err(r) = p.only(&[], &[]) {
         return r;
     }
-    let r: Result<Done, Fail> = ask(&app, request("web.logout", &p.who.session, &[])).await;
+    let r: Result<Done, Fail> =
+        ask(&app, p.deadline, request("web.logout", &p.who.session, &[])).await;
     match r {
         Ok(_) | Err(Fail::SignedOut) => see_other(&url("/"), Some(app.cookie.clear())),
         Err(f) => fail_response(&app, &p.who, Nav::None, f, true),
@@ -952,7 +1007,7 @@ fn changes_of(p: &Post, allowed: &[&str]) -> Result<Map<String, Value>, Response
     let mut out = Map::new();
     for (id, new) in news {
         let old = first(&p.pairs, &format!("old.{id}"));
-        let (Some(old), true) = (old, !id.is_empty() && id.len() <= 120) else {
+        let (Some(old), true) = (old, !id.is_empty() && id.len() <= MAX_OP_ID) else {
             return Err(Post::odd(
                 "That form had a row it could not place; reload the page.",
             ));
@@ -1026,7 +1081,7 @@ async fn phoneset(State(app): State<Shared>, p: Post) -> Response {
         }
         // The page does not know the app's mode now: ask first (a read, so it may be asked again).
         let now: Phone = match p
-            .call(&app, Nav::Setup, "hub.phone", &[("scope", json!("chat"))])
+            .read(&app, Nav::Setup, "hub.phone", &[("scope", json!("chat"))])
             .await
         {
             Ok(n) => n,
