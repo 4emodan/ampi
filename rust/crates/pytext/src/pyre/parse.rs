@@ -849,7 +849,11 @@ fn simple_escape(c: char) -> Option<u32> {
 
 /// `repr(name)` of an ASCII str.
 fn ascii_repr(s: &str) -> String {
-    let quote = if s.contains('\'') && !s.contains('"') { '"' } else { '\'' };
+    let quote = if s.contains('\'') && !s.contains('"') {
+        '"'
+    } else {
+        '\''
+    };
     let mut out = String::from(quote);
     for c in s.chars() {
         match c {
@@ -892,7 +896,10 @@ fn check_identifier(name: &str, at: usize) -> Result<(), PyReError> {
     if name.is_ascii() {
         // `source.error(msg, len(name) + 1)`: where the name starts; `%r` of the name
         let start = at.saturating_sub(name.chars().count() + 1);
-        Err(syntax(format!("bad character in group name {}", ascii_repr(name)), start))
+        Err(syntax(
+            format!("bad character in group name {}", ascii_repr(name)),
+            start,
+        ))
     } else {
         Err(unsupported("non-ASCII group names are not translated", at))
     }
