@@ -1,0 +1,16 @@
+{
+ "python": "3.12.3",
+ "generator": "tests/vectors/gen_decode.py",
+ "function": "bot._join_items",
+ "source": "src/assistant_bridge/bot.py:1282-1285",
+ "note": "How the prompts of the messages of one batch are joined (a single prompt is left as it is).",
+ "cases": [
+  {"input": {"items": []}, "output": ""},
+  {"input": {"items": ["one"]}, "output": "one"},
+  {"input": {"items": ["a", "b"]}, "output": "--- Item 1 of 2 ---\na\n\n--- Item 2 of 2 ---\nb"},
+  {"input": {"items": ["a", "b", "c"]}, "output": "--- Item 1 of 3 ---\na\n\n--- Item 2 of 3 ---\nb\n\n--- Item 3 of 3 ---\nc"},
+  {"input": {"items": ["", ""]}, "output": "--- Item 1 of 2 ---\n\n\n--- Item 2 of 2 ---\n"},
+  {"input": {"items": ["\ud83d\ude00", "x\ny"]}, "output": "--- Item 1 of 2 ---\n\ud83d\ude00\n\n--- Item 2 of 2 ---\nx\ny"},
+  {"input": {"items": ["only", "only", "only", "only", "only", "only", "only", "only", "only", "only"]}, "output": "--- Item 1 of 10 ---\nonly\n\n--- Item 2 of 10 ---\nonly\n\n--- Item 3 of 10 ---\nonly\n\n--- Item 4 of 10 ---\nonly\n\n--- Item 5 of 10 ---\nonly\n\n--- Item 6 of 10 ---\nonly\n\n--- Item 7 of 10 ---\nonly\n\n--- Item 8 of 10 ---\nonly\n\n--- Item 9 of 10 ---\nonly\n\n--- Item 10 of 10 ---\nonly"}
+ ]
+}
