@@ -1074,3 +1074,440 @@ S15. **Owner answers, 7 December 2026 (override earlier sections).**
   ring, run on the server) still opens 2c. `mimalloc` is no longer needed for the musl reason (12) and is left out
   unless the memory check asks for it.
 - 2a starts now. The other questions of S14 stay open.
+
+## 19. S16: Telegram is one channel (overrides sections 3, 4, 6.1-6.5 and 14 where it says so)
+
+Owner direction: Telegram became essential by accident; it is one way to talk to Ampi, and Discord, WhatsApp and
+others may follow. The Rust bridge therefore gets a channel layer: neutral types and a trait that the bot logic
+uses, with Telegram as the only implementation. No second channel is built. The port rules stand: on Telegram
+the outside behaviour is byte-identical to Python (messages, HTML, splitting, buttons, `pm:`/`ap:`/`pi:`/`wt:`
+data, retry and back-off, offsets, DB contents), no new config key (plan rule 1), switch-back to Python works.
+Python line numbers are `src/assistant_bridge/` at bc764a7. This is S16, the next S-item after section 18's
+S1-S15; it is numbered section 19 because sections 16 and 17 exist.
+
+### 19.1 The line: channel versus tool
+
+Telegram appears in two roles. They stay apart.
+
+- **Channel**: the bot the owner talks to. Everything that goes through the bot token (`TelegramAPI`,
+  `telegram.py`): updates in, messages, buttons, edits, files out. In scope of S16.
+- **Tool**: Telegram as something Ampi uses with the owner's own account (MTProto, tg-reader) or through the
+  tools daemon. Out of scope; stays Telegram-named, untouched by the layer.
+
+Where the line falls, case by case:
+
+| Case | Side | Why |
+|---|---|---|
+| `tg_reader` (voice transcript request, `bot.py:928-944`, `tg_request`) | tool | owner's account. The bridge calls it only from the Telegram channel's attachment path (19.4): a `Transcriber` injected into `channel-telegram`, never seen by bot logic |
+| `ops_telegram`, the tools daemon's telegram store, `telegram.read/send/edit/delete/mark_read` ops (`watch_spec.py:105-108`) | tool | run in the daemon as the owner's account; the bridge never executes them. They stay in `watch-spec` as vocabulary |
+| `telegram.new` trigger, `kind = "telegram"` v1 watchers, `peer_id` | tool | read through tg-reader |
+| watcher `notify` step (`watch_spec.py:700-714`: keys `template`/`text`/`format`, **no target**) | channel | the engine sends it with `bot._send_text(owner_chat_id, thread, ...)` (`engine.py:145-175`): to the owner, via the bot. It is "message the owner", not "write to a Telegram chat". Becomes `OwnerPort::notify` (19.7) |
+| `telegram.send {chat, text}` as a watcher `adapter` step (`BUILDER.md:129`, `SENDS_OUT`, `watch_spec.py:201`) | tool | the daemon sends as the owner to a fixed chat; risk class `route=("chat",)`. Not a notify; not touched |
+| `bot.notify` (`bot.py:697-702`), approval requests and notices, permission requests, `/watchers` UI | channel | all through `bot.api` |
+| `watch.settings` `thread` (`engine.py:152-157`), `topic.deliver` (`topics.py:103-108`) | channel data held by the daemon | a topic number of the owner's bot chat. Daemon protocol unchanged (stage 3) |
+| `telegram.protect {ids, bots}` (`approvals.py:163-175`, `main.py:100-131`) | **the one seam** | tells the tool "these chats are Ampi's own, never read or write them as the owner". Built from channel facts (bot id from the token, group ids) and from tool facts (watcher peers). It is a method of the concrete `TelegramChannel` (`tool_exposure()`), called by the wiring in `main`, not by bot logic |
+
+Rule for any future doubt: if the bot token carries it, it is channel; if the owner's account or the daemon
+carries it, it is tool.
+
+### 19.2 Inventory
+
+"Neutral" means the concept exists on any chat platform and only the encoding is Telegram's. "TG" means the
+concept itself is Telegram's. "Goes to" names where it lives in Rust.
+
+Transport (`telegram.py`, `bot.py:223-247`):
+
+| Item | Cite | Concept | Goes to |
+|---|---|---|---|
+| `call`: 5 attempts, 30 s, back-off `min(2**n,30)`, 429 `retry_after`, 5xx, non-JSON | `telegram.py:36-74` | neutral (retry) in TG encoding | `channel-telegram::api` (old `tg-api`) |
+| long poll `getUpdates`, `allowed_updates = [message, callback_query]`, timeout 50+15, 1 attempt | `:81-87` | neutral (receive loop) | `channel-telegram`, inside `Channel::run` |
+| error then wait 5 s, poll again | `bot.py:233-235` | neutral | `channel-telegram` |
+| `getMe`, `setMyCommands` (errors swallowed) before polling | `bot.py:224-228`, `telegram.py:78-90` | neutral (connect, announce commands) | `Channel::run` start-up; commands come from bot logic |
+| `sendMessage` (thread, `parse_mode`, preview off) | `:92-104` | neutral | `Channel::send` |
+| `sendMessage` with `inline_keyboard` | `:106-119` | neutral (buttons) | `Channel::send_choices` |
+| `editMessageText`, always drops buttons, optional entities | `:121-129` | neutral (edit) | `Channel::edit` |
+| `deleteMessage`, 2 attempts | `:146-147` | neutral (delete) | `Channel::delete` |
+| `answerCallbackQuery` (the spinner stops; text up to 190) | `:131-132` | neutral (acknowledge a press) | `Channel::answer_press` |
+| `sendChatAction typing`, refreshed every 4.5 s | `:134-139`, `bot.py:826-830` | neutral (typing) | `Channel::typing` |
+| `setMessageReaction` | `:141-144` | neutral but optional | `Channel::react`, cap `reactions` |
+| `createForumTopic` | `:149-150`, `bot.py:1024` | TG encoding of "new sub-conversation" | `Channel::new_thread`, cap `threads` |
+| `getFile` + download to `.part` + rename, 120 s | `:152-170` | neutral (fetch attachment) | `Channel::fetch` |
+| `sendDocument` / `sendPhoto` multipart, 300 s, 1 attempt | `:172-183` | neutral (send file) | `Channel::send_file` |
+
+Identity:
+
+| Item | Cite | Concept | Goes to |
+|---|---|---|---|
+| owner check `user.id in owner_ids`, strangers logged and dropped | `bot.py:342, 367-374` | neutral; owner list is channel config | the channel sets `Inbound.from_owner`; bot logic drops the rest |
+| private versus group versus other chat type | `bot.py:345-365` | neutral (`Direct`/`Group`) | channel sets `Conversation.kind`; other types are dropped by the channel |
+| group lookup by negative `chat_id` from config | `config.py:97-98, 167-169` | neutral (named group) | bot logic, key `ConvKey` |
+| `message_thread_id` only when `is_topic_message` | `bot.py:377` | neutral (sub-conversation) | channel decodes to `ConvKey.thread` |
+| `chat_id < 0` means group, `chat_id > 0` | `bot.py:1015, 1019, 1044` | **TG sign convention leaking** | replaced by `kind` |
+| negative thread ids as watcher pseudo-topics (crc32) | `bot.py:1056, 1272-1274` | bot-internal, never sent to a channel | stays in bot logic; see 19.8 |
+| bot id from the token prefix, `own_bot_ids` | `bot.py:201-203`, `main.py:183-186` | TG (token format); concept "my own id" is neutral | `TelegramChannel`; exposed as `self_ids()` |
+| `owner_chat_id = min(owner_ids)` | `config.py:93-95` | TG (a private chat id equals the user id) | `TelegramChannel::owner_conversation()`; bot logic asks the channel |
+| group upgrade `migrate_to_chat_id` | `bot.py:346-354` | TG-only event; effect (move keys) is neutral | `Inbound::Moved{from,to}` |
+| forum topic created/edited gives a title | `bot.py:379-381` | TG | `Inbound.thread_title: Option<String>` |
+
+Text:
+
+| Item | Cite | Concept | Goes to |
+|---|---|---|---|
+| Markdown to Telegram HTML subset, `links` flag | `text.py:64-132` | TG encoding of "formatted text" | `channel-telegram::text` (old `tg-text`) |
+| `split_markdown`, `CHUNK_LIMIT 3800` code points; applied also to plain text | `text.py:15-61`, `bot.py:971` | neutral (splitting) with a TG constant | `channel-telegram`; bot logic never splits |
+| `TELEGRAM_LIMIT 4096` (unused in Python), `MAX_MESSAGE 4000` UTF-16, `fit`, `[:3900]`, `[:4000]` code-point slices | `text.py:8`, `approvals.py:29-43`, `info_ui.py:47`, `tgui.py:51, 97` | neutral (a budget), TG numbers | `Caps.text_limit`; bot logic derives budgets (19.5) |
+| UTF-16 offsets of entities (mentions) | `bot.py:421-429` | TG | decoded inside the channel (`mentions_me`) |
+| HTML-400 fallback to plain text of the same chunk | `bot.py:975-981` | TG | `Channel::send` |
+| `card_text`: hand-built HTML (`<b>`, `<blockquote>`), `shown_len` | `approvals.py:86-110, 251-261` | styled text is neutral; the HTML is TG | `Content::Card`, rendered in the channel |
+
+Interaction:
+
+| Item | Cite | Concept | Goes to |
+|---|---|---|---|
+| inline keyboards; callback data `ap:`, `pm:`, `pi:`, `wt:` (64 bytes) | `approvals.py:113-124`, `permissions.py:260-263`, `info_ui.py:45`, `tgui.py:50, 85` | neutral (a choice with an opaque id) | bot logic owns the id strings (19.6); channel carries them |
+| dispatch by prefix; regex on `ap:` data in the poll loop | `bot.py:679-693, 254, 273` | neutral | bot logic, on `ButtonPress.choice` |
+| commands `/cmd@bot args`, only without `forward_origin`; unknown `/x` is a normal message | `bot.py:384-395` | neutral text convention; the `@bot` suffix is TG | pure function in bot logic; `target` compared with `self_name()` |
+| `set_my_commands` payload | `bot.py:60-76, 228` | neutral (command menu) | bot logic provides `Vec<CommandSpec>`; channel announces |
+| reactions: allowed emoji list, aliases, seen/done/failed | `reactions.py:8-13`, `bot.py:641-669` | neutral and optional, list is TG's | `ReactionSet` from channel caps; `parse` takes it |
+| replies (quote, topic root is not a reply) | `bot.py:857-864, 416-418` | neutral | `Inbound.reply_to` |
+| forwards (`forward_origin`), kinds, "someone else's text" | `bot.py:834-846, 1277-1315` | neutral concept (relayed), TG encoding | `Inbound.forward` with the prompt line prebuilt |
+| albums `media_group_id` | `bot.py:438-440` | neutral (attachments sent together) | `Inbound.batch_key` |
+| edits of the owner's earlier messages | not subscribed (`allowed_updates`) | not used | no `Edited` event |
+| edit of Ampi's own message with its entities kept; `edit_date` tamper check | `approvals.py:280, 371-374`, `permissions.py:310`, `tgui.py:96`, `info_ui.py:100` | neutral (edit), TG (entities, `edit_date`) | `Channel::edit` + `FormatToken`; `ButtonPress.message_edited` |
+| attachments: photo, document, voice, audio, video, video note, animation; names, 20 MB, `inbox/` | `bot.py:889-926` | neutral | channel decodes to `Attachment`; bot logic keeps the stamp, `inbox/` path, notes |
+| location, contact lines | `bot.py:871-877` | TG fields | channel prebuilds the prompt lines |
+| voice transcript | `bot.py:928-944` | TG feature, tool | `Transcriber` in `channel-telegram` (19.1) |
+| dashboard link sent, deleted after 300 s | `info_ui.py:58-78` | neutral, needs delete | cap `delete` |
+| `is_from_offline`, `date` for device-quiet | `bot.py:262-303` | TG fields | `Inbound.sent_at`, `Inbound.deferred` |
+| the dashboard-key scrub over the whole raw message | `bot.py:337-338` | neutral security rule | applied by the channel to every string (19.6) |
+
+Storage (`store.py:13-69`, `watch/db.py:37`):
+
+| Column or key | Holds | Concept |
+|---|---|---|
+| `conversations(profile, chat_id, thread_id)`, `runs(chat_id, thread_id)`, `owner_messages(profile, chat_id, thread_id, message_id)`, `social_messages(chat_id, message_id)`, `wt_builders(chat_id, thread_id)` | Telegram ids | neutral (conversation, sub-conversation, message) in TG encoding |
+| `offsets(profile, next_update_id)` | poll cursor | neutral (cursor) in TG encoding |
+| `settings` keys `protected:{chat}:{thread\|*}`, `topic-title:..`, `react:..` | ids inside key strings | neutral |
+| `runs` tag `("chat", profile, chat_id, thread_id, words)`; `runs.register`; `topic.get scope` | ids to the daemon | neutral |
+| `approvals.notified/decide {message_id}` | TG message id echoed back to the daemon, which checks equality | neutral (a message reference) |
+
+Watchers: `bot.notify` and `_notify_text` are the channel (see 19.1); `tgui` (`watch/tgui.py`) is bot logic
+(`WatchUI`) that happens to build `wt:` buttons and uses `send_choices`, `edit`, `answer_press`: it needs
+nothing beyond the trait. Telegram-as-tool parts are in 19.1.
+
+### 19.3 Crates (overrides section 4 rows for `tg-api` and `tg-text`)
+
+| Crate | Kind | Holds |
+|---|---|---|
+| `channel` | lib, no network, no Telegram | neutral types (19.4), the `Channel` trait and `Inbox` trait (19.5), `Caps`, `Prose`, `ChannelError`, shared helpers (`scrub_secrets`, `utf16_len`, `fit`, `budget`, the topic-fallback helper of 19.7), and `channel::testing`: `FakeChannel` plus a conformance suite |
+| `channel-telegram` | lib | `api` (old `tg-api`: hyper, retry, back-off, multipart, downloads, S6.4 error enum), `text` (old `tg-text`: Markdown to HTML, chunking, UTF-16), `decode` (update JSON to `Inbound`, entities to mentions and links, forward and attachment notes), `encode` (`Content` to API calls, HTML-400 fallback, cards), `TelegramChannel: Channel`, `ReactionSet` and `Prose` for Telegram, `tool_exposure()` |
+| `ampi-bridge` | bin + lib | bot logic written against `dyn Channel`; no `use channel_telegram` except in `main.rs` wiring and in the contract-test builds |
+
+Dependencies: `channel` needs only std, serde and serde_json (the `FormatToken` payload); it has no tokio
+types in its public API except `Future` boxes (19.9). `channel-telegram` carries hyper, hyper-util, hyper-rustls,
+rustls-native-certs (6.1, 6.2 unchanged). `channel-telegram` depends on `channel`; nothing depends on
+`channel-telegram` except `ampi-bridge`. Both are Ampi-only (not Shared). Names are fixed here because they
+appear in Cargo.toml and `deny.toml`.
+
+### 19.4 Neutral types
+
+All in `channel`. Small on purpose: only what the Python bot actually reads.
+
+```text
+ChannelId(&'static str)                     "telegram"
+ConvKey { chat: i64, thread: i64 }          Telegram's (chat_id, thread_id); thread 0 = main
+Conversation { key: ConvKey, kind: Direct | Group, title: Option<String> }
+MessageId(i64)                              Telegram's message_id; the daemon only compares it
+MessageRef { conv: ConvKey, id: MessageId }
+UserRef { id: i64, handle: Option<String> } for logs only; never a decision input
+Inbound (enum):
+  Message(Message)
+  Press(ButtonPress)
+  Moved { from: ConvKey, to: ConvKey }     group upgraded (bot.py:346-354)
+Message {
+  at: MessageRef, conv: Conversation, from_owner: bool, sender: UserRef,
+  text: String,                            text or caption, scrubbed, not yet stripped
+  sent_at: Option<i64>, deferred: bool,    date; is_from_offline
+  batch_key: Option<String>,               media_group_id
+  mentions_me: bool,                       @bot mention or text_mention, UTF-16 handled inside
+  replies_to_me: bool,                     reply to the bot's own message, excluding the topic root
+  reply: Option<Quote { id: MessageId, text: String, forward: Option<Forward>, from_me: bool, is_topic_root: bool }>,
+  forward: Option<Forward { note: String, origin: User{own_bot: bool} | Anonymous | Unknown }>,
+  links: Vec<String>,                      hidden link targets (text_link)
+  notes: Vec<String>,                      prompt-ready lines: shared location, shared contact
+  attachments: Vec<Attachment>,
+  thread_title: Option<String>,            forum topic created or edited
+  protected: bool                          set by bot logic after queuing (bot.py:449); not by the channel
+}
+Attachment { kind: Image|File|Voice|Audio|Video|VideoNote|Animation, name: String, size: Option<u64>, handle: AttachmentHandle(opaque), duration: Option<u32> }
+ButtonPress {
+  id: PressId(opaque), from_owner: bool, conv_kind: Direct | Group,
+  choice: ChoiceId, on: MessageRef, shown: Shown { text: String, token: FormatToken },
+  message_edited: bool                     edit_date present (approvals.py:280)
+}
+ChoiceId(String)                           the callback data, verbatim
+Choice { id: ChoiceId, label: String }     rows: Vec<Vec<Choice>>
+Content (enum):
+  Markdown { text: String, links: bool }   Claude's reply and every message that was `markdown=True`
+  Plain(String)                            `markdown=False`
+  Card { card: Card, fallback: String }    approvals.py:251-261; fallback is `request_text(item)`
+Sent { at: MessageRef, text: String }      text = what the platform reports as sent (see below)
+FormatToken(serde_json::Value)             opaque to bot logic; TG: the bold/blockquote entities
+Target { conv: ConvKey } plus optional fallback conv (19.7)
+```
+
+Decisions inside the types:
+
+- **Content is Markdown or plain, not a rich model.** Claude's replies are Markdown (the system prompt says so,
+  `bot.py:118-120`) and every owner-facing line is plain. The single richer thing is the approval card; it is a
+  fixed struct (`who`, `what`, `details`, `risk`, `risks`, `reason`, `grant`), not a general document tree. A
+  second channel renders the same `Card` its own way. No `RichText` model: nothing else would use it.
+- **`Sent.text`**: the social-mode store records `sent.get("text") or chunk` (`bot.py:983`, `approvals.py:221`):
+  Telegram's echo of the message as plain text, falling back to the chunk. The trait therefore returns it;
+  `TelegramChannel` fills it from the API reply, exactly as Python does.
+- **Prompt-ready lines** (`forward.note`, `notes`, `links`): where a platform feature only ever becomes a line of
+  text for Claude, the channel builds the line. Byte-identity then lives in one crate with its vectors
+  (`_forward_note` `bot.py:1288-1315` becomes `channel-telegram::decode::forward_note`, including the
+  `https://t.me/{user}/{id}` link and `(@name)`), and bot logic never reads a platform field.
+- **`from_owner` is the channel's judgement** (its config holds the owner accounts). Bot logic logs and drops
+  strangers (`bot.py:367-374`). No decision anywhere uses `UserRef.handle`.
+- **No `Edited` event**: Python does not subscribe to edits. Adding one would change Telegram traffic.
+- **`ConvKey { chat, thread }` stays two `i64`**: today's DB columns, no schema change (19.8). Bot logic never
+  does arithmetic or sign tests on them; `kind` replaces `chat_id < 0`.
+
+### 19.5 The traits, capabilities and degradation
+
+```text
+trait Channel: Send + Sync {
+  fn id(&self) -> ChannelId;
+  fn caps(&self) -> &Caps;                      constant after start
+  fn prose(&self) -> &Prose;
+  fn self_name(&self) -> Option<String>;        @username, known after connect
+  fn owner_conversation(&self) -> ConvKey;      the owner's private chat (config.py:93)
+  fn run(&self, inbox: Arc<dyn Inbox>, stop: Cancel) -> Fut<Result<(), ChannelError>>;
+  fn send(&self, to: &ConvKey, c: Content) -> Fut<Result<Vec<Sent>, ChannelError>>;      split inside
+  fn send_choices(&self, to: &ConvKey, c: Content, rows: &[Vec<Choice>]) -> Fut<Result<Sent, ChannelError>>;
+  fn edit(&self, at: &MessageRef, text: &str, keep: Option<&FormatToken>) -> Fut<Result<(), ChannelError>>;
+  fn delete(&self, at: &MessageRef) -> Fut<Result<(), ChannelError>>;
+  fn answer_press(&self, id: &PressId, note: Option<&str>) -> Fut<Result<(), ChannelError>>;
+  fn typing(&self, to: &ConvKey) -> Fut<Result<(), ChannelError>>;
+  fn react(&self, at: &MessageRef, emoji: &str) -> Fut<Result<(), ChannelError>>;
+  fn send_file(&self, to: &ConvKey, path: &Path, kind: FileKind) -> Fut<Result<(), ChannelError>>;
+  fn fetch(&self, a: &Attachment, dest: &Path) -> Fut<Result<Fetched, ChannelError>>;   Fetched: Saved | TooLarge{note}
+  fn new_thread(&self, chat: i64, title: &str) -> Fut<Result<i64, ChannelError>>;
+  fn transcript(&self, m: &Message, a: &Attachment) -> Fut<Option<String>>;
+}
+trait Inbox: Send + Sync { fn on_event(&self, ev: Inbound) -> Fut<()>; }
+type Fut<T> = Pin<Box<dyn Future<Output = T> + Send + '_>>;
+```
+
+`Fut` is a boxed future, not `async fn` in the trait, so that `Arc<dyn Channel>` works and a second channel can
+sit in a `Vec` without a new crate (rule 8: no `async-trait`). One allocation per call; irrelevant at chat rates.
+Optional methods (`edit`, `delete`, `typing`, `react`, `new_thread`, `transcript`, `send_choices` with buttons)
+have defaults that return `ChannelError::Unsupported`; the bot logic checks `caps` first and never relies on the
+error.
+
+```text
+Caps { text_limit: TextLimit { unit: Utf16 | Chars, max: u32 },     Telegram: Utf16, 4096
+       buttons: bool, button_id_max: u16,                           Telegram: true, 64
+       edit: bool, delete: bool, typing: bool, threads: bool,
+       reactions: Option<ReactionSet>,                              Telegram: today's ALLOWED and ALIASES
+       voice_transcript: bool, download_limit: Option<u64> }        Telegram: Some(20 MiB)
+Prose { name: "Telegram", group_noun: "Telegram group", threads_hint: "turn on topics for this bot in @BotFather." }
+```
+
+Degradation when a capability is missing (decided now, tested with the fake channel set to each state):
+
+| Missing | What bot logic does |
+|---|---|
+| `buttons` | Approvals, permission requests, `/info` and `/watcher` buttons are **not offered**. The request stays pending in the daemon (approvals) or is refused as "nobody can approve" (permissions: the run is started with `NO_PERMISSIONS_PROMPT`, `bot.py:98-101`). A typed "yes" is never an approval: the nonce and message binding (`approvals.py:1-8`) is the security model. The profile needs one button channel for approvals |
+| `edit` | Outcomes go as a new message. Python already does this when the edit fails (`approvals.py:375-376`) |
+| `delete` | The dashboard link is not sent to this channel (it cannot be removed after 300 s); the owner is told to use a channel that can |
+| `typing` | no indicator, nothing else changes |
+| `reactions` | `_reacts` is false (Python already tests `hasattr(api, "set_message_reaction")`, `bot.py:644`), no `[message N]` ids in the prompt, no REACT instructions |
+| `threads` | `/new` takes the reset path of `bot.py:1026-1038` and says `prose.threads_hint`; topic features of the daemon see only thread 0 |
+| `text_limit` smaller | bot logic budgets are `cap - margin` (below); `send` splits at its own constant |
+| `voice_transcript` | attachment note says no transcript (same line as today when `tg_socket` is unset) |
+
+Budgets: Python uses 4000 UTF-16 (`approvals.py:29`), 3900 and 4000 code-point slices (`info_ui.py:47`,
+`tgui.py:51, 97`) and 3800 code points for chunks. Bot logic takes them as `caps.text_limit.max - margin` with
+margins 96, 196, 96, so on Telegram they come out as today's numbers exactly and the slice keeps Python's
+code-point semantics (`cut_chars`). The chunk constant stays inside `channel-telegram`. (Python's `[:3900]` code
+points can exceed 4096 UTF-16 with astral characters; that latent bug is copied and listed in the follow-ups.)
+
+### 19.6 Rendering, splitting, callback data, scrubbing
+
+**Rendering and splitting belong to the channel.** Bot logic hands `Content::Markdown { text, links }` or `Plain`
+and gets `Vec<Sent>` back. `TelegramChannel::send` is `_send_text` (`bot.py:969-983`) verbatim: `split_markdown`
+(also for plain, it strips and drops empty chunks), then per chunk `markdown_to_html` with `parse_mode HTML`;
+on error code 400 resend that chunk as plain; any other error propagates; `thread_id or None`. Bot logic never
+sees HTML, `4096` or `3800`. The cards: `Content::Card` renders `card_text` (HTML), uses it if `shown_len <=
+4000`, else or on 400 sends `fallback` plain (`approvals.py:251-261`). `edit` with a `FormatToken` re-sends the
+kept bold and blockquote entities only when the new text starts with the old one (`approvals.py:371-374`); that
+test stays in bot logic (it knows `original`), the entities are the channel's token.
+
+**Callback data.** The owner asked for the strings to be the Telegram encoding of a neutral "choice". The code
+says something simpler and safer. All four families are `prefix:` plus fields (`ap:{id}:{nonce}:{y|n|a|x<key>}`,
+`pm:{pid}:{nonce}:{y|n}`, `pi:{nonce}`, `wt:{nonce}`), built and parsed by the bot-logic modules that own the
+nonces, and Discord's `custom_id`, WhatsApp's button id and Telegram's `callback_data` are all an opaque string
+the platform hands back. Decision (a deviation from the brief, to be confirmed, Q-C4): `ChoiceId` is that opaque
+string, **owned by bot logic** in one module `choice_id` (encoders, parsers, the 64-byte check against
+`caps.button_id_max`, vectors). The channel passes it through untouched. Then "identical strings" holds because
+nothing re-encodes them, and the two regexes in the poll loop (`bot.py:254, 273`) become parsers of that module
+on `Press.choice`. Had the channel produced the strings, every family would exist twice (a neutral struct and a
+Telegram encoder) with one more place to drift. A channel whose id space is smaller than 64 bytes would need a
+lookup table inside that channel; none is planned.
+
+**Scrub.** `DASH_KEY` (`bot.py:35, 337-338`) replaces dashboard link keys in the *whole raw message* with
+same-length `x` so entity offsets stay put. Contract for any channel: every string that reaches bot logic has
+passed `channel::scrub_secrets`. `TelegramChannel` runs it on the raw JSON text before decoding, as Python does,
+so the result is identical by construction; the vector `text_render`-style set gets one scrub group.
+
+**Errors.** Python branches on `e.error_code` in six places (`bot.py:977`, `approvals.py:187, 213, 244, 258`,
+`permissions.py:295`, `engine.py:163, 171`). `ChannelError` is `Refused` (code 400: content or target not
+accepted), `Denied` (other 4xx but 429: permanent), `Transient` (429, 5xx, network; carries `retry_after`),
+`Unsupported`, plus a `description` that is shown to the owner where Python shows `e.description`
+(`approvals.py:216`, `bot.py:1005`). The token never appears in any variant (6.4). The mapping is one function
+in `channel-telegram` with a test per Python branch.
+
+### 19.7 Owner port and the topic fallback
+
+Bot logic never calls `Channel::send` with `owner_chat_id` spelled out. It uses a small `OwnerPort` built in
+`main` over the profile's primary channel (the first configured; today the only one):
+
+- `notify(text)` is `bot.notify` (`bot.py:697-702`): plain, to the owner's main conversation, a failure is a
+  warning, not an error.
+- `notify_in(thread, content)` is the engine's `_notify_text` call and the approval and permission `_send`:
+  try the thread, and on `Refused` (the topic was deleted) resend to the main conversation. Python has this
+  five times with the same rule (`engine.py:158-166`, `approvals.py:181-187, 238-247`, `permissions.py:288-298`);
+  the port has it once in `channel` (`send_with_fallback`), tested against the fake channel with a refused topic.
+
+A watcher `notify` therefore goes: pipeline step, `OwnerPort::notify_in(thread from watch.settings, ...)`, the
+channel. The step has no channel field, so no spec, hash or `watch_spec` vector changes.
+
+### 19.8 Ids and the database without a schema change
+
+Stage 2 keeps the Python schema and contents (S12, 13.4: switch-back). So `ConvKey { chat, thread }` is
+`(chat_id, thread_id)` of Telegram, read and written to exactly the columns and settings keys listed in 19.2.
+`MessageId` is `message_id`. The poll cursor is `offsets.next_update_id`, saved before the update is handled
+(`bot.py:238-239`), through an `OffsetStore` trait that `channel-telegram` takes at construction (so the channel
+crate does not depend on rusqlite). Two rules keep the layer honest:
+
+- Bot logic treats `ConvKey` as opaque except two documented facts: `thread == 0` is the main conversation, and
+  `thread < 0` is a bot-internal watcher pseudo-topic (`watcher_thread_id`, `bot.py:1272`) that no channel ever
+  sees (it is only a key into the store and the logs; `Channel::send` is called with `thread 0` for watcher
+  reports, `bot.py:757`).
+- The sign test on `chat_id` is gone; `Conversation.kind` replaces it.
+
+What a second channel needs, as a **follow-up after 2f** (switch-back ends, a schema change is then allowed):
+a `channel TEXT NOT NULL DEFAULT 'telegram'` column in `conversations`, `runs`, `owner_messages`,
+`social_messages`, `wt_builders` and `offsets`, primary keys rebuilt to include it, the `settings` keys
+(`protected:`, `react:`, `topic-title:`) prefixed or split, and `runs.register`, `topic.get` and the chat-log
+directory names (`chatlog.py:19-27`) given the channel. Ids that are not integers (WhatsApp message ids are
+strings) need `message_id` to become TEXT, which also touches the daemon's `approvals.notified/decide`
+(`approvals.py:226, 314`), a stage 3 matter. Until then no second channel can be added; that is intended, and
+the trait does not pretend otherwise.
+
+### 19.9 Async shape, back-pressure, supervision
+
+- tokio as in 12. Each channel is one task: `Channel::run(inbox, stop)` owns connect (`getMe`, then
+  `setMyCommands` with errors ignored, `bot.py:224-228`) and the poll loop (error then 5 s wait, `:233-235`).
+- **Events are delivered one at a time, in order, by awaiting `inbox.on_event`.** There is no queue between the
+  channel and the bot. Python does the same: the loop body awaits `_already_running` and `_typed_on_ampis_phone`
+  (which call the network, up to 3 s for `device.quiet`) before it spawns the handler (`bot.py:240-247`). Those
+  two filters therefore live in the bot's `on_event`, run on the poll task, and spawn the handler task. The
+  offset is saved by the channel before `on_event` is called. The back-pressure is that the next `getUpdates`
+  is not sent until `on_event` returns, exactly as now. A bounded channel would move the filters to another
+  task and change the order of `answerCallbackQuery` and the device-quiet notes; not done.
+- Per-conversation order is the bot's locks (`_locks`, `_running`, batching timers), unchanged.
+- Supervision (S10): the `run` future of each channel is one of the supervised tasks named `poll-<profile>`;
+  if it ends, the bridge stops (`main.py:253-257`); shutdown cancels it through `stop`, then awaits (S2 style:
+  never abort). The restart message to pending batches goes through `OwnerPort`'s channel, 5 s each
+  (`bot.py:324-332`), after the pollers are cancelled.
+- **Several channels at once** is allowed by this shape, not built: a profile would own a `Vec<Arc<dyn
+  Channel>>`, spawn one `run` per channel with the same `Inbox`, and `Inbound` would carry the `ChannelId`.
+  What it does not yet have (and 19.8 lists) is store support; so the code has exactly one channel per profile
+  and a test that the profile constructor refuses two.
+
+### 19.10 Config
+
+Today's keys do not change and no key is added (rule 1). `bot_token_env`, `owner_ids`, `[[profiles.groups]]`
+and the top-level `telegram_api` (`config.py:78-80, 113-127, 167-183, 299-340`) are read as before; in Rust
+they build `TelegramCfg` and the profile's presence of a token means "the Telegram channel is enabled". The
+validation errors (exit 2, empty stdout, the same texts, including "Telegram chat ID" and "Telegram user IDs")
+stay byte-identical, so the config code keeps Telegram wording; it is a config of the Telegram channel.
+
+Follow-up only, not for stage 2: a profile would list channels, `[[profiles.channels]]` with `type =
+"telegram"` (taking today's keys), `type = "discord"` and so on, and the flat keys would stay accepted for one
+Telegram channel indefinitely as a shorthand. `owner_ids` would become per-channel owner accounts of one
+owner (Q-C1). Groups become per-channel. `[tools] approvals` already requires exactly one owner
+(`config.py:355`), which fits.
+
+### 19.11 Revised sub-stages (overrides the 2b row of S1, and adds to 2v, 2d, 2e)
+
+| Sub-stage | Content | Gate | Size |
+|---|---|---|---|
+| 2b | `channel` (types, traits, `Caps`, helpers, `FakeChannel`, conformance suite) and `channel-telegram` (`api`, `text`, `decode`, `encode`, `TelegramChannel`), harness cert fix | as before: unit tests, `text_render`, `text_hashes` and new text vectors, retry and back-off in virtual time against an in-process fake, cert fix on its own (Python green before and after). New: trait-level tests with `FakeChannel` (below), decode vectors, the 19.6 error-mapping test | XL (was L) |
+| 2c | unchanged. Config keeps the Telegram wording; the profile holds `TelegramCfg` | as S1 | XL |
+| 2v | adds: `main` builds `TelegramChannel`, `OwnerPort`, passes `Arc<dyn Channel>` to the bot; plain message path, `/cancel`, `pm:` buttons, restart message, supervision run against the **trait**, with Telegram behind it | contract tests as S1: still run on Telegram through the fake Bot API | L |
+| 2d | the rest of the bot against `dyn Channel`; `choice_id`; degradation tests; the attachment path calls `fetch` (naming and `inbox/` stay in bot logic); approvals, `/info`, `tgui` stubs use `send_choices` | contract tests on Telegram; plus the same bot tests re-run with `FakeChannel` in each degraded state (no buttons, no edit, no threads) | XL |
+| 2e | watcher engine uses `OwnerPort::notify_in`; the `telegram.protect` list is built by `TelegramChannel::tool_exposure()` plus the watchers' peers | as S1 | XL |
+
+Trait-level tests of 2b, in-process, no sockets:
+
+1. The conformance suite (about a dozen cases, a generic function taking any `Channel` and a scripted peer):
+   `send` splits and keeps order; fences stay balanced; `Refused` is returned for a rejected target;
+   `send_with_fallback` falls back once; `Sent.text` is returned; `edit` without buttons; `answer_press` is
+   called once per press; `run` saves the cursor before `on_event`; a failing `on_event` does not stop the loop;
+   `stop` ends `run` without aborting a send in flight. Run against `FakeChannel` in 2b and against
+   `TelegramChannel` over the in-process fake HTTP server in 2b; a future channel runs the same suite.
+2. `scrub_secrets`, `fit`, `budget` and `cut_chars` vectors from Python (`DASH_KEY`, `fit` at the UTF-16 limit,
+   the three Python budgets).
+3. `OwnerPort` with a refused topic.
+4. Decode vectors: Telegram update JSON to `Inbound` (mentions with astral characters before the mention,
+   `text_mention`, the topic-root reply, forward kinds, albums, each attachment name and size rule, location
+   and contact lines). They are the A3 vectors of section 9, now owned by `channel-telegram`.
+
+Contract tests: none change. `tests/contract/test_bridge_*.py` run unchanged against the Rust binary through
+the fake Telegram. That is the proof that the layer adds no outside difference. Python has no channel layer and
+gets none (port rule 5: no features in the process being ported).
+
+Re-estimate (replaces the 2b, 2d and total rows of section 14 for the layer only). 2b: Rust 2,200 becomes about
+3,800 (the layer: types and helpers 700, `FakeChannel` and conformance 500; `decode` and `encode` 700, which
+move out of 2d); tests and vectors 1,800 becomes about 3,300; elapsed 1.5 weeks becomes 2.5-3. 2d: Rust 5,500
+becomes about 5,100 (the message decoding, `_send_text`, `_deliver` file handling and forward notes left; the
+neutral types, `choice_id`, `OwnerPort` and degraded paths came in), tests 3,000 becomes about 3,600 (the
+degraded-state re-runs); elapsed unchanged at 2-3 weeks. Net over the whole stage: about +1,200 Rust, +1,700
+test and vector lines, about +1 week for one person (12-15 weeks single, 6-8 with two workers). The risk of
+the layer is not the Rust; it is the extra review surface of 2b, which is why the conformance suite exists.
+
+### 19.12 Risks and owner questions
+
+Risks, short:
+
+1. Over-abstraction: a trait with 15 methods is easy to get wrong without a second implementation. Mitigation:
+   only what Python calls; `FakeChannel` is a real second implementation in 2b; no `Edited`, no rich model, no
+   multi-channel store.
+2. Prose in argv: the system prompt and `PERMISSIONS_PROMPT` say "Telegram" (`bot.py:103, 118-119, 148, 807`)
+   and travel into claude's argv, which must stay byte-identical. They are built with `Prose.name` and checked
+   against the Python golden (A4). Lines that name Telegram as a tool (`bot.py:128, 156-160`) stay literal.
+3. Drift between `decode` and what Python reads from the raw dict: mitigated by the decode vectors from
+   Python's own update fixtures, including the odd cases of `_tagged`, `_for_ampi` and `_withheld_forward`.
+
+Questions (all recommended, **none blocks 2b**):
+
+- **Q-C1 identity.** Is the owner one person on all channels? Recommend yes: one owner per profile, each channel
+  lists the owner's accounts on it (`[tools] approvals` already demands one owner). Not blocking: 2b has one
+  channel.
+- **Q-C2 where notifications go.** Watcher `notify`, approval requests, permission requests and restart notes
+  go to the profile's primary channel (the first configured), not to all. Recommend yes; a per-watcher choice
+  would be a new spec field and so a new hash, so not now. Not blocking.
+- **Q-C3 approvals on a channel without buttons.** Recommend: not offered, never accepted as typed text
+  (19.5). Not blocking; matters when a second channel is designed.
+- **Q-C4 choice ids owned by bot logic** (19.6, a deviation from "the channel encodes `pm:`/`ap:`"). Recommend
+  keeping it; reversing it costs about 80 lines and a second set of vectors. Not blocking, but it fixes the
+  shape of `ButtonPress`, so please answer before 2b starts if you disagree.
+- **Q-C5 schema change.** Agree that the `channel` column and key rebuild are a follow-up after 2f, when
+  switch-back ends, and that no second channel is attempted before it. Not blocking.
+- **Q-C6 wording.** Per-channel system prompts (what Claude is told about where it talks) are a follow-up; stage
+  2 keeps the Telegram wording. Not blocking.
