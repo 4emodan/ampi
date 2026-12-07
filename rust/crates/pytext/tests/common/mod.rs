@@ -5,6 +5,8 @@
 pub mod python_cases;
 pub mod python_lower;
 pub mod python_sets;
+pub mod python_syntax;
+pub mod syntax;
 
 use pyjson::{PyStr, Value};
 

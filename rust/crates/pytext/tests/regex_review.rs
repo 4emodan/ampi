@@ -106,7 +106,14 @@ fn replacement_templates_as_parse_template() {
     bad(r"\g<1");
     bad(r"\g1");
     bad(r"\g<3>");
-    bad(r"\g<a>");
+    // an unknown group name is an IndexError in Python, not an re.error
+    for t in [r"\g<a>", "\\g<\u{e9}>"] {
+        assert_eq!(
+            two.sub("ab", t, 0).unwrap_err().kind,
+            ErrorKind::Index,
+            "template {t:?}"
+        );
+    }
     bad(r"\g<a\>>");
     bad(r"\10");
     bad(r"\12");

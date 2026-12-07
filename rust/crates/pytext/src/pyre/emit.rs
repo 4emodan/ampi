@@ -1,16 +1,17 @@
 //! Writes a parsed Python pattern as the syntax of the `regex` or `fancy-regex` crate.
 //!
 //! Every Python class (`\w \s \d` and their negations, inside sets too, `.`, `\b`, `$`) becomes an explicit
-//! construct built from the generated tables, never a Unicode class of the Rust crates. `re.I` is not passed on
-//! as `(?i)`: a literal or set becomes the class of all characters Python's matcher accepts for it
-//! (see [`crate::case`]).
+//! construct built from the generated tables (or, under `re.A`, from the ASCII classes), never a Unicode class
+//! of the Rust crates. `re.I` is not passed on as `(?i)`: a literal or set becomes the class of all characters
+//! Python's matcher accepts for it (see [`crate::case`]). The flags that Python applies to a part of the pattern
+//! (`(?i:...)`) are followed while writing, so the text never carries an inline flag.
 
 use std::sync::OnceLock;
 
 use super::class::{CharClass, MAX_CP};
 use super::error::{ErrorKind, PyReError};
 use super::flags::Flags;
-use super::parse::{Category, ClassItem, MAXREPEAT, Node};
+use super::parse::{Category, ClassItem, F_A, F_I, F_M, F_S, F_U, MAXREPEAT, Node};
 use crate::case;
 use crate::tables;
 
@@ -28,17 +29,50 @@ pub enum Mode {
 pub struct Emitted {
     /// Pattern text.
     pub src: String,
-    /// Uses lookaround, a backreference, `\b`/`\B` or Python's `$`.
+    /// Uses lookaround, a backreference, `\b`/`\B`, a conditional, an atomic group or Python's `$`.
     pub fancy: bool,
 }
 
-struct Emitter {
+/// The flags that change what a node matches, as they are at that node.
+#[derive(Debug, Clone, Copy)]
+struct Lex {
     ignore_case: bool,
     multiline: bool,
     dotall: bool,
+    ascii: bool,
+}
+
+impl Lex {
+    fn of(flags: Flags) -> Lex {
+        Lex {
+            ignore_case: flags.contains(Flags::I),
+            multiline: flags.contains(Flags::M),
+            dotall: flags.contains(Flags::S),
+            ascii: flags.contains(Flags::A),
+        }
+    }
+
+    /// `_combine_flags`: a type flag (`a`, `u`) turned on replaces the one in force.
+    fn scoped(self, add: u32, del: u32) -> Lex {
+        let on = |old: bool, bit: u32| (old || add & bit != 0) && del & bit == 0;
+        Lex {
+            ignore_case: on(self.ignore_case, F_I),
+            multiline: on(self.multiline, F_M),
+            dotall: on(self.dotall, F_S),
+            ascii: if add & (F_A | F_U) != 0 {
+                add & F_A != 0
+            } else {
+                self.ascii
+            },
+        }
+    }
+}
+
+struct Emitter {
+    lex: Lex,
     mode: Mode,
     fancy: bool,
-    word_text: Option<String>,
+    word_text: [Option<String>; 2],
 }
 
 /// Translates `node` under `flags`.
@@ -47,12 +81,10 @@ struct Emitter {
 /// `ErrorKind::Unsupported` for a backreference under `re.I` (Python compares lower-cased characters there).
 pub fn emit(node: &Node, flags: Flags, mode: Mode) -> Result<Emitted, PyReError> {
     let mut e = Emitter {
-        ignore_case: flags.contains(Flags::I),
-        multiline: flags.contains(Flags::M),
-        dotall: flags.contains(Flags::S),
+        lex: Lex::of(flags),
         mode,
         fancy: false,
-        word_text: None,
+        word_text: [None, None],
     };
     let mut out = String::new();
     e.node(node, true, &mut out)?;
@@ -60,6 +92,55 @@ pub fn emit(node: &Node, flags: Flags, mode: Mode) -> Result<Emitted, PyReError>
         src: out,
         fancy: e.fancy,
     })
+}
+
+/// The condition `search` of Python puts on the first character of a match that the pattern's own text does not
+/// show: when the pattern starts with a set, possibly inside groups, the compiler copies the set into the
+/// pattern's info block as a quick test, and compiles that copy under the flags of the whole pattern, not of the
+/// group it came from. So under `re.A` a `(?u:\w)` at the start finds nothing but ASCII letters when searching
+/// (`match` and `fullmatch` do not use the test). Returns the lookahead that applies it, or `None` when it
+/// cannot differ from the pattern itself.
+#[must_use]
+pub fn search_guard(node: &Node, flags: Flags) -> Option<String> {
+    let global = Lex::of(flags);
+    if !global.ascii {
+        // the copy is then the wider Unicode set: a necessary condition, never a visible one
+        return None;
+    }
+    let mut lex = global;
+    let mut cur = node;
+    loop {
+        match cur {
+            Node::Cat(v) => cur = v.first()?,
+            Node::Group { node, .. } => cur = node,
+            Node::Scoped { add, del, node } => {
+                lex = lex.scoped(*add, *del);
+                cur = node;
+            }
+            _ => break,
+        }
+    }
+    let Node::Set { negate, items } = cur else {
+        return None;
+    };
+    if lex.ascii || !items.iter().any(|it| matches!(it, ClassItem::Cat(_))) {
+        return None;
+    }
+    if lex.ignore_case {
+        // `_get_charset_prefix` gives up on a set with a cased literal or range
+        let cased = items.iter().any(|it| match *it {
+            ClassItem::Lit(cp) => is_cased(cp, false),
+            ClassItem::Range(a, b) => b > BMP_END || range_has_cased(a, b, false),
+            ClassItem::Cat(_) => false,
+        });
+        if cased {
+            return None;
+        }
+    }
+    Some(format!(
+        "(?={})",
+        class_text(&set_class(*negate, items, false, true))
+    ))
 }
 
 /// The largest [`weight`] of a pattern that is translated. About 30 microseconds of compile time per unit in an
@@ -72,8 +153,15 @@ pub const MAX_WEIGHT: u64 = 150_000;
 /// large automaton by itself, so a repeat of `\w` is expensive to compile where Python's matcher just loops.
 #[must_use]
 pub fn weight(node: &Node, flags: Flags) -> u64 {
-    let ignore_case = flags.contains(Flags::I);
-    let word = u64::try_from(tables::RE_W.len()).unwrap_or(u64::MAX);
+    weight_in(node, Lex::of(flags))
+}
+
+fn weight_in(node: &Node, lex: Lex) -> u64 {
+    let word = if lex.ascii {
+        4
+    } else {
+        u64::try_from(tables::RE_W.len()).unwrap_or(u64::MAX)
+    };
     match node {
         Node::Empty
         | Node::Begin
@@ -82,7 +170,7 @@ pub fn weight(node: &Node, flags: Flags) -> u64 {
         | Node::EndString
         | Node::Backref(_) => 1,
         Node::Lit(_) => {
-            if ignore_case {
+            if lex.ignore_case {
                 4
             } else {
                 1
@@ -90,20 +178,24 @@ pub fn weight(node: &Node, flags: Flags) -> u64 {
         }
         Node::Any => 2,
         Node::Set { negate, items } => {
-            let class = set_class(*negate, items, ignore_case).without_surrogates();
+            let class = set_class(*negate, items, lex.ignore_case, lex.ascii).without_surrogates();
             u64::try_from(class.ranges().len())
                 .unwrap_or(u64::MAX)
                 .max(1)
         }
         Node::Cat(v) | Node::Alt(v) => v
             .iter()
-            .fold(0u64, |acc, n| acc.saturating_add(weight(n, flags))),
-        Node::Group { node, .. } => weight(node, flags),
-        Node::Look { node, .. } => weight(node, flags).saturating_add(1),
+            .fold(0u64, |acc, n| acc.saturating_add(weight_in(n, lex))),
+        Node::Group { node, .. } | Node::Atomic(node) => weight_in(node, lex),
+        Node::Scoped { add, del, node } => weight_in(node, lex.scoped(*add, *del)),
+        Node::Cond { yes, no, .. } => weight_in(yes, lex)
+            .saturating_add(no.as_ref().map_or(0, |n| weight_in(n, lex)))
+            .saturating_add(1),
+        Node::Look { node, .. } => weight_in(node, lex).saturating_add(1),
         Node::WordBoundary | Node::NotWordBoundary => word.saturating_mul(2),
         Node::Repeat { node, min, max, .. } => {
             let copies = max.unwrap_or_else(|| min.saturating_add(1)).max(1);
-            weight(node, flags).saturating_mul(copies)
+            weight_in(node, lex).saturating_mul(copies)
         }
     }
 }
@@ -155,7 +247,35 @@ fn class_text(class: &CharClass) -> String {
     out
 }
 
-fn category_class(c: Category) -> CharClass {
+const ASCII_UPPER: (u32, u32) = (65, 90);
+
+fn ascii_lower(cp: u32) -> u32 {
+    if (ASCII_UPPER.0..=ASCII_UPPER.1).contains(&cp) {
+        cp + 32
+    } else {
+        cp
+    }
+}
+
+/// The classes of `\d \s \w` under `re.A`: ASCII only (`\s` is U+0009..U+000D and the space).
+fn ascii_category(c: Category) -> CharClass {
+    let digit = || CharClass::from_ranges([(48, 57)]);
+    let space = || CharClass::from_ranges([(9, 13), (32, 32)]);
+    let word = || CharClass::from_ranges([(48, 57), (65, 90), (95, 95), (97, 122)]);
+    match c {
+        Category::Digit => digit(),
+        Category::NotDigit => digit().complement(),
+        Category::Space => space(),
+        Category::NotSpace => space().complement(),
+        Category::Word => word(),
+        Category::NotWord => word().complement(),
+    }
+}
+
+fn category_class(c: Category, ascii: bool) -> CharClass {
+    if ascii {
+        return ascii_category(c);
+    }
     match c {
         Category::Digit => CharClass::from_table(tables::RE_D),
         Category::NotDigit => CharClass::from_table(tables::RE_D).complement(),
@@ -171,8 +291,17 @@ fn changed_set() -> &'static CharClass {
     SET.get_or_init(|| CharClass::from_ranges(case::lowered_points().iter().map(|&(c, _)| (c, c))))
 }
 
-/// `{ch : simple_lower(ch) in m}`: what `IN_UNI_IGNORE` accepts for a set whose lower-cased map is `m`.
-fn lower_preimage(m: &CharClass) -> CharClass {
+/// `{ch : lower(ch) in m}`: what `IN_UNI_IGNORE` (or `IN_IGNORE` under `re.A`) accepts for a set whose
+/// lower-cased map is `m`.
+fn lower_preimage(m: &CharClass, ascii: bool) -> CharClass {
+    if ascii {
+        let upper = CharClass::from_ranges([ASCII_UPPER]);
+        let keep = m.subtract(&upper);
+        let extra = (ASCII_UPPER.0..=ASCII_UPPER.1)
+            .filter(|&c| m.contains(c + 32))
+            .map(|c| (c, c));
+        return CharClass::from_ranges(keep.ranges().iter().copied().chain(extra));
+    }
     let keep = m.subtract(changed_set());
     let extra = case::lowered_points()
         .iter()
@@ -181,17 +310,38 @@ fn lower_preimage(m: &CharClass) -> CharClass {
     CharClass::from_ranges(keep.ranges().iter().copied().chain(extra))
 }
 
-/// The lower-cased literal and its `_EXTRA_CASES`.
-fn literal_map(cp: u32) -> CharClass {
+/// The lower-cased literal and (not under `re.A`) its `_EXTRA_CASES`.
+fn literal_map(cp: u32, ascii: bool) -> CharClass {
+    if ascii {
+        let lo = ascii_lower(cp);
+        return CharClass::from_ranges([(lo, lo)]);
+    }
     let lo = case::simple_lower(cp);
     CharClass::from_ranges(
         std::iter::once((lo, lo)).chain(case::extra_cases(lo).iter().map(|&k| (k, k))),
     )
 }
 
-/// `_optimize_charset` for a range: lower-cased image of the range, plus the extra cases of its members.
-fn range_map(a: u32, b: u32) -> CharClass {
+/// `_optimize_charset` for a range: lower-cased image of the range, plus (not under `re.A`) the extra cases of
+/// its members.
+fn range_map(a: u32, b: u32, ascii: bool) -> CharClass {
     let r = CharClass::from_ranges([(a, b)]);
+    if ascii {
+        let lo = a.max(ASCII_UPPER.0);
+        let hi = b.min(ASCII_UPPER.1);
+        let moved = if lo <= hi {
+            vec![(lo + 32, hi + 32)]
+        } else {
+            Vec::new()
+        };
+        return CharClass::from_ranges(
+            r.subtract(&CharClass::from_ranges([ASCII_UPPER]))
+                .ranges()
+                .iter()
+                .copied()
+                .chain(moved),
+        );
+    }
     let changed = case::lowered_points();
     let from = changed.partition_point(|&(c, _)| c < a);
     let inside: Vec<(u32, u32)> = changed
@@ -216,8 +366,21 @@ fn range_map(a: u32, b: u32) -> CharClass {
     image.union(&CharClass::from_ranges(extras))
 }
 
-fn range_has_cased(a: u32, b: u32) -> bool {
-    (a..=b.min(MAX_CP)).any(case::iscased)
+/// `iscased` of the matcher: `re.A` knows only the ASCII letters.
+fn is_cased(cp: u32, ascii: bool) -> bool {
+    if ascii {
+        (65..=90).contains(&cp) || (97..=122).contains(&cp)
+    } else {
+        case::iscased(cp)
+    }
+}
+
+fn range_has_cased(a: u32, b: u32, ascii: bool) -> bool {
+    if ascii {
+        (a <= 90 && b >= 65) || (a <= 122 && b >= 97)
+    } else {
+        (a..=b.min(MAX_CP)).any(case::iscased)
+    }
 }
 
 /// `RANGE_UNI_IGNORE`: the characters `L` (already lower-cased by the matcher) with `a <= L <= b` or
@@ -235,11 +398,11 @@ fn range_uni_ignore(a: u32, b: u32) -> CharClass {
 /// a range becomes `RANGE_UNI_IGNORE`. Either forces the case-insensitive treatment of the whole set.
 const BMP_END: u32 = 0xFFFF;
 
-fn set_class(negate: bool, items: &[ClassItem], ignore_case: bool) -> CharClass {
+fn set_class(negate: bool, items: &[ClassItem], ignore_case: bool, ascii: bool) -> CharClass {
     let hascased = ignore_case
         && items.iter().any(|it| match *it {
-            ClassItem::Lit(cp) => cp > BMP_END || case::iscased(cp),
-            ClassItem::Range(a, b) => b > BMP_END || range_has_cased(a, b),
+            ClassItem::Lit(cp) => cp > BMP_END || is_cased(cp, ascii),
+            ClassItem::Range(a, b) => b > BMP_END || range_has_cased(a, b, ascii),
             ClassItem::Cat(_) => false,
         });
     let mut ranges: Vec<(u32, u32)> = Vec::new();
@@ -249,7 +412,7 @@ fn set_class(negate: bool, items: &[ClassItem], ignore_case: bool) -> CharClass 
                 if hascased && cp > BMP_END {
                     ranges.push((cp, cp));
                 } else if hascased {
-                    ranges.extend_from_slice(literal_map(cp).ranges());
+                    ranges.extend_from_slice(literal_map(cp, ascii).ranges());
                 } else {
                     ranges.push((cp, cp));
                 }
@@ -257,7 +420,7 @@ fn set_class(negate: bool, items: &[ClassItem], ignore_case: bool) -> CharClass 
             ClassItem::Range(a, b) => {
                 if hascased {
                     if a <= BMP_END {
-                        ranges.extend_from_slice(range_map(a, b.min(BMP_END)).ranges());
+                        ranges.extend_from_slice(range_map(a, b.min(BMP_END), ascii).ranges());
                     }
                     if b > BMP_END {
                         ranges.extend_from_slice(range_uni_ignore(a, b).ranges());
@@ -266,20 +429,21 @@ fn set_class(negate: bool, items: &[ClassItem], ignore_case: bool) -> CharClass 
                     ranges.push((a, b));
                 }
             }
-            ClassItem::Cat(c) => ranges.extend_from_slice(category_class(c).ranges()),
+            ClassItem::Cat(c) => ranges.extend_from_slice(category_class(c, ascii).ranges()),
         }
     }
     let mut class = CharClass::from_ranges(ranges);
     if hascased {
-        class = lower_preimage(&class);
+        class = lower_preimage(&class, ascii);
     }
     if negate { class.complement() } else { class }
 }
 
 impl Emitter {
     fn word(&mut self) -> String {
-        self.word_text
-            .get_or_insert_with(|| class_text(&CharClass::from_table(tables::RE_W)))
+        let ascii = self.lex.ascii;
+        self.word_text[usize::from(ascii)]
+            .get_or_insert_with(|| class_text(&category_class(Category::Word, ascii)))
             .clone()
     }
 
@@ -287,17 +451,21 @@ impl Emitter {
         match node {
             Node::Empty => {}
             Node::Lit(cp) => {
-                if self.ignore_case && case::iscased(*cp) {
-                    let class = lower_preimage(&literal_map(*cp));
+                if self.lex.ignore_case && is_cased(*cp, self.lex.ascii) {
+                    let ascii = self.lex.ascii;
+                    let class = lower_preimage(&literal_map(*cp, ascii), ascii);
                     out.push_str(&class_text(&class));
                 } else {
                     push_literal(out, *cp);
                 }
             }
-            Node::Any => out.push_str(if self.dotall { "(?s:.)" } else { "[^\\n]" }),
-            Node::Set { negate, items } => {
-                out.push_str(&class_text(&set_class(*negate, items, self.ignore_case)))
-            }
+            Node::Any => out.push_str(if self.lex.dotall { "(?s:.)" } else { "[^\\n]" }),
+            Node::Set { negate, items } => out.push_str(&class_text(&set_class(
+                *negate,
+                items,
+                self.lex.ignore_case,
+                self.lex.ascii,
+            ))),
             Node::Cat(v) => {
                 let last = v.len().saturating_sub(1);
                 for (i, n) in v.iter().enumerate() {
@@ -319,14 +487,56 @@ impl Emitter {
                 self.node(node, tail, out)?;
                 out.push(')');
             }
+            Node::Scoped { add, del, node } => {
+                let outer = self.lex;
+                self.lex = outer.scoped(*add, *del);
+                out.push_str("(?:");
+                let r = self.node(node, tail, out);
+                out.push(')');
+                self.lex = outer;
+                r?;
+            }
+            Node::Atomic(node) => {
+                self.fancy = true;
+                out.push_str("(?>");
+                self.node(node, tail, out)?;
+                out.push(')');
+            }
             Node::Repeat {
                 node,
                 min,
                 max,
                 lazy,
+                possessive,
             } => {
                 let mut atom = String::new();
                 self.node(node, false, &mut atom)?;
+                if lookaround_only(node) {
+                    // fancy-regex refuses to repeat a lookaround. One that matches once matches again at the same
+                    // place, so `x{n,m}` with n >= 1 is `x`, `x*`, `x?` and `x{0,m}` are "x or nothing" (the
+                    // zero-width loop of Python takes `x` at most once), and `x{0}` never runs `x`.
+                    if *max == Some(0) {
+                        out.push_str(&format!("(?:(?!){atom}|)"));
+                    } else if *min >= 1 {
+                        out.push_str(&atom);
+                    } else {
+                        out.push_str(if *possessive { "(?>" } else { "(?:" });
+                        if *lazy {
+                            out.push('|');
+                            out.push_str(&atom);
+                        } else {
+                            out.push_str(&atom);
+                            out.push('|');
+                        }
+                        out.push(')');
+                    }
+                    return Ok(());
+                }
+                if *possessive {
+                    // `x*+` is `(?>x*)`
+                    self.fancy = true;
+                    out.push_str("(?>");
+                }
                 if is_atom(node) {
                     out.push_str(&atom);
                 } else {
@@ -338,10 +548,13 @@ impl Emitter {
                 if *lazy {
                     out.push('?');
                 }
+                if *possessive {
+                    out.push(')');
+                }
             }
-            Node::Begin => out.push_str(if self.multiline { "(?m:^)" } else { "\\A" }),
+            Node::Begin => out.push_str(if self.lex.multiline { "(?m:^)" } else { "\\A" }),
             Node::End => {
-                if self.multiline {
+                if self.lex.multiline {
                     out.push_str("(?m:$)");
                 } else if tail && self.mode == Mode::Full {
                     out.push_str("\\z");
@@ -379,7 +592,7 @@ impl Emitter {
                 out.push(')');
             }
             Node::Backref(n) => {
-                if self.ignore_case {
+                if self.lex.ignore_case {
                     return Err(PyReError::new(
                         ErrorKind::Unsupported,
                         "a backreference under re.I compares lower-cased characters in Python; not translated",
@@ -388,8 +601,36 @@ impl Emitter {
                 self.fancy = true;
                 out.push_str(&format!("(?:\\{n})"));
             }
+            Node::Cond { group, yes, no } => {
+                let mut y = String::new();
+                self.node(yes, false, &mut y)?;
+                let mut n = String::new();
+                if let Some(no) = no {
+                    self.node(no, false, &mut n)?;
+                }
+                // both branches empty: matches the empty string whether the group took part or not
+                if !(y.is_empty() && n.is_empty()) {
+                    self.fancy = true;
+                    out.push_str(&format!("(?({group})(?:{y})|(?:{n}))"));
+                }
+            }
         }
         Ok(())
+    }
+}
+
+/// Whether the text of `node` is a lookaround (or nothing) that fancy-regex will not repeat, however it is wrapped
+/// in non-capturing groups.
+fn lookaround_only(node: &Node) -> bool {
+    match node {
+        Node::Look { .. } | Node::Empty => true,
+        Node::Group { index: None, node } | Node::Scoped { node, .. } => lookaround_only(node),
+        Node::Cat(v) => v.len() == 1 && v.iter().all(lookaround_only),
+        // a repeat of a lookaround is the lookaround itself when it must run once
+        Node::Repeat { node, min, max, .. } => {
+            *min >= 1 && *max != Some(0) && lookaround_only(node)
+        }
+        _ => false,
     }
 }
 
@@ -397,7 +638,12 @@ impl Emitter {
 fn is_atom(node: &Node) -> bool {
     matches!(
         node,
-        Node::Lit(_) | Node::Any | Node::Set { .. } | Node::Group { .. }
+        Node::Lit(_)
+            | Node::Any
+            | Node::Set { .. }
+            | Node::Group { .. }
+            | Node::Scoped { .. }
+            | Node::Atomic(_)
     )
 }
 

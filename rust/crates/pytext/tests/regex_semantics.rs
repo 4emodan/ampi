@@ -202,7 +202,6 @@ fn patterns_that_python_rejects_are_errors() {
         "(?i)a(?s)",
         "a(?i)",
         r"(\1)",
-        "a{99999999999}",
         r"\Z*",
         r"\B*",
         "x{3}{2}",
@@ -217,51 +216,135 @@ fn patterns_that_python_rejects_are_errors() {
         let e = PyRegex::from_flag_bits(pattern, 0).expect_err(pattern);
         assert_eq!(e.kind, ErrorKind::Syntax, "{pattern}: {e}");
     }
-    // flags that cannot apply to a str pattern
+    // a count too large for Python's matcher is an OverflowError
+    assert_eq!(
+        PyRegex::from_flag_bits("a{99999999999}", 0)
+            .unwrap_err()
+            .kind,
+        ErrorKind::Overflow
+    );
+    // flags that cannot apply to a str pattern are a ValueError
     assert_eq!(
         PyRegex::from_flag_bits("a", 4).unwrap_err().kind,
-        ErrorKind::Syntax
+        ErrorKind::Value
     );
 }
 
 #[test]
 fn patterns_python_accepts_but_cannot_be_translated_are_errors() {
+    // one pattern for each `Unsupported` entry of `KNOWN_DIFFERENCES`
     for pattern in [
+        // named-escape
         r"\N{DIGIT ONE}",
-        "(?i:a)",
-        "(?-i:a)",
-        "a*+",
-        "a++",
-        "a?+",
-        "a{1,2}+",
-        "(?>a)",
-        "(?(1)a|b)",
-        "(?x) a",
-        "(?a)a",
-        // a capturing group that can match empty inside a loop: Python keeps the empty last iteration
+        r"[\N{DIGIT ONE}]",
+        // template-flag
+        "(?t)a",
+        // empty-capture-in-loop: Python keeps the empty last iteration
         "(a*)*",
         "(|a)+",
         "(a?){2,3}",
+        // skipped-capture-in-loop
+        "(?:(a)|b)*+c",
+        "(?:(a)|b)++c",
+        "(?:(a)|b)?+",
+        "(?:(?:(a)|b)(?=c))+",
+        "(?>(a)|b)+",
+        // conditional-open-group
+        "(?(1)a|b)(c)",
+        "(a(?(1)b|c))",
+        // limits
+        &format!("{}a{}", "(".repeat(151), ")".repeat(151)),
     ] {
         let e = PyRegex::from_flag_bits(pattern, 0).expect_err(pattern);
         assert_eq!(e.kind, ErrorKind::Unsupported, "{pattern}: {e}");
     }
-    // a backreference under re.I compares lower-cased characters in Python
+    // backreference-ignore-case: Python compares lower-cased characters
     assert_eq!(
         PyRegex::from_flag_bits(r"(a)\1", 2).unwrap_err().kind,
         ErrorKind::Unsupported
     );
-    // re.A, re.X, re.T, re.DEBUG
-    for bits in [256, 64, 1, 128] {
+    assert_eq!(
+        PyRegex::from_flag_bits(r"(?i)(a)\1", 0).unwrap_err().kind,
+        ErrorKind::Unsupported
+    );
+    // template-flag: re.T and re.DEBUG
+    for bits in [1, 128] {
         assert_eq!(
             PyRegex::from_flag_bits("a", bits).unwrap_err().kind,
             ErrorKind::Unsupported,
             "flags {bits}"
         );
     }
-    // the repeat of a lookaround is valid Python; the engine refuses it, and that is an error too
-    for pattern in ["(?=a)*", "(?!a)+"] {
-        assert!(PyRegex::from_flag_bits(pattern, 0).is_err(), "{pattern}");
+    // large-repeat: the weight limit (a class repeated so often that the automaton is huge)
+    for pattern in [r"\w{1000000}", r"\w{201}", r"(?:\w{100}){100}"] {
+        let e = PyRegex::from_flag_bits(pattern, 0).expect_err(pattern);
+        assert_eq!(e.kind, ErrorKind::Engine, "{pattern}: {e}");
+    }
+    assert!(PyRegex::from_flag_bits(r"\w{200}", 0).is_ok());
+    // split-groups
+    let e = PyRegex::from_flag_bits("(a)", 0)
+        .unwrap()
+        .split("bab")
+        .unwrap_err();
+    assert_eq!(e.kind, ErrorKind::Unsupported);
+}
+
+/// Everything that is left, in one place: the list is exactly this, and every entry is covered above or in
+/// `empty_matching_patterns_refuse_to_iterate` and `the_backtrack_limit_is_an_error_not_a_hang`.
+#[test]
+fn the_known_differences_are_exactly_these() {
+    let names: Vec<&str> = pytext::pyre::KNOWN_DIFFERENCES
+        .iter()
+        .map(|&(name, _)| name)
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "named-escape",
+            "template-flag",
+            "backreference-ignore-case",
+            "empty-capture-in-loop",
+            "skipped-capture-in-loop",
+            "conditional-open-group",
+            "large-repeat",
+            "limits",
+            "empty-matches",
+            "split-groups",
+            "backtrack-limit",
+        ]
+    );
+    assert!(
+        pytext::pyre::KNOWN_DIFFERENCES
+            .iter()
+            .all(|&(_, what)| !what.is_empty())
+    );
+}
+
+/// What used to be refused and is supported now, one example of each.
+#[test]
+fn supported_constructs_are_not_refused() {
+    for (pattern, bits) in [
+        ("(?x) a b # comment\n c", 0),
+        ("a b", 64),
+        ("(?i:a)b", 0),
+        ("(?-i:a)b", 2),
+        ("(?ia:a)", 0),
+        ("(?a)\\w", 0),
+        ("\\w", 256),
+        ("(?>a+)b", 0),
+        ("a*+b", 0),
+        ("a++b", 0),
+        ("a?+", 0),
+        ("a{1,2}+", 0),
+        ("(a)?(?(1)b|c)", 0),
+        ("(?P<n>a)(?(n)b|c)", 0),
+        ("(?P<\u{e9}>a)", 0),
+        ("(?=a)*", 0),
+        ("(?!a)+", 0),
+        ("(?<=a){2}b", 0),
+    ] {
+        PyRegex::from_flag_bits(pattern, bits)
+            .unwrap_or_else(|e| panic!("{pattern:?} {bits}: {e}"));
     }
 }
 

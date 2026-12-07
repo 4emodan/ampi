@@ -12,7 +12,9 @@ mod class;
 mod emit;
 mod error;
 mod flags;
+mod ident_data;
 mod parse;
+mod pystr;
 
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -24,6 +26,78 @@ use emit::{Emitted, Mode};
 
 /// The backtracking limit given to `fancy-regex` (its default).
 pub const DEFAULT_BACKTRACK_LIMIT: usize = 1_000_000;
+
+/// Every difference from Python 3.12's `re` that is left, in one place: what Python accepts (or runs) and
+/// [`PyRegex`] refuses, as `(name, what)`. Everything else that Python accepts compiles and matches the same, and
+/// everything that Python refuses is refused with its exception type, message and position (`tests/regex_syntax.rs`
+/// checks both against Python 3.12.3; `tests/regex_semantics.rs` checks that this list is exactly what is refused).
+///
+/// * `named-escape`: `\N{NAME}`, inside and outside a set. It needs the Unicode name table: 32,943 names that
+///   are not algorithmic (875,487 bytes as text, about 440 KB packed with a word dictionary), the aliases and
+///   the algorithmic names, with no crate to take them from. Refused as [`ErrorKind::Unsupported`], also where
+///   Python says `undefined character name` (the table is what would tell).
+/// * `template-flag`: `re.T` and `(?t)`, which only matter to a repeat (Python then raises), and `re.DEBUG`,
+///   which prints the parsed pattern. Refused as [`ErrorKind::Unsupported`].
+/// * `backreference-ignore-case`: a backreference (`\1`, `(?P=n)`) where `re.I` is in force compares
+///   lower-cased characters in Python; the engines compare differently. [`ErrorKind::Unsupported`].
+/// * `empty-capture-in-loop`: a capturing group that can match the empty string inside a loop (`(a*)*`):
+///   Python records the empty last iteration, the engines keep the last non-empty one. [`ErrorKind::Unsupported`].
+/// * `skipped-capture-in-loop`: a capturing group that a pass of a loop may leave out (`(?:(a)|b)`), when the
+///   loop is possessive (`*+`; Python does not undo the marks of a failed pass, so `(?:(a)|b)*+c` on `abc` gives
+///   group 1 = (1, 1)) or when the backtracking engine runs it (a loop with a lookaround, atomic group,
+///   backreference, conditional, `\b` or `$` in it; the engine forgets the group at a pass that leaves it out,
+///   Python keeps the value of the earlier pass). [`ErrorKind::Unsupported`].
+/// * `conditional-open-group`: `(?(1)a|b)` where group 1 is still open or defined later in the pattern. Python
+///   decides from its marks, which the engine does not keep that way. [`ErrorKind::Unsupported`].
+/// * `large-repeat`: a class repeated so often that the engine automaton would be huge (`\w{1000000}`, which
+///   Python runs as a loop): the weight limit of [`PyRegex::new`]. [`ErrorKind::Engine`].
+/// * `limits`: more than 1000 capturing groups, or groups nested more than 150 deep. [`ErrorKind::Unsupported`].
+/// * `empty-matches`: `finditer`, `sub` and `split` on a pattern that can match the empty string (the
+///   rules of Python 3.7+ for an empty match next to a non-empty one). [`ErrorKind::EmptyMatch`].
+/// * `split-groups`: `split` on a pattern with capturing groups (Python also returns the groups).
+///   [`ErrorKind::Unsupported`].
+/// * `backtrack-limit`: a search that exceeds the backtracking budget of `fancy-regex`, where Python runs on
+///   (perhaps for a very long time). [`ErrorKind::BacktrackLimit`].
+pub const KNOWN_DIFFERENCES: &[(&str, &str)] = &[
+    (
+        "named-escape",
+        r"\N{NAME} (needs the Unicode name table, about 440 KB packed)",
+    ),
+    ("template-flag", "re.T, (?t) and re.DEBUG"),
+    (
+        "backreference-ignore-case",
+        r"a backreference under re.I (\1, (?P=n))",
+    ),
+    (
+        "empty-capture-in-loop",
+        "a capturing group that can match empty inside a loop, like (a*)*",
+    ),
+    (
+        "skipped-capture-in-loop",
+        "a group a pass of a possessive loop, or of a loop with lookarounds, may leave out, like (?:(a)|b)*+",
+    ),
+    (
+        "conditional-open-group",
+        "(?(1)a|b) on a group that is still open or defined later",
+    ),
+    (
+        "large-repeat",
+        r"a class repeated so often that the automaton is huge, like \w{1000000}",
+    ),
+    (
+        "limits",
+        "more than 1000 groups, or nested more than 150 deep",
+    ),
+    (
+        "empty-matches",
+        "finditer, sub and split on a pattern that can match the empty string",
+    ),
+    ("split-groups", "split on a pattern with capturing groups"),
+    (
+        "backtrack-limit",
+        "a search that exceeds the fancy-regex backtracking budget",
+    ),
+];
 
 enum Engine {
     Plain(regex::Regex),
@@ -177,7 +251,8 @@ impl PyRegex {
     /// As [`PyRegex::new`] with the flags as Python's integer (`re.I | re.S` is 18).
     ///
     /// # Errors
-    /// As [`PyRegex::new`]; `re.L`, `re.A`, `re.X`, `re.T` and `re.DEBUG` are [`ErrorKind::Unsupported`].
+    /// As [`PyRegex::new`]; `re.L` and `re.A | re.U` are [`ErrorKind::Value`] (Python's `ValueError`), `re.T`
+    /// and `re.DEBUG` are [`ErrorKind::Unsupported`]; bits that are no flag are ignored, as Python does.
     pub fn from_flag_bits(pattern: &str, bits: u32) -> Result<Self, PyReError> {
         Self::new(pattern, Flags::from_bits(bits))
     }
@@ -194,22 +269,8 @@ impl PyRegex {
         flags: Flags,
         limit: usize,
     ) -> Result<Self, PyReError> {
-        let known = Flags::I | Flags::M | Flags::S | Flags::U;
-        let extra = flags.bits() & !known.bits();
-        if extra & 4 != 0 {
-            return Err(PyReError::new(
-                ErrorKind::Syntax,
-                "cannot use LOCALE flag with a str pattern",
-            ));
-        }
-        if extra != 0 {
-            return Err(PyReError::new(
-                ErrorKind::Unsupported,
-                format!("flags {extra:#x} (re.A, re.X, re.T, re.DEBUG) are not translated"),
-            ));
-        }
-        let parsed = parse::parse(pattern)?;
-        let flags = flags | parsed.inline_flags;
+        let parsed = parse::parse(pattern, flags.bits())?;
+        let flags = Flags::from_bits(parsed.flags);
         let min_width = parsed.min_width;
         let weight = emit::weight(&parsed.node, flags);
         if weight > emit::MAX_WEIGHT {
@@ -224,6 +285,14 @@ impl PyRegex {
         }
         let search_form = emit::emit(&parsed.node, flags, Mode::Search)?;
         let full_form = emit::emit(&parsed.node, flags, Mode::Full)?;
+        // only `search` (and what runs on it) takes the first-character test of Python's info block
+        let searched = match emit::search_guard(&parsed.node, flags) {
+            Some(guard) => emit::Emitted {
+                src: format!("{guard}{}", search_form.src),
+                fancy: true,
+            },
+            None => search_form.clone(),
+        };
         let me = Self {
             pattern: pattern.to_owned(),
             flags,
@@ -232,7 +301,7 @@ impl PyRegex {
             min_width,
             limit,
             anchored: Variant::new(search_form.clone(), "\\A(?:", ")"),
-            search: Variant::new(search_form, "", ""),
+            search: Variant::new(searched, "", ""),
             full: Variant::new(full_form, "\\A(?:", ")\\z"),
         };
         // surface an engine refusal now, for every form
@@ -520,137 +589,208 @@ fn octal_char(v: u32) -> char {
 
 /// `re._parser.parse_template` (Python 3.12) for a str template: `\g<name>` and `\g<digits>` (ASCII digits only),
 /// `\0` with up to two more octal digits, `\1`..`\99` as group references, three octal digits (first 0-3) as an
-/// octal escape, the escapes `\a \b \f \n \r \t \v \\`, and an error for any other `\` + ASCII letter.
+/// octal escape, the escapes `\a \b \f \n \r \t \v \\`, and an error for any other `\` + ASCII letter. The
+/// errors are Python's, with its messages and positions (an index into the template); a `\g<name>` of a group
+/// the pattern lacks is an `IndexError`, so [`ErrorKind::Index`].
 fn parse_template(template: &str, re: &PyRegex) -> Result<Vec<TemplatePart>, PyReError> {
-    let bad = |m: String| PyReError::new(ErrorKind::Syntax, m);
     let chars: Vec<char> = template.chars().collect();
-    let mut parts: Vec<TemplatePart> = Vec::new();
-    let mut text = String::new();
-    let mut i = 0;
-    let addgroup = |parts: &mut Vec<TemplatePart>, text: &mut String, idx: usize| {
+    let lone = parse::ends_with_lone_backslash(&chars).then(|| chars.len() - 1);
+    let mut t = TemplateParser {
+        chars,
+        pos: 0,
+        hi: 0,
+    };
+    let out = t.run(re);
+    // the tokenizer raises it when the token before the backslash is read, over any error that comes later
+    if let Some(l) = lone
+        && t.hi.max(t.pos) >= l
+    {
+        return Err(PyReError::new(ErrorKind::Syntax, "bad escape (end of pattern)").at(l));
+    }
+    out
+}
+
+struct TemplateParser {
+    chars: Vec<char>,
+    pos: usize,
+    hi: usize,
+}
+
+impl TemplateParser {
+    fn error(&self, msg: impl Into<String>, offset: usize) -> PyReError {
+        PyReError::new(ErrorKind::Syntax, msg).at(self.pos.saturating_sub(offset))
+    }
+
+    fn bump(&mut self) -> Option<char> {
+        let c = self.chars.get(self.pos).copied()?;
+        self.pos += 1;
+        self.hi = self.hi.max(self.pos);
+        Some(c)
+    }
+
+    /// The next token: a character, or a backslash and the character after it.
+    fn token(&mut self) -> Option<String> {
+        let c = self.bump()?;
+        let mut tok = String::from(c);
+        if c == '\\'
+            && let Some(d) = self.bump()
+        {
+            tok.push(d);
+        }
+        Some(tok)
+    }
+
+    fn peek(&self) -> Option<char> {
+        self.chars.get(self.pos).copied()
+    }
+
+    /// `getuntil('>', "group name")`.
+    fn group_name(&mut self) -> Result<String, PyReError> {
+        let mut name = String::new();
+        let mut len = 0usize;
+        loop {
+            let Some(tok) = self.token() else {
+                return Err(if name.is_empty() {
+                    self.error("missing group name", 0)
+                } else {
+                    self.error("missing >, unterminated name", len)
+                });
+            };
+            if tok == ">" {
+                if name.is_empty() {
+                    return Err(self.error("missing group name", 1));
+                }
+                return Ok(name);
+            }
+            len += tok.chars().count();
+            name.push_str(&tok);
+        }
+    }
+
+    fn run(&mut self, re: &PyRegex) -> Result<Vec<TemplatePart>, PyReError> {
+        let mut parts: Vec<TemplatePart> = Vec::new();
+        let mut text = String::new();
+        while let Some(this) = self.token() {
+            let mut cs = this.chars();
+            if cs.next() != Some('\\') {
+                text.push_str(&this);
+                continue;
+            }
+            let Some(c) = cs.next() else {
+                continue;
+            };
+            match c {
+                'g' => {
+                    if self.peek() != Some('<') {
+                        return Err(self.error("missing <", 0));
+                    }
+                    self.bump();
+                    let name = self.group_name()?;
+                    let len = name.chars().count();
+                    let idx = if name.chars().all(|x| x.is_ascii_digit()) {
+                        let n = parse::py_int(&name)?;
+                        if n >= 1_073_741_823 {
+                            return Err(self.error(format!("invalid group reference {n}"), len + 1));
+                        }
+                        usize::try_from(n).unwrap_or(usize::MAX)
+                    } else {
+                        if !pystr::is_identifier(&name) {
+                            return Err(self.error(
+                                format!("bad character in group name {}", pystr::repr(&name)),
+                                len + 1,
+                            ));
+                        }
+                        match re.group_index(&name) {
+                            Some(k) => k,
+                            None => {
+                                return Err(PyReError::new(
+                                    ErrorKind::Index,
+                                    format!("unknown group name {}", pystr::repr(&name)),
+                                ));
+                            }
+                        }
+                    };
+                    self.add_group(re, &mut parts, &mut text, idx, len + 1)?;
+                }
+                '0' => {
+                    let mut v = 0;
+                    for _ in 0..2 {
+                        match self.peek() {
+                            Some(d) if is_octal(d) => {
+                                v = v * 8 + (u32::from(d) - u32::from('0'));
+                                self.bump();
+                            }
+                            _ => break,
+                        }
+                    }
+                    text.push(octal_char(v));
+                }
+                '1'..='9' => {
+                    let mut digits = String::from(c);
+                    let mut octal = false;
+                    if let Some(d) = self.peek().filter(char::is_ascii_digit) {
+                        digits.push(d);
+                        self.bump();
+                        if is_octal(c)
+                            && is_octal(d)
+                            && let Some(e) = self.peek().filter(|&e| is_octal(e))
+                        {
+                            digits.push(e);
+                            self.bump();
+                            octal = true;
+                            let v = u32::from_str_radix(&digits, 8).unwrap_or(u32::MAX);
+                            if v > 0o377 {
+                                return Err(self.error(
+                                    format!(
+                                        "octal escape value \\{digits} outside of range 0-0o377"
+                                    ),
+                                    digits.len() + 1,
+                                ));
+                            }
+                            text.push(octal_char(v));
+                        }
+                    }
+                    if !octal {
+                        let idx = usize::try_from(parse::py_int(&digits)?).unwrap_or(usize::MAX);
+                        self.add_group(re, &mut parts, &mut text, idx, digits.len())?;
+                    }
+                }
+                'a' => text.push('\u{7}'),
+                'b' => text.push('\u{8}'),
+                'f' => text.push('\u{c}'),
+                'n' => text.push('\n'),
+                'r' => text.push('\r'),
+                't' => text.push('\t'),
+                'v' => text.push('\u{b}'),
+                '\\' => text.push('\\'),
+                c if c.is_ascii_alphabetic() => {
+                    return Err(self.error(format!("bad escape \\{c}"), 2));
+                }
+                c => {
+                    text.push('\\');
+                    text.push(c);
+                }
+            }
+        }
+        flush(&mut parts, &mut text);
+        Ok(parts)
+    }
+
+    fn add_group(
+        &self,
+        re: &PyRegex,
+        parts: &mut Vec<TemplatePart>,
+        text: &mut String,
+        idx: usize,
+        offset: usize,
+    ) -> Result<(), PyReError> {
         if idx > re.groups {
-            return Err(bad(format!("invalid group reference {idx}")));
+            return Err(self.error(format!("invalid group reference {idx}"), offset));
         }
         flush(parts, text);
         parts.push(TemplatePart::Group(idx));
         Ok(())
-    };
-    while i < chars.len() {
-        let c = chars[i];
-        i += 1;
-        if c != '\\' {
-            text.push(c);
-            continue;
-        }
-        let Some(&n) = chars.get(i) else {
-            return Err(bad("bad escape (end of pattern)".into()));
-        };
-        i += 1;
-        match n {
-            'g' => {
-                if chars.get(i) != Some(&'<') {
-                    return Err(bad("missing <".into()));
-                }
-                i += 1;
-                // Tokenizer.getuntil: a backslash and the next character are one token, never the terminator
-                let mut name = String::new();
-                loop {
-                    let Some(&x) = chars.get(i) else {
-                        return Err(bad(if name.is_empty() {
-                            "missing group name".into()
-                        } else {
-                            "missing >, unterminated name".into()
-                        }));
-                    };
-                    i += 1;
-                    if x == '>' {
-                        if name.is_empty() {
-                            return Err(bad("missing group name".into()));
-                        }
-                        break;
-                    }
-                    name.push(x);
-                    if x == '\\' {
-                        let Some(&y) = chars.get(i) else {
-                            return Err(bad("bad escape (end of pattern)".into()));
-                        };
-                        i += 1;
-                        name.push(y);
-                    }
-                }
-                let idx = if name.bytes().all(|b| b.is_ascii_digit()) {
-                    name.parse::<usize>().unwrap_or(usize::MAX)
-                } else if let Some(k) = re.group_index(&name) {
-                    k
-                } else if name
-                    .chars()
-                    .next()
-                    .is_some_and(|f| f == '_' || f.is_alphabetic())
-                    && name.chars().all(|x| x == '_' || x.is_alphanumeric())
-                {
-                    return Err(bad(format!("unknown group name {name:?}")));
-                } else {
-                    return Err(bad(format!("bad character in group name {name:?}")));
-                };
-                addgroup(&mut parts, &mut text, idx)?;
-            }
-            '0' => {
-                let mut v = 0;
-                for _ in 0..2 {
-                    match chars.get(i) {
-                        Some(&d) if is_octal(d) => {
-                            v = v * 8 + (u32::from(d) - u32::from('0'));
-                            i += 1;
-                        }
-                        _ => break,
-                    }
-                }
-                text.push(octal_char(v));
-            }
-            '1'..='9' => {
-                let mut digits = String::from(n);
-                let mut octal = false;
-                if let Some(&d) = chars.get(i).filter(|d| d.is_ascii_digit()) {
-                    digits.push(d);
-                    i += 1;
-                    if is_octal(n)
-                        && is_octal(d)
-                        && let Some(&e) = chars.get(i).filter(|&&e| is_octal(e))
-                    {
-                        digits.push(e);
-                        i += 1;
-                        octal = true;
-                        let v = u32::from_str_radix(&digits, 8).unwrap_or(u32::MAX);
-                        if v > 0o377 {
-                            return Err(bad(format!(
-                                "octal escape value \\{digits} outside of range 0-0o377"
-                            )));
-                        }
-                        text.push(octal_char(v));
-                    }
-                }
-                if !octal {
-                    let idx: usize = digits.parse().unwrap_or(usize::MAX);
-                    addgroup(&mut parts, &mut text, idx)?;
-                }
-            }
-            'a' => text.push('\u{7}'),
-            'b' => text.push('\u{8}'),
-            'f' => text.push('\u{c}'),
-            'n' => text.push('\n'),
-            'r' => text.push('\r'),
-            't' => text.push('\t'),
-            'v' => text.push('\u{b}'),
-            '\\' => text.push('\\'),
-            c if c.is_ascii_alphabetic() => return Err(bad(format!("bad escape \\{c}"))),
-            c => {
-                text.push('\\');
-                text.push(c);
-            }
-        }
     }
-    flush(&mut parts, &mut text);
-    Ok(parts)
 }
 
 fn flush(parts: &mut Vec<TemplatePart>, text: &mut String) {
