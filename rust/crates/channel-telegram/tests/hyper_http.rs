@@ -76,6 +76,98 @@ async fn a_server_that_never_answers_is_a_timeout() {
     assert_eq!(e.0, NetworkKind::Timeout);
 }
 
+/// A server that reads the request body `step` bytes at a time with `pause` between, or (`pause` of `None`) stops
+/// reading after the first step; it answers `{"ok":true,"result":true}` once the whole body is in.
+async fn slow_reader(step: usize, pause: Option<Duration>) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let (mut sock, _) = listener.accept().await.unwrap();
+        let mut head = Vec::new();
+        let mut one = [0u8; 1];
+        while !head.ends_with(b"\r\n\r\n") {
+            if sock.read(&mut one).await.unwrap_or(0) == 0 {
+                return;
+            }
+            head.push(one[0]);
+        }
+        let text = String::from_utf8_lossy(&head).to_ascii_lowercase();
+        let len: usize = text
+            .lines()
+            .find_map(|l| {
+                l.strip_prefix("content-length:")
+                    .map(|v| v.trim().parse().unwrap())
+            })
+            .unwrap();
+        let mut got = 0;
+        let mut buf = vec![0u8; step];
+        while got < len {
+            let n = sock.read(&mut buf).await.unwrap_or(0);
+            if n == 0 {
+                return;
+            }
+            got += n;
+            match pause {
+                Some(p) => tokio::time::sleep(p).await,
+                None => {
+                    tokio::time::sleep(Duration::from_secs(60)).await;
+                    return;
+                }
+            }
+        }
+        let body = br#"{"ok":true,"result":true}"#;
+        let reply = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", body.len());
+        let _ = sock.write_all(reply.as_bytes()).await;
+        let _ = sock.write_all(body).await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    });
+    url
+}
+
+fn upload(len: usize, timeout: Duration) -> HttpRequest {
+    HttpRequest {
+        path: "/botX/sendDocument".into(),
+        content_type: "multipart/form-data; boundary=b".into(),
+        body: vec![7u8; len],
+        timeout,
+    }
+}
+
+/// httpx's `timeout=T` is per operation: an upload that takes far longer than `T` in all but never waits `T` for
+/// the socket is not cut off.
+#[tokio::test]
+async fn a_slow_upload_that_keeps_moving_outlasts_the_timeout() {
+    // about 25 MB/s; the kernel buffers some megabytes, and Linux wakes a blocked writer only when a third of its
+    // send buffer is free, so the socket moves in bursts some tens of milliseconds apart
+    let url = slow_reader(256 * 1024, Some(Duration::from_millis(10))).await;
+    let http = HyperHttp::new(&url, &Roots::Pem(CA.to_vec()), true).unwrap();
+    let timeout = Duration::from_millis(400);
+    let t = std::time::Instant::now();
+    let r = http.post(upload(80 * 1024 * 1024, timeout)).await.unwrap();
+    assert_eq!(r.status, 200);
+    assert!(
+        t.elapsed() > timeout * 2,
+        "the test must take longer than the timeout to mean anything: {:?}",
+        t.elapsed()
+    );
+}
+
+/// ... and one that stalls for `T` is.
+#[tokio::test]
+async fn an_upload_that_stalls_is_a_timeout() {
+    let url = slow_reader(64 * 1024, None).await;
+    let http = HyperHttp::new(&url, &Roots::Pem(CA.to_vec()), true).unwrap();
+    let t = std::time::Instant::now();
+    // larger than what the kernel buffers on both ends of the socket take
+    let e = http
+        .post(upload(96 * 1024 * 1024, Duration::from_millis(300)))
+        .await
+        .unwrap_err();
+    assert_eq!(e.0, NetworkKind::Timeout);
+    assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
+}
+
 #[allow(deprecated)] // the ring provider, as in `HyperHttp` (the replacement needs another feature)
 /// A one-shot HTTPS server on a thread: answers every request on one connection with a `getMe` reply.
 fn tls_server() -> u16 {
