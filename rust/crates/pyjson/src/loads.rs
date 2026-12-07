@@ -344,7 +344,8 @@ impl Parser<'_> {
                     b't' => '\t',
                     _ => return Err(self.decode_error("Invalid \\escape", i - 1)),
                 };
-                out.push_code_point(u32::from(c));
+                let pushed = out.push_code_point(u32::from(c));
+                debug_assert!(pushed, "a decoded or copied code point is at most U+10FFFF");
                 i += 1;
                 continue;
             }
@@ -369,7 +370,8 @@ impl Parser<'_> {
                     i = after + 6;
                 }
             }
-            out.push_code_point(cp);
+            let pushed = out.push_code_point(cp);
+            debug_assert!(pushed, "a decoded or copied code point is at most U+10FFFF");
         }
     }
 }

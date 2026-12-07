@@ -78,7 +78,7 @@ pub fn dumps(value: &Value, opts: &DumpOptions) -> Result<String, DumpError> {
 /// `json.dumps(value, ...)` as the Python `str` it is (which may hold a lone surrogate).
 ///
 /// # Errors
-/// [`DumpError::OutOfRangeFloat`], [`DumpError::IntDigits`] (an int of more than 4300 digits),
+/// [`DumpError::NonFiniteFloat`], [`DumpError::IntDigits`] (an int of more than 4300 digits),
 /// [`DumpError::Recursion`].
 pub fn dumps_py(value: &Value, opts: &DumpOptions) -> Result<PyStr, DumpError> {
     let (item_sep, key_sep) = match &opts.separators {
@@ -246,10 +246,12 @@ impl Writer<'_> {
                 0x0C => self.out.push_str("\\f"),
                 0x00..=0x1F => self.out.push_str(&format!("\\u{cp:04x}")),
                 0x20..=0x7E => {
-                    self.out.push_code_point(cp);
+                    let pushed = self.out.push_code_point(cp);
+                    debug_assert!(pushed, "a code point of a string is at most U+10FFFF");
                 }
                 _ if !ascii => {
-                    self.out.push_code_point(cp);
+                    let pushed = self.out.push_code_point(cp);
+                    debug_assert!(pushed, "a code point of a string is at most U+10FFFF");
                 }
                 0x10000.. => {
                     let v = cp - 0x10000;

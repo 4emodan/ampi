@@ -18,7 +18,6 @@ mod pystr;
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-pub use class::CharClass;
 pub use error::{ErrorKind, PyReError};
 pub use flags::Flags;
 
@@ -162,6 +161,60 @@ fn budget(base: usize, text_len: usize) -> usize {
 
 type Built = Result<Engine, PyReError>;
 
+/// How `search` finds a match with a pattern that needs `fancy-regex` (lookaround, `\b`, `\B`, `$`): the VM of
+/// `fancy-regex` tries every start position one by one, about 0.7 microseconds a byte for `\b(?:HTTP|status)...`,
+/// where the `regex` crate scans a megabyte in a few milliseconds. So the places where a match can start are found
+/// with `plain`, the pattern without its assertions (a superset: wherever the real pattern matches, it matches),
+/// and each place is checked with `fancy-regex` on a text that starts `context` characters before it (what a
+/// lookbehind or `\b` looks at), the pattern anchored there. The result is the one of a search over every
+/// position: the first start where the real pattern matches, the same alternative of it.
+struct Prefilter {
+    plain: regex::Regex,
+    /// The characters before a start that a check looks at (at least 1).
+    context: usize,
+    /// The translated pattern, with the first-character test.
+    src: String,
+    /// Anchored checks, one per number of context characters that the text had before the start.
+    checks: Mutex<Vec<(usize, Arc<Built>)>>,
+}
+
+impl Prefilter {
+    fn new(plain_src: &str, context: usize, src: &str) -> Option<Self> {
+        let plain = regex::RegexBuilder::new(plain_src)
+            .size_limit(64 << 20)
+            .build()
+            .ok()?;
+        Some(Self {
+            plain,
+            context,
+            src: src.to_owned(),
+            checks: Mutex::new(Vec::new()),
+        })
+    }
+
+    fn check(&self, before: usize, limit: usize) -> Arc<Built> {
+        let mut checks = self.checks.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, b)) = checks.iter().find(|(n, _)| *n == before) {
+            return Arc::clone(b);
+        }
+        let src = if before == 0 {
+            format!("\\A(?:{})", self.src)
+        } else {
+            format!("\\A(?s:.){{{before}}}(?:{})", self.src)
+        };
+        let b = Arc::new(Engine::build(&src, true, budget(limit, 0)));
+        checks.push((before, Arc::clone(&b)));
+        b
+    }
+}
+
+/// The checks a search may make before it gives up on the shortcut and runs the whole text through
+/// `fancy-regex`, as it would without it: a pattern whose candidates mostly fail the check (`\bx` on `xxxx...`)
+/// is no faster that way, and this keeps it from being slower.
+const MAX_CHECKS_BASE: usize = 256;
+/// The bytes the `regex` crate may scan, per byte of text, over all the candidates of one search.
+const MAX_SCAN_PER_BYTE: usize = 16;
+
 /// One translated form of the pattern, compiled on first use. A `fancy-regex` engine has its backtrack limit
 /// fixed at build time, so one engine is kept per budget (one per power of two of the text length).
 struct Variant {
@@ -169,6 +222,7 @@ struct Variant {
     prefix: &'static str,
     suffix: &'static str,
     built: Mutex<Vec<(usize, Arc<Built>)>>,
+    pre: Option<Prefilter>,
 }
 
 impl Variant {
@@ -178,6 +232,7 @@ impl Variant {
             prefix,
             suffix,
             built: Mutex::new(Vec::new()),
+            pre: None,
         }
     }
 
@@ -293,6 +348,12 @@ impl PyRegex {
             },
             None => search_form.clone(),
         };
+        let mut search_variant = Variant::new(searched, "", "");
+        if search_variant.emitted.fancy
+            && let Some((plain, context)) = emit::superset(&parsed.node, flags)
+        {
+            search_variant.pre = Prefilter::new(&plain, context, &search_variant.emitted.src);
+        }
         let me = Self {
             pattern: pattern.to_owned(),
             flags,
@@ -301,7 +362,7 @@ impl PyRegex {
             min_width,
             limit,
             anchored: Variant::new(search_form.clone(), "\\A(?:", ")"),
-            search: Variant::new(searched, "", ""),
+            search: search_variant,
             full: Variant::new(full_form, "\\A(?:", ")\\z"),
         };
         // surface an engine refusal now, for every form
@@ -354,16 +415,73 @@ impl PyRegex {
         text: &'t str,
         pos: usize,
     ) -> Result<Option<PyMatch<'t>>, PyReError> {
-        let built = v.ready(self.limit, text.len())?;
-        let Ok(engine) = &*built else {
-            return Err(PyReError::new(ErrorKind::Engine, "engine not built"));
+        let spans = match &v.pre {
+            Some(pre) => self.run_prefiltered(v, pre, text, pos)?,
+            None => self.run_engine(v, text, pos)?,
         };
-        Ok(engine.captures_at(text, pos)?.map(|spans| PyMatch {
+        Ok(spans.map(|spans| PyMatch {
             text,
             spans,
             anchor: (0, 0),
             whole: None,
         }))
+    }
+
+    fn run_engine(&self, v: &Variant, text: &str, pos: usize) -> Result<Option<Spans>, PyReError> {
+        let built = v.ready(self.limit, text.len())?;
+        let Ok(engine) = &*built else {
+            return Err(PyReError::new(ErrorKind::Engine, "engine not built"));
+        };
+        engine.captures_at(text, pos)
+    }
+
+    /// `search` from `pos` through the candidates of [`Prefilter`].
+    fn run_prefiltered(
+        &self,
+        v: &Variant,
+        pre: &Prefilter,
+        text: &str,
+        pos: usize,
+    ) -> Result<Option<Spans>, PyReError> {
+        let max_checks = MAX_CHECKS_BASE + text.len() / 32;
+        let max_scan = MAX_SCAN_PER_BYTE * text.len() + 65_536;
+        let (mut checks, mut scanned) = (0usize, 0usize);
+        let mut from = pos;
+        while from <= text.len() {
+            let Some(m) = pre.plain.find_at(text, from) else {
+                return Ok(None);
+            };
+            let start = m.start();
+            scanned += m.end() - from;
+            // the context before the start: up to `context` characters, as far back as there are some
+            let mut ctx_start = start;
+            let mut before = 0;
+            for (i, _) in text[..start].char_indices().rev().take(pre.context) {
+                ctx_start = i;
+                before += 1;
+            }
+            let built = pre.check(before, self.limit);
+            let Ok(engine) = &*built else {
+                return Err(PyReError::new(ErrorKind::Engine, "engine not built"));
+            };
+            if let Some(mut spans) = engine.captures_at(&text[ctx_start..], 0)? {
+                for span in spans.iter_mut().flatten() {
+                    *span = (span.0 + ctx_start, span.1 + ctx_start);
+                }
+                if let Some(whole) = spans.first_mut() {
+                    let end = whole.map_or(start, |w| w.1);
+                    *whole = Some((start, end));
+                }
+                return Ok(Some(spans));
+            }
+            checks += 1;
+            if checks > max_checks || scanned > max_scan {
+                // the shortcut is not paying: carry on from here as the engine would have
+                return self.run_engine(v, text, start);
+            }
+            from = start + text[start..].chars().next().map_or(1, char::len_utf8);
+        }
+        Ok(None)
     }
 
     /// `pattern.match(text)`: a match that starts at the beginning of `text`.

@@ -49,9 +49,6 @@ impl std::error::Error for LoadError {}
 /// What went wrong in `dumps`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DumpError {
-    /// `allow_nan` is off and a float is NaN or infinite (`ValueError`), without the value. No longer produced:
-    /// [`DumpError::NonFiniteFloat`] carries the value Python's message ends with. Kept so existing matches build.
-    OutOfRangeFloat,
     /// `allow_nan` is off and this float is NaN or infinite (`ValueError`; the message ends with its `repr`).
     NonFiniteFloat(f64),
     /// An integer of more than 4300 digits (`ValueError`, `str(int)` refuses it).
@@ -69,7 +66,6 @@ pub enum DumpError {
 impl fmt::Display for DumpError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            DumpError::OutOfRangeFloat => f.write_str("Out of range float values are not JSON compliant"),
             DumpError::NonFiniteFloat(x) => write!(
                 f,
                 "Out of range float values are not JSON compliant: {}",

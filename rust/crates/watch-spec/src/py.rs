@@ -422,7 +422,8 @@ pub fn slice_bytes(s: &PyStr, start: usize, end: usize) -> PyStr {
             _ => 4,
         };
         if at >= start && at + len <= end {
-            out.push_code_point(cp);
+            let pushed = out.push_code_point(cp);
+            debug_assert!(pushed, "a decoded or copied code point is at most U+10FFFF");
         }
         at += len;
     }
@@ -444,7 +445,8 @@ pub fn strip(s: &PyStr) -> PyStr {
 pub fn head(s: &PyStr, n: usize) -> PyStr {
     let mut out = PyStr::new();
     for cp in s.code_points().take(n) {
-        out.push_code_point(cp);
+        let pushed = out.push_code_point(cp);
+        debug_assert!(pushed, "a decoded or copied code point is at most U+10FFFF");
     }
     out
 }

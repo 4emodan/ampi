@@ -13,7 +13,7 @@ use crate::chars::is_unassigned;
 
 /// `re/_casefix.py` `_EXTRA_CASES` of Python 3.12.3: lower-case code point to the other code points that
 /// match it under `re.I` (printed from the server's Python; not derivable from the case mapping).
-pub static EXTRA_CASES: &[(u32, &[u32])] = &[
+pub(crate) static EXTRA_CASES: &[(u32, &[u32])] = &[
     (105, &[305]),
     (115, &[383]),
     (181, &[956]),
@@ -113,7 +113,7 @@ pub fn iscased(cp: u32) -> bool {
 /// Every code point whose `simple_upper` differs from itself, with that upper-case, sorted by code point (built
 /// once on first use).
 #[must_use]
-pub fn uppered_points() -> &'static [(u32, u32)] {
+pub(crate) fn uppered_points() -> &'static [(u32, u32)] {
     static CHANGED: OnceLock<Vec<(u32, u32)>> = OnceLock::new();
     CHANGED.get_or_init(|| {
         (0..=0x10FFFFu32)
@@ -128,7 +128,7 @@ pub fn uppered_points() -> &'static [(u32, u32)] {
 /// Every code point whose `simple_lower` differs from itself, with that lower-case, sorted by code point
 /// (about 1,400 entries; built once on first use).
 #[must_use]
-pub fn lowered_points() -> &'static [(u32, u32)] {
+pub(crate) fn lowered_points() -> &'static [(u32, u32)] {
     static CHANGED: OnceLock<Vec<(u32, u32)>> = OnceLock::new();
     CHANGED.get_or_init(|| {
         (0..=0x10FFFFu32)

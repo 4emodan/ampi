@@ -6,6 +6,10 @@
 //! surrogates ([`PyStr`]) and the float text of f-strings ([`float::repr`], [`float::format_g`]).
 //! `serde_json` stays for Telegram and tools-socket envelopes; it cannot do any of this (it turns a big integer
 //! into a lossy float, refuses lone surrogates and has its own float text).
+//!
+//! [`Dict`] is `indexmap::IndexMap` on purpose, and is part of the public API: Python dicts keep insertion order
+//! and so does the map, and callers use its methods (`insert`, `get`, `iter`, `shift_remove`, ...) directly. It is
+//! not wrapped, so the `indexmap` version of this crate is the one callers see.
 
 mod dumps;
 mod error;

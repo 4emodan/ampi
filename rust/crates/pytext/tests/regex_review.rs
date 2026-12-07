@@ -32,11 +32,13 @@ fn a_comment_skips_the_character_after_a_backslash() {
 fn ignore_case_sets_above_ffff_follow_optimize_charset() {
     // Python's fullmatch of one character, for every character that has a case, both sides of every edge of the
     // expected ranges, and every 251st code point
-    let mut sample: Vec<u32> = pytext::case::lowered_points()
-        .iter()
-        .map(|&(c, _)| c)
+    let mut sample: Vec<u32> = (0..=0x10FFFF_u32)
+        .filter(|&cp| {
+            char::from_u32(cp).is_some_and(|c| {
+                c.to_lowercase().ne(std::iter::once(c)) || c.to_uppercase().ne(std::iter::once(c))
+            })
+        })
         .collect();
-    sample.extend(pytext::case::uppered_points().iter().map(|&(c, _)| c));
     sample.extend((0..=0x10FFFF_u32).step_by(251));
     for &(_, ranges) in SETS {
         for &(a, b) in ranges {

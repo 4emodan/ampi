@@ -59,6 +59,7 @@ impl PyStr {
 
     /// Appends one code point; a surrogate is allowed. Returns `false` (and appends nothing) for a value above
     /// U+10FFFF.
+    #[must_use = "false means the value was above U+10FFFF and nothing was appended"]
     pub fn push_code_point(&mut self, cp: u32) -> bool {
         if let Some(c) = char::from_u32(cp) {
             let mut buf = [0u8; 4];

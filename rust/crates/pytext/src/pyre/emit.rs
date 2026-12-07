@@ -73,6 +73,8 @@ struct Emitter {
     mode: Mode,
     fancy: bool,
     word_text: [Option<String>; 2],
+    /// Writing the pattern for [`superset`]: assertions are left out, atomic groups are plain groups.
+    superset: bool,
 }
 
 /// Translates `node` under `flags`.
@@ -85,6 +87,7 @@ pub fn emit(node: &Node, flags: Flags, mode: Mode) -> Result<Emitted, PyReError>
         mode,
         fancy: false,
         word_text: [None, None],
+        superset: false,
     };
     let mut out = String::new();
     e.node(node, true, &mut out)?;
@@ -92,6 +95,70 @@ pub fn emit(node: &Node, flags: Flags, mode: Mode) -> Result<Emitted, PyReError>
         src: out,
         fancy: e.fancy,
     })
+}
+
+/// The most characters a check of a match needs before the place the match starts (the longest lookbehind), or
+/// `None` when `node` has a backreference or a conditional, which cannot be loosened.
+fn context_chars(node: &Node) -> Option<usize> {
+    fn width(node: &Node) -> Option<usize> {
+        Some(match node {
+            Node::Lit(_) | Node::Any | Node::Set { .. } => 1,
+            Node::Cat(v) => v.iter().try_fold(0usize, |a, n| Some(a + width(n)?))?,
+            Node::Alt(v) => v.iter().try_fold(0usize, |a, n| Some(a.max(width(n)?)))?,
+            Node::Group { node, .. } | Node::Scoped { node, .. } | Node::Atomic(node) => {
+                width(node)?
+            }
+            Node::Repeat { node, max, .. } => {
+                width(node)?.checked_mul(usize::try_from((*max)?).ok()?)?
+            }
+            Node::Backref(_) | Node::Cond { .. } => return None,
+            _ => 0,
+        })
+    }
+    match node {
+        Node::Backref(_) | Node::Cond { .. } => None,
+        Node::Look { behind, node, .. } => {
+            let inner = context_chars(node)?;
+            // a lookbehind starts `width` characters back and, there, checks what an `\A`, `^` or `\b` of its own
+            // (at least one character) or a lookbehind inside it looks at
+            Some(if *behind {
+                width(node)? + inner.max(1)
+            } else {
+                inner
+            })
+        }
+        Node::Group { node, .. }
+        | Node::Scoped { node, .. }
+        | Node::Atomic(node)
+        | Node::Repeat { node, .. } => context_chars(node),
+        Node::Cat(v) | Node::Alt(v) => v
+            .iter()
+            .try_fold(0usize, |a, n| Some(a.max(context_chars(n)?))),
+        _ => Some(0),
+    }
+}
+
+/// A pattern for the `regex` crate that matches at every place where a match of `node` can start, and perhaps at
+/// more: lookarounds, `\b`, `\B` and Python's `$` are left out and atomic groups and possessive quantifiers are
+/// plain. With the number of characters of context a check of a match needs before its start (the longest
+/// lookbehind, at least one for `^`, `\A` and `\b`; at most 16). `None` when the pattern has a backreference or a
+/// conditional, or looks too far behind.
+#[must_use]
+pub fn superset(node: &Node, flags: Flags) -> Option<(String, usize)> {
+    let ctx = context_chars(node)?.max(1);
+    if ctx > 16 {
+        return None;
+    }
+    let mut e = Emitter {
+        lex: Lex::of(flags),
+        mode: Mode::Search,
+        fancy: false,
+        word_text: [None, None],
+        superset: true,
+    };
+    let mut out = String::new();
+    e.node(node, false, &mut out).ok()?;
+    Some((out, ctx))
 }
 
 /// The condition `search` of Python puts on the first character of a match that the pattern's own text does not
@@ -496,6 +563,11 @@ impl Emitter {
                 self.lex = outer;
                 r?;
             }
+            Node::Atomic(node) if self.superset => {
+                out.push_str("(?:");
+                self.node(node, tail, out)?;
+                out.push(')');
+            }
             Node::Atomic(node) => {
                 self.fancy = true;
                 out.push_str("(?>");
@@ -509,6 +581,9 @@ impl Emitter {
                 lazy,
                 possessive,
             } => {
+                if self.superset && lookaround_only(node) {
+                    return Ok(());
+                }
                 let mut atom = String::new();
                 self.node(node, false, &mut atom)?;
                 if lookaround_only(node) {
@@ -532,7 +607,8 @@ impl Emitter {
                     }
                     return Ok(());
                 }
-                if *possessive {
+                let possessive = *possessive && !self.superset;
+                if possessive {
                     // `x*+` is `(?>x*)`
                     self.fancy = true;
                     out.push_str("(?>");
@@ -548,10 +624,12 @@ impl Emitter {
                 if *lazy {
                     out.push('?');
                 }
-                if *possessive {
+                if possessive {
                     out.push(')');
                 }
             }
+            Node::End if self.superset && !self.lex.multiline => {}
+            Node::WordBoundary | Node::NotWordBoundary | Node::Look { .. } if self.superset => {}
             Node::Begin => out.push_str(if self.lex.multiline { "(?m:^)" } else { "\\A" }),
             Node::End => {
                 if self.lex.multiline {
@@ -623,7 +701,12 @@ impl Emitter {
 /// in non-capturing groups.
 fn lookaround_only(node: &Node) -> bool {
     match node {
-        Node::Look { .. } | Node::Empty => true,
+        Node::Look { .. }
+        | Node::Empty
+        | Node::Begin
+        | Node::End
+        | Node::BeginString
+        | Node::EndString => true,
         Node::Group { index: None, node } | Node::Scoped { node, .. } => lookaround_only(node),
         Node::Cat(v) => v.len() == 1 && v.iter().all(lookaround_only),
         // a repeat of a lookaround is the lookaround itself when it must run once

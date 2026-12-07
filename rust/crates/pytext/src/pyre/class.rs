@@ -12,12 +12,6 @@ pub struct CharClass {
 }
 
 impl CharClass {
-    /// The empty set.
-    #[must_use]
-    pub fn empty() -> Self {
-        Self::default()
-    }
-
     /// A set from any ranges (unsorted, overlapping or touching ranges are normalised).
     pub fn from_ranges(iter: impl IntoIterator<Item = (u32, u32)>) -> Self {
         let mut v: Vec<(u32, u32)> = iter.into_iter().filter(|&(a, b)| a <= b).collect();
@@ -32,14 +26,6 @@ impl CharClass {
         Self { ranges: out }
     }
 
-    /// One code point.
-    #[must_use]
-    pub fn single(cp: u32) -> Self {
-        Self {
-            ranges: vec![(cp, cp)],
-        }
-    }
-
     /// A generated table (already normalised).
     #[must_use]
     pub fn from_table(table: &[(u32, u32)]) -> Self {
@@ -52,12 +38,6 @@ impl CharClass {
     #[must_use]
     pub fn ranges(&self) -> &[(u32, u32)] {
         &self.ranges
-    }
-
-    /// No code point at all.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.ranges.is_empty()
     }
 
     /// Membership.
