@@ -1,0 +1,28 @@
+[package]
+name = "channel-telegram"
+description = "Ampi's Telegram channel (stage 2b, S16): Bot API client, text rendering, decode and encode, ids, error mapping. Python parity: src/assistant_bridge/telegram.py, text.py, bot.py."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+channel = { path = "../channel" }
+http = "1"
+http-body-util = "0.1"
+hyper = { version = "1", default-features = false, features = ["client", "http1"] }
+hyper-rustls = { version = "0.27", default-features = false, features = ["ring", "native-tokio", "http1", "tls12"] }
+hyper-util = { version = "0.1", default-features = false, features = ["client-legacy", "http1", "tokio"] }
+log = "0.4"
+pyjson = { path = "../pyjson" }
+pytext = { path = "../pytext" }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "0.8"
+serde_json = { version = "1", features = ["preserve_order"] }
+tokio = { version = "1", default-features = false, features = ["rt", "time", "sync", "net", "io-util", "macros"] }
+
+[dev-dependencies]
+tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-thread", "macros", "time", "sync", "net", "io-util"] }
