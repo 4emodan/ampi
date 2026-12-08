@@ -1,4 +1,4 @@
-[package]
+﻿[package]
 name = "ampi-bridge"
 description = "Ampi's Telegram bridge in Rust (stage 2c): config, store and --check so far. Python parity: src/assistant_bridge/config.py, store.py, watch/db.py, main.py."
 version.workspace = true
@@ -45,5 +45,6 @@ switchable = []
 
 [dev-dependencies]
 base64 = "0.22"
+channel = { path = "../channel", features = ["testing"] }
 channel-telegram = { path = "../channel-telegram", features = ["testing"] }
 tokio = { version = "1", default-features = false, features = ["io-util", "macros", "net", "process", "rt", "rt-multi-thread", "sync", "test-util", "time"] }

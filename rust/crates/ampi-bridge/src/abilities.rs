@@ -127,7 +127,9 @@ mod tests {
 
     #[test]
     fn names() {
-        assert!(name_ok("a") && name_ok("tg-read_2") && !name_ok("A") && !name_ok("-a") && !name_ok(""));
+        assert!(
+            name_ok("a") && name_ok("tg-read_2") && !name_ok("A") && !name_ok("-a") && !name_ok("")
+        );
         assert!(name_ok(&"a".repeat(64)) && !name_ok(&"a".repeat(65)));
     }
 
@@ -137,7 +139,8 @@ mod tests {
         assert_eq!(note(Some(&Skills::new()), &Skills::new()), "");
         assert_eq!(note(Some(&s(&[("a", "1")])), &s(&[("a", "1")])), "");
         assert!(
-            note(None, &s(&[("a", "1")])).contains("may have changed since this conversation began")
+            note(None, &s(&[("a", "1")]))
+                .contains("may have changed since this conversation began")
         );
         let n = note(
             Some(&s(&[("a", "1"), ("b", "2")])),

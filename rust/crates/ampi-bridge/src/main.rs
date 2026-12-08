@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 use ampi_bridge::check::{self, VERSION_TIMEOUT};
 use ampi_bridge::cli::{self, Parsed};
-use ampi_bridge::config::{ConfigError, LoadEnv, load_config};
 use ampi_bridge::config::Config;
+use ampi_bridge::config::{ConfigError, LoadEnv, load_config};
 use ampi_bridge::{hardening, logging, serve};
 use channel_telegram::api::{HyperHttp, Roots, TokioClock};
 
@@ -35,7 +35,8 @@ fn main() -> ExitCode {
         }
         Parsed::Run(args) => {
             if !args.check
-                && let Some(why) = serve::refusal(cfg!(feature = "switchable"), serve::MISSING_PARTS)
+                && let Some(why) =
+                    serve::refusal(cfg!(feature = "switchable"), serve::MISSING_PARTS)
             {
                 eprintln!("{why}");
                 return ExitCode::from(1);

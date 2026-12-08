@@ -159,10 +159,16 @@ mod tests {
         let set = reaction_set();
         let p = |t: &str| parse(&set, t);
         assert_eq!(p("hello"), ("hello".to_owned(), vec![]));
-        assert_eq!(p("hello\nREACT: 👍"), ("hello".to_owned(), vec![(None, "👍".to_owned())]));
+        assert_eq!(
+            p("hello\nREACT: 👍"),
+            ("hello".to_owned(), vec![(None, "👍".to_owned())])
+        );
         assert_eq!(
             p("done\n\nREACT 812: 🔥\nREACT: none"),
-            ("done".to_owned(), vec![(Some(812), "🔥".to_owned()), (None, String::new())])
+            (
+                "done".to_owned(),
+                vec![(Some(812), "🔥".to_owned()), (None, String::new())]
+            )
         );
         // only at the very end
         assert_eq!(p("REACT: 👍\nand more").1, vec![]);
@@ -171,7 +177,10 @@ mod tests {
         // the bridge's own lines may stand between
         assert_eq!(
             p("hi\nSEND_FILE: a.txt\nREACT: 👍"),
-            ("hi\nSEND_FILE: a.txt".to_owned(), vec![(None, "👍".to_owned())])
+            (
+                "hi\nSEND_FILE: a.txt".to_owned(),
+                vec![(None, "👍".to_owned())]
+            )
         );
         // inside an unclosed code block
         assert_eq!(p("```\nREACT: 👍").1, vec![]);

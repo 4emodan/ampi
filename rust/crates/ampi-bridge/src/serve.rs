@@ -1,4 +1,4 @@
-//! The bridge itself (`main.serve`, `main.py:131-267`): the store, the runner, a channel and a bot per profile, the
+﻿//! The bridge itself (`main.serve`, `main.py:131-267`): the store, the runner, a channel and a bot per profile, the
 //! permission brokers, the supervision of the pollers and the shutdown (design S2, S10, 12, S17, 19.6).
 //!
 //! **The shutdown order** (S17): the signal (or a poller that ended) sets the stop; (1) the pollers are cancelled and
@@ -112,7 +112,8 @@ async fn serve(config: Config, env: &LoadEnv) -> Result<(), String> {
         Store::open(&config.db_path, Arc::new(TelegramColumns)).map_err(|e| e.to_string())?,
     );
     // (the watchers' tables live in the same file; Python's `WatchDB(path)` creates them)
-    let _wdb = WatchDb::open(&config.db_path, Arc::new(TelegramColumns)).map_err(|e| e.to_string())?;
+    let _wdb =
+        WatchDb::open(&config.db_path, Arc::new(TelegramColumns)).map_err(|e| e.to_string())?;
     // systemd: /run/claude-assistant
     let run_dir: PathBuf = env
         .vars
@@ -121,7 +122,11 @@ async fn serve(config: Config, env: &LoadEnv) -> Result<(), String> {
         .map_or_else(std::env::temp_dir, PathBuf::from);
     let watchers_socket = run_dir.join("watchers.sock");
     // `os.environ["AMPI_WATCHERS_SOCKET"] = ...` (the `watchers` command in claude runs finds the bridge), then clean_env
-    let secrets: Vec<&str> = config.profiles.iter().map(|p| p.bot_token_env.as_str()).collect();
+    let secrets: Vec<&str> = config
+        .profiles
+        .iter()
+        .map(|p| p.bot_token_env.as_str())
+        .collect();
     let mut run_env = clean_env(std::env::vars_os(), &secrets);
     run_env.insert("AMPI_WATCHERS_SOCKET", watchers_socket.as_os_str());
     let registry = Arc::new(Registry::new());
@@ -309,6 +314,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[allow(clippy::const_is_empty)] // (true until 2d/2e port the last parts; then this test goes)
     fn a_switchable_build_refuses_while_parts_are_missing() {
         assert_eq!(refusal(false, MISSING_PARTS), None);
         assert_eq!(refusal(true, &[]), None);

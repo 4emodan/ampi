@@ -27,8 +27,14 @@ pub const COMMANDS: [(&str, &str); 15] = [
     ("watchers", "List watchers (automations)"),
     ("info", "Personal info (masked) and site permissions"),
     ("dashboard", "A one-time link to your settings page"),
-    ("watcher", "One watcher: details, pause, resume, run, delete"),
-    ("social", "Social mode here: read Instagram/Threads, no web, until /new"),
+    (
+        "watcher",
+        "One watcher: details, pause, resume, run, delete",
+    ),
+    (
+        "social",
+        "Social mode here: read Instagram/Threads, no web, until /new",
+    ),
     ("help", "How to use this assistant"),
 ];
 

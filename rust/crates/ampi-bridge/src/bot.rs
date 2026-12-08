@@ -22,8 +22,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
 use channel::{
-    BotCommand, Channel, ChannelError, Content, ConvKey, ConvKind, Forward,
-    ForwardOrigin, Fut, Inbound, Inbox, Message, MessageId, MessageRef, Moved,
+    BotCommand, Channel, ChannelError, Content, ConvKey, ConvKind, Forward, ForwardOrigin, Fut,
+    Inbound, Inbox, Message, MessageId, MessageRef, Moved,
 };
 use channel::{ButtonPress, SendFailed};
 use pytext::pyre::{Flags, PyRegex};
@@ -238,9 +238,9 @@ impl Bot {
             ("react", old, new),
         ];
         for (k, o, n) in moves {
-            if let Err(e) = self
-                .store
-                .move_settings(name, &format!("{k}:{o}:"), &format!("{k}:{n}:"))
+            if let Err(e) =
+                self.store
+                    .move_settings(name, &format!("{k}:{o}:"), &format!("{k}:{n}:"))
             {
                 log::error!(target: LOG, "[{name}] message handler failed\n{e}");
             }
@@ -306,7 +306,11 @@ impl Bot {
         }
         let title = msg.conv.title.clone().unwrap_or_default();
         if let Some(g) = group {
-            let title = if title.is_empty() { g.name.clone() } else { title };
+            let title = if title.is_empty() {
+                g.name.clone()
+            } else {
+                title
+            };
             self.queue_message(key, Some(g), msg, title);
         } else if self.protected(&key) || lock(&self.state).pending.contains_key(&key) {
             self.queue_message(key, None, msg, String::new());
@@ -351,7 +355,10 @@ impl Bot {
                     || p.tagged
                     || (!tags.is_empty()
                         && (p.msg.forward.is_some()
-                            || p.msg.batch_key.as_deref().is_some_and(|k| albums.contains(&k))))
+                            || p.msg
+                                .batch_key
+                                .as_deref()
+                                .is_some_and(|k| albums.contains(&k))))
             })
             .map(|p| p.msg.clone())
             .collect()
@@ -496,7 +503,9 @@ impl Bot {
             return Cmd::Say(vec![BUSY.to_owned()]);
         }
         match self.store.reset_session(&self.profile.name, &key) {
-            Ok(_) => Cmd::Say(vec!["Context cleared. The next message starts fresh.".to_owned()]),
+            Ok(_) => Cmd::Say(vec![
+                "Context cleared. The next message starts fresh.".to_owned(),
+            ]),
             Err(e) => self.failed(&e),
         }
     }
@@ -596,10 +605,14 @@ impl Bot {
         };
         let prefix = format!("protected:{chat}:");
         let name = &self.profile.name;
-        let which = if whole { "*".to_owned() } else { thread.to_string() };
-        if let Err(e) = self
-            .store
-            .set_setting(name, &format!("{prefix}{which}"), (!off).then_some("on"))
+        let which = if whole {
+            "*".to_owned()
+        } else {
+            thread.to_string()
+        };
+        if let Err(e) =
+            self.store
+                .set_setting(name, &format!("{prefix}{which}"), (!off).then_some("on"))
         {
             return self.failed(&e);
         }
@@ -658,18 +671,25 @@ impl Bot {
             format!("Profile: {name}"),
             format!(
                 "Conversation: {}",
-                conv.title.clone().filter(|t| !t.is_empty()).unwrap_or_else(|| {
-                    if thread == 0 {
-                        "main chat".to_owned()
-                    } else {
-                        format!("topic {thread}")
-                    }
-                })
+                conv.title
+                    .clone()
+                    .filter(|t| !t.is_empty())
+                    .unwrap_or_else(|| {
+                        if thread == 0 {
+                            "main chat".to_owned()
+                        } else {
+                            format!("topic {thread}")
+                        }
+                    })
             ),
             format!(
                 "Session: {}… ({})",
                 conv.session_id.chars().take(8).collect::<String>(),
-                if conv.started { "active" } else { "not started" }
+                if conv.started {
+                    "active"
+                } else {
+                    "not started"
+                }
             ),
             format!(
                 "Model: {}",
@@ -696,7 +716,10 @@ impl Bot {
                     "off"
                 }
             ),
-            format!("Running now: {}", if self.running(&key) { "yes" } else { "no" }),
+            format!(
+                "Running now: {}",
+                if self.running(&key) { "yes" } else { "no" }
+            ),
             format!("Runs: {} ({} failed)", stats.runs, stats.failed),
         ];
         if stats.cost_usd != 0.0 {
@@ -918,12 +941,17 @@ impl Bot {
         }
         if let Some(g) = &group {
             system_prompt.push_str("\n\n");
-            system_prompt.push_str(&prompts::group_prompt(&self.profile, g, &title).map_err(BotError)?);
+            system_prompt
+                .push_str(&prompts::group_prompt(&self.profile, g, &title).map_err(BotError)?);
         }
 
         let typing = self.keep_typing(key);
         let started_at = clock::iso(jiff::Timestamp::now());
-        let status_ids: Vec<MessageId> = if group.is_none() { ids.clone() } else { Vec::new() };
+        let status_ids: Vec<MessageId> = if group.is_none() {
+            ids.clone()
+        } else {
+            Vec::new()
+        };
         let seen = {
             let me = self.arc();
             let ids = status_ids.clone();
@@ -935,7 +963,16 @@ impl Bot {
         };
 
         let outcome = self
-            .run(&key, &group, &msgs, &conv, &prompt, &system_prompt, &words, token)
+            .run(
+                &key,
+                &group,
+                &msgs,
+                &conv,
+                &prompt,
+                &system_prompt,
+                &words,
+                token,
+            )
             .await;
         typing.abort();
         let result = match outcome {
@@ -979,18 +1016,40 @@ impl Bot {
         let result = RunResult { text, ..result };
         let mut reply = strs::strip(&result.text).to_owned();
         if !result.ok {
-            let why = result.error.clone().filter(|e| !e.is_empty()).unwrap_or_else(|| "error".to_owned());
-            reply = format!("{}⚠️ {why}", if reply.is_empty() { String::new() } else { format!("{reply}\n\n") });
+            let why = result
+                .error
+                .clone()
+                .filter(|e| !e.is_empty())
+                .unwrap_or_else(|| "error".to_owned());
+            reply = format!(
+                "{}⚠️ {why}",
+                if reply.is_empty() {
+                    String::new()
+                } else {
+                    format!("{reply}\n\n")
+                }
+            );
         }
         if !reply.is_empty() && reply != NO_REPLY {
             chatlog::append(&log_dir, "Assistant", &reply, None);
         }
         if !own.is_empty() && result.ok && result.text.is_empty() {
             // a reaction says it all, if it is really there
-            let shown = react && self.final_reactions(key, &ids, &own, true, group.is_none()).await;
+            let shown = react
+                && self
+                    .final_reactions(key, &ids, &own, true, group.is_none())
+                    .await;
             if !shown {
-                let words: Vec<&str> = own.iter().map(|(_, e)| e.as_str()).filter(|e| !e.is_empty()).collect();
-                let text = if words.is_empty() { "👌".to_owned() } else { words.join(" ") };
+                let words: Vec<&str> = own
+                    .iter()
+                    .map(|(_, e)| e.as_str())
+                    .filter(|e| !e.is_empty())
+                    .collect();
+                let text = if words.is_empty() {
+                    "👌".to_owned()
+                } else {
+                    words.join(" ")
+                };
                 self.say(&key, &text).await?;
             }
             return Ok(());
@@ -1036,14 +1095,19 @@ impl Bot {
         // (kept alive until the run is over: dropping it withdraws the run's open questions)
         let mut guard = None;
         if let Some(broker) = &self.permissions {
-            let label = group
-                .as_ref()
-                .map_or_else(|| "private chat".to_owned(), |g| format!("group \"{}\"", g.name));
-            let show_in = ConvKey::from_native(self.owner_chat(), if group.is_none() { thread_id } else { 0 });
+            let label = group.as_ref().map_or_else(
+                || "private chat".to_owned(),
+                |g| format!("group \"{}\"", g.name),
+            );
+            let show_in = ConvKey::from_native(
+                self.owner_chat(),
+                if group.is_none() { thread_id } else { 0 },
+            );
             let g = broker
                 .run(&label, group.is_some() || outside, show_in)
                 .map_err(|e| BotError(e.to_string()))?;
-            let command = permission_mcp_path().map_err(|e| BotError(format!("permission-mcp: {e}")))?;
+            let command =
+                permission_mcp_path().map_err(|e| BotError(format!("permission-mcp: {e}")))?;
             let (mcp_args, env) = broker.mcp_setup(g.token(), &command.to_string_lossy());
             extra_args.extend(mcp_args);
             extra_env = env;
@@ -1094,11 +1158,21 @@ impl Bot {
     fn system_prompt_now(&self) -> String {
         let name = &self.profile.name;
         let mut text = self.system_prompt.clone();
-        if let Some(chosen) = self.store.get_setting(name, persona::KEY).ok().flatten().filter(|c| !c.is_empty()) {
+        if let Some(chosen) = self
+            .store
+            .get_setting(name, persona::KEY)
+            .ok()
+            .flatten()
+            .filter(|c| !c.is_empty())
+        {
             text.push_str("\n\n");
             text.push_str(&persona::prompt(&chosen));
         }
-        if self.store.settings(name, "protected:").is_ok_and(|s| !s.is_empty()) {
+        if self
+            .store
+            .settings(name, "protected:")
+            .is_ok_and(|s| !s.is_empty())
+        {
             text.push_str("\n\nSome of these chats or topics are protected by the owner (/protect): what they write there without tagging you isn't in the logs and isn't for you. Don't look for it in other ways (such as tg-read) unless they ask for exactly that.");
         }
         text
@@ -1162,13 +1236,14 @@ impl Bot {
         let name = &self.profile.name;
         // a dict: a later choice for the same message replaces the earlier one in its place
         let mut chosen: Vec<(MessageId, String)> = Vec::new();
-        let put = |chosen: &mut Vec<(MessageId, String)>, id: MessageId, e: String, replace: bool| {
-            match chosen.iter_mut().find(|(i, _)| *i == id) {
-                Some(slot) if replace => slot.1 = e,
-                Some(_) => {}
-                None => chosen.push((id, e)),
-            }
-        };
+        let put =
+            |chosen: &mut Vec<(MessageId, String)>, id: MessageId, e: String, replace: bool| {
+                match chosen.iter_mut().find(|(i, _)| *i == id) {
+                    Some(slot) if replace => slot.1 = e,
+                    Some(_) => {}
+                    None => chosen.push((id, e)),
+                }
+            };
         for (i, e) in own {
             let target = match i {
                 Some(n) => Some(MessageId::from_native(*n)),
@@ -1183,7 +1258,17 @@ impl Bot {
         let mut done = false;
         if status {
             for i in ids.iter().take(20) {
-                put(&mut chosen, *i, (if ok { reactions::DONE } else { reactions::FAILED }).to_owned(), false);
+                put(
+                    &mut chosen,
+                    *i,
+                    (if ok {
+                        reactions::DONE
+                    } else {
+                        reactions::FAILED
+                    })
+                    .to_owned(),
+                    false,
+                );
             }
         }
         for (i, e) in chosen.iter().take(30) {
@@ -1229,11 +1314,16 @@ impl Bot {
                 && !social
                 && (self.withheld_forward(reply.forward.as_ref(), &reply.text)
                     || self.store.is_social_text(Some(quoted))?
-                    || self.store.is_social_message(&msg.at.conv, Some(&reply.id))?)
+                    || self
+                        .store
+                        .is_social_message(&msg.at.conv, Some(&reply.id))?)
             {
                 parts.push("[Replying to a message with Instagram/Threads content; its text isn't shown here]".to_owned());
             } else if !quoted.is_empty() && !reply.starts_topic {
-                parts.push(format!("[Replying to: {}]", quoted.chars().take(1000).collect::<String>()));
+                parts.push(format!(
+                    "[Replying to: {}]",
+                    quoted.chars().take(1000).collect::<String>()
+                ));
             }
         }
         if !text.is_empty() {
@@ -1272,7 +1362,11 @@ impl Bot {
                 .filter(|e| !e.is_empty())
                 .unwrap_or("unknown error");
             let reason = strs::strip(reason);
-            let sep = if !text.is_empty() && text != reason { format!("{text}\n\n") } else { String::new() };
+            let sep = if !text.is_empty() && text != reason {
+                format!("{text}\n\n")
+            } else {
+                String::new()
+            };
             text = format!("{sep}⚠️ {}", reason.chars().take(1500).collect::<String>());
         } else if text.is_empty() && files.is_empty() {
             text = "(no reply)".to_owned();
@@ -1307,11 +1401,19 @@ impl Bot {
         };
         let mail = resolve(&root.join(MAIL_FILES)).unwrap_or_else(|| root.join(MAIL_FILES));
         if key.native().0 != self.owner_chat() && path.starts_with(&mail) {
-            self.say(key, "⚠️ Files from emails are sent only in the private chat.").await?;
+            self.say(
+                key,
+                "⚠️ Files from emails are sent only in the private chat.",
+            )
+            .await?;
             return Ok(());
         }
         if !path.starts_with(&root) {
-            self.say(key, &format!("⚠️ Not sending {name}: it is outside the workspace.")).await?;
+            self.say(
+                key,
+                &format!("⚠️ Not sending {name}: it is outside the workspace."),
+            )
+            .await?;
             return Ok(());
         }
         if !path.is_file() {
@@ -1320,7 +1422,11 @@ impl Bot {
         }
         let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
         if size > MAX_UPLOAD_BYTES {
-            self.say(key, &format!("⚠️ {name} is too large for Telegram (max 50 MB).")).await?;
+            self.say(
+                key,
+                &format!("⚠️ {name} is too large for Telegram (max 50 MB)."),
+            )
+            .await?;
             return Ok(());
         }
         let suffix = path
@@ -1329,7 +1435,8 @@ impl Bot {
             .unwrap_or_default();
         let as_photo = PHOTO_SUFFIXES.contains(&suffix.as_str()) && size <= MAX_PHOTO_BYTES;
         if let Err(e) = self.channel.send_file(key, &path, as_photo).await {
-            self.say(key, &format!("⚠️ Could not send {name}: {}", e.description)).await?;
+            self.say(key, &format!("⚠️ Could not send {name}: {}", e.description))
+                .await?;
         }
         Ok(())
     }
@@ -1343,7 +1450,8 @@ enum Ran {
 }
 
 const BUSY: &str = "A task is still running here. Use /cancel first.";
-const ATTACHMENTS_STUB: &str = "Attachments are not ported yet in this build: the file was not saved.";
+const ATTACHMENTS_STUB: &str =
+    "Attachments are not ported yet in this build: the file was not saved.";
 const SOCIAL_STUB: &str = "Social mode is not ported yet in this build. /reset leaves social mode.";
 
 impl Inbox for Bot {
@@ -1360,8 +1468,22 @@ impl Inbox for Bot {
 fn is_command(name: &str) -> bool {
     matches!(
         name,
-        "start" | "help" | "new" | "reset" | "cancel" | "model" | "persona" | "protect" | "info"
-            | "dashboard" | "topic" | "watchers" | "watcher" | "social" | "status" | "react"
+        "start"
+            | "help"
+            | "new"
+            | "reset"
+            | "cancel"
+            | "model"
+            | "persona"
+            | "protect"
+            | "info"
+            | "dashboard"
+            | "topic"
+            | "watchers"
+            | "watcher"
+            | "social"
+            | "status"
+            | "react"
     )
 }
 
@@ -1441,3 +1563,6 @@ fn split_send_files(text: &str) -> (String, Vec<String>) {
     let stripped = re.sub(text, "", 0).unwrap_or_else(|_| text.to_owned());
     (strs::strip(&stripped).to_owned(), files)
 }
+
+#[cfg(test)]
+mod tests;
