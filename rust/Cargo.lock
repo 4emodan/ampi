@@ -1599,6 +1599,7 @@ version = "0.1.0"
 dependencies = [
  "pyjson",
  "pytext",
+ "rustix",
 ]
 
 [[package]]

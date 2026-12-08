@@ -9,7 +9,7 @@ use std::io::{ErrorKind, Read, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use pyjson::{Dict, DumpOptions, LoadErrorKind, PyStr, Value};
 
@@ -62,21 +62,65 @@ fn connect(path: &[u8]) -> Result<UnixStream, Fail> {
     if path.len() >= SUN_PATH {
         return Err(Fail::Answer("AF_UNIX path too long".to_owned()));
     }
-    UnixStream::connect(Path::new(OsStr::from_bytes(path)))
+    connect_nonblocking(Path::new(OsStr::from_bytes(path)))
         .map_err(|e| Fail::Answer(io_error_text(&e, false)))
+}
+
+/// Python connects with `settimeout(WAIT)` set, so the socket is non-blocking: a full listen backlog is EAGAIN at
+/// once (`[Errno 11] Resource temporarily unavailable`), where a blocking `connect` would wait for room. std has no
+/// non-blocking Unix connect; rustix does. The stream is blocking again afterwards (reads and writes use
+/// timeouts).
+fn connect_nonblocking(path: &Path) -> std::io::Result<UnixStream> {
+    use rustix::net::{self, AddressFamily, SocketAddrUnix, SocketFlags, SocketType};
+    let fd = net::socket_with(
+        AddressFamily::UNIX,
+        SocketType::STREAM,
+        SocketFlags::NONBLOCK | SocketFlags::CLOEXEC,
+        None,
+    )?;
+    let addr = SocketAddrUnix::new(path)?;
+    loop {
+        match net::connect(&fd, &addr) {
+            Ok(()) => break,
+            Err(rustix::io::Errno::INTR) => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    let stream = UnixStream::from(fd);
+    stream.set_nonblocking(false)?;
+    Ok(stream)
 }
 
 fn round_trip(path: &[u8], payload: &Value) -> Result<Dict, Fail> {
     let mut stream = connect(path)?;
     let io_err = |e: std::io::Error| Fail::Answer(io_error_text(&e, true));
     stream.set_read_timeout(Some(WAIT)).map_err(io_err)?;
-    stream.set_write_timeout(Some(WAIT)).map_err(io_err)?;
     let mut line = pyjson::dumps(payload, &DumpOptions::default())
         .map_err(|e| Fail::Internal(e.to_string()))?;
     line.push('\n');
-    stream.write_all(line.as_bytes()).map_err(io_err)?;
+    send_all(&mut stream, line.as_bytes(), WAIT).map_err(io_err)?;
     let data = read_reply(&mut stream).map_err(io_err)?;
     parse_reply(&data)
+}
+
+/// `sock.sendall(data)` with a timeout: `total` is a deadline for the whole call (each write may wait only for what
+/// is left of it), not a limit per system call.
+fn send_all(stream: &mut UnixStream, mut data: &[u8], total: Duration) -> std::io::Result<()> {
+    let deadline = Instant::now() + total;
+    while !data.is_empty() {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(ErrorKind::TimedOut.into());
+        }
+        stream.set_write_timeout(Some(left))?;
+        match stream.write(data) {
+            Ok(0) => return Err(ErrorKind::WriteZero.into()),
+            Ok(n) => data = &data[n..],
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
 }
 
 /// `while not data.endswith(b"\n"): chunk = s.recv(65536); if not chunk: break; data += chunk`.
@@ -221,6 +265,57 @@ mod tests {
         let big = vec![b'x'; 200_000];
         let mut cur = std::io::Cursor::new([big.clone(), b"\n".to_vec()].concat());
         assert_eq!(read_reply(&mut cur).ok().map(|d| d.len()), Some(200_001));
+    }
+
+    #[test]
+    fn a_full_backlog_is_eagain_at_once() {
+        use rustix::net::{self, AddressFamily, SocketAddrUnix, SocketFlags, SocketType};
+        let dir = std::env::temp_dir().join(format!("pmcp-backlog-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("s.sock");
+        let _ = std::fs::remove_file(&path);
+        let listener = net::socket_with(
+            AddressFamily::UNIX,
+            SocketType::STREAM,
+            SocketFlags::CLOEXEC,
+            None,
+        )
+        .unwrap();
+        net::bind(&listener, &SocketAddrUnix::new(&path).unwrap()).unwrap();
+        net::listen(&listener, 0).unwrap(); // (never accepts)
+        let bytes = path.as_os_str().as_bytes().to_vec();
+        let mut kept = Vec::new();
+        let mut text = None;
+        for _ in 0..8 {
+            match connect(&bytes) {
+                Ok(s) => kept.push(s),
+                Err(Fail::Answer(t)) => {
+                    text = Some(t);
+                    break;
+                }
+                Err(Fail::Internal(_)) => break,
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(
+            text.as_deref(),
+            Some("[Errno 11] Resource temporarily unavailable")
+        );
+        assert!(!kept.is_empty());
+    }
+
+    #[test]
+    fn sendall_has_a_total_deadline() {
+        let (mut a, _b) = UnixStream::pair().unwrap();
+        let big = vec![0u8; 64 << 20]; // more than the socket buffers hold, nobody reads
+        let t = Instant::now();
+        let e = send_all(&mut a, &big, Duration::from_millis(600)).unwrap_err();
+        assert!(matches!(
+            e.kind(),
+            ErrorKind::WouldBlock | ErrorKind::TimedOut
+        ));
+        assert!(t.elapsed() < Duration::from_secs(5));
+        assert_eq!(io_error_text(&e, true), "timed out");
     }
 
     #[test]

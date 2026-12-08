@@ -20,3 +20,5 @@ path = "src/main.rs"
 [dependencies]
 pyjson = { path = "../pyjson" }
 pytext = { path = "../pytext" }
+rustix = { version = "1", default-features = false, features = ["std", "net"] }
+

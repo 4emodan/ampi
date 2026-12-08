@@ -1,7 +1,7 @@
 //! The JSON-RPC side: `Server.handle`, `_call` and `call_tool` of the Python, and the stdin loop of `main`.
 
 use std::io::{Read, Write};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use pyjson::{Dict, DumpOptions, PyStr, Value};
 
@@ -37,11 +37,30 @@ fn dumps(v: &Value) -> Result<String, String> {
 }
 
 /// `Server.send`: one line on stdout, written whole and flushed.
+/// A failed write is remembered: Python's buffer keeps the unwritten line, so its flush at exit fails too and the
+/// exit status becomes 120 (whatever it would have been).
 fn send(line: &str) -> std::io::Result<()> {
     let mut out = std::io::stdout().lock();
-    out.write_all(line.as_bytes())?;
-    out.write_all(b"\n")?;
-    out.flush()
+    let r = out
+        .write_all(line.as_bytes())
+        .and_then(|()| out.write_all(b"\n"))
+        .and_then(|()| out.flush());
+    if r.is_err() {
+        STDOUT_FAILED.store(true, Ordering::SeqCst);
+    }
+    r
+}
+
+/// Whether any write to stdout has failed.
+static STDOUT_FAILED: AtomicBool = AtomicBool::new(false);
+
+/// The exit status: `base`, or 120 once a write to stdout has failed (`Py_FinalizeEx` cannot flush).
+fn exit_status(base: i32) -> i32 {
+    if STDOUT_FAILED.load(Ordering::SeqCst) {
+        120
+    } else {
+        base
+    }
 }
 
 fn send_value(v: &Value) -> Result<(), String> {
@@ -260,7 +279,7 @@ fn process_line(line: &[u8]) -> Result<(), Crash> {
 
 fn crash(text: &str) -> ! {
     eprintln!("Traceback (most recent call last):\n{text}");
-    std::process::exit(1);
+    std::process::exit(exit_status(1));
 }
 
 /// `main()`: serve stdin until EOF, then exit 0 at once (a call still waiting is abandoned: its socket closes with
@@ -274,7 +293,11 @@ pub fn run() {
             Ok(0) => break,
             Ok(n) => splitter.feed(&chunk[..n]),
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(_) => break,
+            // (Python raises the OSError out of `for line in sys.stdin`)
+            Err(e) => crash(&format!(
+                "OSError: {}",
+                crate::oserr::io_error_text(&e, false)
+            )),
         };
         for line in lines {
             if let Err(text) = process_line(&line) {
@@ -287,7 +310,7 @@ pub fn run() {
             crash(&text);
         }
     }
-    std::process::exit(0);
+    std::process::exit(exit_status(0));
 }
 
 #[cfg(test)]
