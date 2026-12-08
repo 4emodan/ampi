@@ -45,6 +45,9 @@ use crate::runner::{CancelToken, RunError, RunResult, Runner, Turn};
 use crate::store::{Conversation, RunRecord, Store};
 
 mod attach;
+mod tools;
+
+pub use tools::{Info as TopicInfo, ToolsUse};
 
 const LOG: &str = "assistant_bridge.bot";
 
@@ -156,6 +159,10 @@ enum Cmd {
     New(String),
     /// `/cancel`: say these first, then stop the run (Python's order: "Dropped" comes before "Stopped").
     Cancel(Vec<String>, Option<CancelToken>),
+    /// `/topic ARGS`, `/info` and `/dashboard ARGS`: they ask the tools socket.
+    Topic(String),
+    Info,
+    Dashboard(String),
 }
 
 /// What `main.py` sets on a `ProfileBot` after it is made (`tg_socket`, and the parts of the tools socket).
@@ -163,6 +170,8 @@ enum Cmd {
 pub struct Extras {
     /// `tg_socket`: tg-reader's socket, for voice transcripts (`config.tools.tg_reader_socket or None`).
     pub tg_socket: Option<PathBuf>,
+    /// `info_ui` and `topics`: set when `[tools] approvals` is on.
+    pub tools: Option<ToolsUse>,
 }
 
 /// The bot of one profile.
@@ -544,6 +553,10 @@ impl Bot {
             "protect" => self.cmd_protect(key, args),
             "status" => self.cmd_status(key),
             "new" => self.cmd_new_sync(key, args),
+            "persona" => self.cmd_persona(key, args),
+            "topic" => Cmd::Topic(args.to_owned()),
+            "info" => Cmd::Info,
+            "dashboard" => Cmd::Dashboard(args.to_owned()),
             other => Cmd::Say(vec![format!("/{other} is not ported yet in this build.")]),
         };
         let Some(me) = self.arc() else { return };
@@ -556,6 +569,9 @@ impl Bot {
                     Ok(())
                 }
                 Cmd::New(title) => me.cmd_new(key, title).await,
+                Cmd::Topic(args) => me.cmd_topic(key, &args).await,
+                Cmd::Info => me.cmd_info(key).await,
+                Cmd::Dashboard(args) => me.cmd_dashboard(key, &args).await,
                 Cmd::Cancel(texts, token) => {
                     for t in texts {
                         me.say(&key, &t).await?;
@@ -866,6 +882,9 @@ impl Bot {
     /// `handle_callback`.
     async fn on_press(&self, press: ButtonPress) -> Res {
         let data = press.choice.0.as_str();
+        if data.starts_with("pi:") && self.extras().tools.is_some() {
+            return self.on_info_press(&press).await;
+        }
         for prefix in ["pi:", "wt:", "ap:"] {
             if data.starts_with(prefix) {
                 if press.on.is_none() && prefix != "ap:" {
@@ -1054,7 +1073,32 @@ impl Bot {
         for (m, body) in &bodies {
             chatlog::append(&log_dir, "Owner", body, chatlog::message_time(m.sent_at));
         }
+        let topic = match &self.extras().tools {
+            Some(tools) => {
+                let title_now = self.topic_title(&key, conv.title.as_deref(), &title);
+                Some(tools.topics.get(self, &key, &title_now).await)
+            }
+            None => None,
+        };
+        if let Some(t) = topic.as_ref().filter(|t| !t.known) {
+            self.say(
+                &key,
+                &format!(
+                    "⚠️ The tools service isn't reachable. {}",
+                    if t.restricted {
+                        "This topic has limits of its own, so nothing runs here until it is back."
+                    } else {
+                        "I work without web and Telegram reading for now."
+                    }
+                ),
+            )
+            .await?;
+        }
         let mut system_prompt = self.system_prompt_now();
+        if let Some(t) = topic.as_ref().filter(|t| !t.role.is_empty()) {
+            system_prompt.push_str("\n\n");
+            system_prompt.push_str(&t.prompt());
+        }
         if react && let Some(set) = self.channel.reaction_set() {
             system_prompt.push_str("\n\n");
             system_prompt.push_str(&reactions::prompt(set));
@@ -1099,6 +1143,7 @@ impl Bot {
                 &prompt,
                 &system_prompt,
                 &words,
+                topic.as_ref(),
                 token,
             )
             .await;
@@ -1208,6 +1253,7 @@ impl Bot {
         prompt: &str,
         system_prompt: &str,
         words: &str,
+        topic: Option<&TopicInfo>,
         token: &CancelToken,
     ) -> Res<Ran> {
         let (chat_id, thread_id) = key.native();
@@ -1244,6 +1290,10 @@ impl Bot {
             allowed.push("mcp__ampi__install_system_packages".to_owned());
             guard = Some(g);
         }
+        if let Some(t) = topic.filter(|t| !t.off.is_empty()) {
+            allowed = t.without(&allowed);
+            denied.extend(t.denied());
+        }
         let mut turn = Turn::new(prompt, &self.profile.workspace, &conv.session_id);
         turn.started = conv.started;
         turn.model = conv
@@ -1263,6 +1313,7 @@ impl Bot {
         };
         turn.extra_env = extra_env;
         turn.extra_denied = denied;
+        turn.topic = topic.map(TopicInfo::run);
         // The owner's own words in their private chat (e.g. what `watchers build` records as the original request);
         // never set for groups or forwarded messages.
         turn.tag = if group.is_some() || outside {

@@ -23,7 +23,7 @@ use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::oneshot;
 use tokio::task::JoinSet;
 
-use crate::bot::Bot;
+use crate::bot::{Bot, Extras, ToolsUse};
 use crate::chatlog;
 use crate::config::{Config, LoadEnv};
 use crate::permissions::{ChannelOwner, PERMISSION_TIMEOUT, PermissionBroker};
@@ -38,8 +38,7 @@ const LOG: &str = "assistant_bridge";
 /// What the Rust bridge does not do yet. A build with the `switchable` feature refuses to run while this is not empty,
 /// so that a half binary cannot be installed by mistake (design 3).
 pub const MISSING_PARTS: &[&str] = &[
-    "the commands /persona, /topic, /info, /dashboard, /watchers, /watcher and /social (2d, 2e)",
-    "topics' roles and limits, /info and the dashboard link (the tools socket, 2d)",
+    "the commands /watchers, /watcher (2e) and /social (2d)",
     "the approvals relay, the ap:, pi: and wt: buttons (2d)",
     "device-quiet (2d)",
     "social mode (2d)",
@@ -206,6 +205,17 @@ async fn serve(config: Config, env: &LoadEnv) -> Result<(), String> {
             Arc::clone(&runner),
             broker.as_ref().map(|(b, _)| Arc::clone(b)),
         );
+        // `main.py`: voice messages get Telegram's transcript through tg-reader; /info, /topic and device-quiet need the
+        // tools socket, which is used only when `[tools] approvals` is on.
+        bot.wire(Extras {
+            tg_socket: Some(config.tools.tg_reader_socket.as_str())
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from),
+            tools: config
+                .tools
+                .approvals
+                .then(|| ToolsUse::new(Path::new(&config.tools.socket))),
+        });
         parts.push(Profiled {
             bot,
             channel,

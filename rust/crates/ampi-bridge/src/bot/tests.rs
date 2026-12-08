@@ -15,6 +15,7 @@ use channel_telegram::ids::TelegramColumns;
 use channel_telegram::reactions::reaction_set;
 
 use super::*;
+mod tools;
 use crate::runner::Env;
 
 const OWNER: i64 = 111;
@@ -200,7 +201,7 @@ async fn a_stranger_and_an_unknown_group_get_nothing() {
 async fn the_commands_not_ported_yet_say_so_and_never_run_claude() {
     let r = rig(OK_REPLY, false, 0.0);
     say(&r, OWNER, 0, 1, "/watchers").await;
-    say(&r, OWNER, 0, 2, "/persona be brief").await;
+    say(&r, OWNER, 0, 2, "/watcher x").await;
     let got = texts(&r, &owner(), 2, 5).await;
     assert_eq!(got.len(), 2);
     assert!(

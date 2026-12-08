@@ -4,9 +4,58 @@
 use std::sync::OnceLock;
 
 use pytext::pyre::{Flags, PyRegex};
+use pytext::strs;
 
 /// `KEY`: the setting.
 pub const KEY: &str = "persona";
+
+/// `MAX`: the most characters a persona may have.
+pub const MAX: usize = 1500;
+
+/// `OFF`: the words that end it.
+pub const OFF: [&str; 6] = ["off", "default", "reset", "none", "выкл", "сброс"];
+
+/// `clean`: the owner's own words, without control and direction-changing characters (newlines stay).
+#[must_use]
+pub fn clean(text: &str) -> String {
+    use pytext::chars::{Category, category};
+    let text = text
+        .replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .replace(['\u{2028}', '\u{2029}'], "\n")
+        .replace('\t', " ");
+    // (U+200D joins emoji.)
+    let kept: String = text
+        .chars()
+        .filter(|&c| {
+            c == '\n'
+                || c == '\u{200d}'
+                || !matches!(
+                    category(u32::from(c)),
+                    Category::Cc | Category::Cf | Category::Cs | Category::Co | Category::Cn
+                )
+        })
+        .collect();
+    let kept = kept.trim_matches('\u{200d}');
+    let lines: Vec<&str> = kept.split('\n').map(strs::rstrip).collect();
+    strs::strip(&lines.join("\n")).to_owned()
+}
+
+/// `describe`: the answer to a bare `/persona`.
+#[must_use]
+pub fn describe(text: Option<&str>) -> String {
+    let mut lines = vec![format!("Persona: {}", label(text))];
+    if let Some(t) = text.filter(|t| !t.is_empty()) {
+        lines.push(format!("“{t}”"));
+    }
+    lines.push(String::new());
+    lines.push("Ready-made ones:".to_owned());
+    lines.extend(PRESETS.iter().map(|(n, t)| format!("/persona {n} – {t}")));
+    lines.push(String::new());
+    lines.push("Or in your own words: /persona Talk like a calm ship's captain, in Russian, at most five sentences.".to_owned());
+    lines.push("/persona off – back to the default. It applies to all my replies here, in topics and in groups, from the next message on.".to_owned());
+    lines.join("\n")
+}
 
 /// `PRESETS`, in order.
 pub const PRESETS: [(&str, &str); 5] = [
