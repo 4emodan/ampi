@@ -30,6 +30,7 @@ fn rig_relay(items: Value, decided: Value) -> (Rig, Seen, Arc<Relay>) {
         tg_socket: None,
         tools: None,
         approvals: Some(Arc::clone(&relay)),
+        ..Extras::default()
     });
     (r, seen, relay)
 }

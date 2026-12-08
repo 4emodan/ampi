@@ -154,6 +154,7 @@ async fn serve(config: Config, env: &LoadEnv) -> Result<(), String> {
         .filter_map(|p| bot_id_of_token(&p.bot_token))
         .collect();
     let (poller_stop_handle, poller_stop) = cancel_pair();
+    let python = social_python(env);
     let mut parts: Vec<Profiled> = Vec::new();
     // `own_bots = sorted({...})`
     let mut own_bots = own_bot_ids.clone();
@@ -231,6 +232,8 @@ async fn serve(config: Config, env: &LoadEnv) -> Result<(), String> {
                 .tools
                 .approvals
                 .then(|| ToolsUse::new(Path::new(&config.tools.socket))),
+            python: python.clone(),
+            watchers_socket: Some(watchers_socket.clone()),
         });
         parts.push(Profiled {
             bot,
@@ -324,6 +327,26 @@ async fn serve(config: Config, env: &LoadEnv) -> Result<(), String> {
     // (4) the channels and the store go with the end of this function
     drop(bots);
     Ok(())
+}
+
+/// What runs the social MCP server, which stays Python (design S7 option B): `AMPI_PYTHON` (a deployment input, not a
+/// config key), else the first `python3` or `python` on `PATH`. The path is absolute: Claude Code starts the server from
+/// its own working directory.
+fn social_python(env: &LoadEnv) -> Option<PathBuf> {
+    let given = env
+        .vars
+        .get("AMPI_PYTHON")
+        .filter(|p| p.starts_with('/'))
+        .map(PathBuf::from);
+    given.or_else(|| {
+        let path = env.vars.get("PATH")?;
+        ["python3", "python"].iter().find_map(|name| {
+            path.split(':')
+                .filter(|dir| dir.starts_with('/'))
+                .map(|dir| Path::new(dir).join(name))
+                .find(|candidate| candidate.is_file())
+        })
+    })
 }
 
 /// `main.protected_chats`: chats the assistant reads itself, where a message from the owner's account would count as

@@ -826,22 +826,8 @@ impl Bot {
         text: &str,
         social: bool,
     ) -> Result<(), SendFailed> {
-        let result = self
-            .channel
-            .send_chunked(key, Content::Plain(text.to_owned()))
-            .await;
-        if social {
-            let sent: &[channel::Sent] = match &result {
-                Ok(sent) => sent,
-                Err(e) => &e.sent,
-            };
-            for m in sent {
-                let _ = self
-                    .store
-                    .add_social_message(key, Some(&m.at.id), Some(&m.text));
-            }
-        }
-        result.map(|_| ())
+        self.send_content(key, Content::Plain(text.to_owned()), social)
+            .await
     }
 }
 

@@ -16,6 +16,7 @@ use channel_telegram::reactions::reaction_set;
 
 use super::*;
 mod approvals;
+mod social;
 mod tools;
 use crate::runner::Env;
 
@@ -46,6 +47,17 @@ fn rig_on(
     batch_seconds: f64,
     wrap: impl FnOnce(Arc<FakeChannel>) -> Arc<dyn Channel>,
 ) -> Rig {
+    rig_with(script, reactions, batch_seconds, |_| {}, wrap)
+}
+
+/// A rig whose profile is changed by `tweak` first.
+fn rig_with(
+    script: &str,
+    reactions: bool,
+    batch_seconds: f64,
+    tweak: impl FnOnce(&mut Profile),
+    wrap: impl FnOnce(Arc<FakeChannel>) -> Arc<dyn Channel>,
+) -> Rig {
     static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let dir = std::env::temp_dir().join(format!(
         "ampi-bot-{}-{}",
@@ -54,7 +66,7 @@ fn rig_on(
     ));
     let workspace = dir.join("workspace");
     std::fs::create_dir_all(&workspace).unwrap_or_default();
-    let profile = Profile {
+    let mut profile = Profile {
         name: "main".to_owned(),
         bot_token_env: "T".to_owned(),
         bot_token: "123456:x".to_owned(),
@@ -73,6 +85,7 @@ fn rig_on(
         timezone: "UTC".to_owned(),
         ask_permissions: false,
     };
+    tweak(&mut profile);
     let store = Arc::new(
         Store::open(&dir.join("db.sqlite3"), Arc::new(TelegramColumns))
             .unwrap_or_else(|e| panic!("{e}")),
