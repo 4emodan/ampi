@@ -157,7 +157,8 @@ pub fn group_prompt(profile: &Profile, group: &Group, title: &str) -> Result<Str
         .into_owned();
     let instructions = match std::fs::read(&path) {
         Ok(bytes) => match String::from_utf8(bytes) {
-            Ok(t) => strs::strip(&t).to_owned(),
+            // (`read_text` reads with universal newlines: CRLF and a lone CR are LF)
+            Ok(t) => strs::strip(&t.replace("\r\n", "\n").replace('\r', "\n")).to_owned(),
             Err(e) => return Err(format!("{}: {e}", path.display())),
         },
         Err(_) => String::new(),

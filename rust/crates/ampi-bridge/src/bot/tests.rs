@@ -7,8 +7,9 @@ use std::time::Duration;
 
 use channel::testing::{Call, FakeChannel};
 use channel::{
-    Content, ConvKey, ConvKind, Conversation, Inbound, Inbox, Message, MessageId, MessageRef,
-    UserRef,
+    Attachment, AttachmentHandle, AttachmentKind, Channel, ChannelError, ChannelId, Choice,
+    Content, ConvKey, ConvKind, Conversation, FormatToken, Forward, ForwardOrigin, Fut, Inbound,
+    Inbox, Message, MessageId, MessageRef, PressId, ReactionSet, SendFailed, Sent, UserRef,
 };
 use channel_telegram::ids::TelegramColumns;
 use channel_telegram::reactions::reaction_set;
@@ -33,6 +34,16 @@ impl Drop for Rig {
 }
 
 fn rig(script: &str, reactions: bool, batch_seconds: f64) -> Rig {
+    rig_on(script, reactions, batch_seconds, |f| f)
+}
+
+/// A rig whose bot talks to the fake through `wrap`.
+fn rig_on(
+    script: &str,
+    reactions: bool,
+    batch_seconds: f64,
+    wrap: impl FnOnce(Arc<FakeChannel>) -> Arc<dyn Channel>,
+) -> Rig {
     static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let dir = std::env::temp_dir().join(format!(
         "ampi-bot-{}-{}",
@@ -78,7 +89,7 @@ fn rig(script: &str, reactions: bool, batch_seconds: f64) -> Rig {
         fake = fake.with_reactions(reaction_set());
     }
     let fake = Arc::new(fake);
-    let bot = Bot::new(profile, fake.clone(), store, runner, None);
+    let bot = Bot::new(profile, wrap(fake.clone()), store, runner, None);
     Rig { bot, fake, dir }
 }
 
@@ -153,8 +164,8 @@ async fn help_and_start_answer_with_the_help_text_in_the_same_topic() {
     assert_eq!(texts(&r, &topic, 3, 5).await, vec![HELP_TEXT; 3]);
     // a command for another bot is not ours; an unknown command goes to claude
     say(&r, OWNER, 0, 2, "/help@some_other_bot").await;
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    assert!(r.fake.delivered(&owner()).is_empty());
+    say(&r, OWNER, 0, 3, "/help").await; // (a later marker: what came before it would have been answered first)
+    assert_eq!(texts(&r, &owner(), 2, 5).await, vec![HELP_TEXT]);
     r.bot.shutdown().await;
 }
 
@@ -171,13 +182,17 @@ async fn a_stranger_and_an_unknown_group_get_nothing() {
         ))))
         .await;
     say(&r, -999, 0, 2, "owner in a group that is not configured").await;
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    assert!(
-        r.fake
-            .calls()
+    say(&r, OWNER, 0, 3, "/help").await; // (a later marker)
+    assert_eq!(texts(&r, &owner(), 2, 5).await, vec![HELP_TEXT]);
+    let calls = r.fake.calls();
+    assert_eq!(
+        calls
             .iter()
-            .all(|c| !matches!(c, Call::SendChunked(..) | Call::Typing(_)))
+            .filter(|c| matches!(c, Call::SendChunked(..)))
+            .count(),
+        1
     );
+    assert!(calls.iter().all(|c| !matches!(c, Call::Typing(_))));
     r.bot.shutdown().await;
 }
 
@@ -440,4 +455,279 @@ fn items_are_joined_and_files_are_found() {
     assert_eq!(files, vec!["out/a.png".to_owned(), "b.txt".to_owned()]);
     assert_eq!(split_send_files("nothing"), ("nothing".to_owned(), vec![]));
     assert!(default_title().starts_with("Chat "));
+}
+
+// --- the 2v review's findings --------------------------------------------------------------------------------------
+
+/// What the claude script of [`SLOW_RUN`] wrote to `started`, one line per run.
+fn runs_started(r: &Rig) -> usize {
+    std::fs::read_to_string(r.dir.join("workspace").join("started"))
+        .map(|s| s.lines().count())
+        .unwrap_or(0)
+}
+
+const SLOW_RUN: &str = r#"cat >/dev/null; echo x >> "$PWD/started"; exec sleep 20"#;
+
+async fn wait_for_run(r: &Rig) {
+    for _ in 0..250 {
+        if runs_started(r) >= 1 {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// B1: a message queued behind a running one never starts a claude run once the bridge stops (Python's shutdown
+/// cancels a `_process` that waits for the conversation's lock), and the shutdown does not wait for one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_queued_message_starts_no_run_during_shutdown() {
+    let r = rig(SLOW_RUN, false, 0.0);
+    say(&r, OWNER, 0, 1, "first").await;
+    say(&r, OWNER, 0, 2, "second").await;
+    wait_for_run(&r).await;
+    assert_eq!(runs_started(&r), 1);
+    let done = tokio::time::timeout(Duration::from_secs(8), r.bot.shutdown()).await;
+    assert!(done.is_ok(), "shutdown did not finish within 8 s");
+    assert_eq!(
+        runs_started(&r),
+        1,
+        "a run started while the bridge stopped"
+    );
+}
+
+/// B1, the second path: a batch that is flushed around the shutdown starts nothing either.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_batch_flushed_during_shutdown_starts_no_run() {
+    let r = rig(SLOW_RUN, false, 0.1);
+    say(&r, GROUP, 0, 1, "a note").await;
+    r.bot.shutdown().await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(runs_started(&r), 0);
+    assert!(!r.bot.running(&ConvKey::from_native(GROUP, 0)));
+}
+
+/// FakeChannel, but `send_file` takes 2 s (an upload).
+struct Slow(Arc<FakeChannel>);
+
+impl Channel for Slow {
+    fn id(&self) -> ChannelId {
+        self.0.id()
+    }
+    fn self_name(&self) -> Option<String> {
+        self.0.self_name()
+    }
+    fn owner_conversation(&self) -> ConvKey {
+        self.0.owner_conversation()
+    }
+    fn reaction_set(&self) -> Option<&ReactionSet> {
+        self.0.reaction_set()
+    }
+    fn run<'a>(
+        &'a self,
+        inbox: Arc<dyn Inbox>,
+        stop: channel::Cancel,
+    ) -> Fut<'a, Result<(), ChannelError>> {
+        self.0.run(inbox, stop)
+    }
+    fn send_chunked<'a>(
+        &'a self,
+        to: &'a ConvKey,
+        c: Content,
+    ) -> Fut<'a, Result<Vec<Sent>, SendFailed>> {
+        self.0.send_chunked(to, c)
+    }
+    fn send_exact<'a>(
+        &'a self,
+        to: &'a ConvKey,
+        t: &'a str,
+    ) -> Fut<'a, Result<Sent, ChannelError>> {
+        self.0.send_exact(to, t)
+    }
+    fn send_choices<'a>(
+        &'a self,
+        to: &'a ConvKey,
+        c: Content,
+        r: &'a [Vec<Choice>],
+    ) -> Fut<'a, Result<Sent, ChannelError>> {
+        self.0.send_choices(to, c, r)
+    }
+    fn edit<'a>(
+        &'a self,
+        at: &'a MessageRef,
+        t: &'a str,
+        k: Option<&'a FormatToken>,
+    ) -> Fut<'a, Result<(), ChannelError>> {
+        self.0.edit(at, t, k)
+    }
+    fn delete<'a>(&'a self, at: &'a MessageRef) -> Fut<'a, Result<(), ChannelError>> {
+        self.0.delete(at)
+    }
+    fn answer_press<'a>(
+        &'a self,
+        p: &'a PressId,
+        t: Option<&'a str>,
+    ) -> Fut<'a, Result<(), ChannelError>> {
+        self.0.answer_press(p, t)
+    }
+    fn typing<'a>(&'a self, to: &'a ConvKey) -> Fut<'a, Result<(), ChannelError>> {
+        self.0.typing(to)
+    }
+    fn react<'a>(&'a self, at: &'a MessageRef, e: &'a str) -> Fut<'a, Result<(), ChannelError>> {
+        self.0.react(at, e)
+    }
+    fn send_file<'a>(
+        &'a self,
+        to: &'a ConvKey,
+        path: &'a std::path::Path,
+        as_photo: bool,
+    ) -> Fut<'a, Result<(), ChannelError>> {
+        Box::pin(async move {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            self.0.send_file(to, path, as_photo).await
+        })
+    }
+    fn new_thread<'a>(
+        &'a self,
+        c: &'a ConvKey,
+        t: &'a str,
+    ) -> Fut<'a, Result<ConvKey, ChannelError>> {
+        self.0.new_thread(c, t)
+    }
+    fn fetch<'a>(
+        &'a self,
+        a: &'a Attachment,
+        d: &'a std::path::Path,
+    ) -> Fut<'a, Result<(), ChannelError>> {
+        self.0.fetch(a, d)
+    }
+}
+
+/// S1: Python pops `_running[key]` right after `run_turn` (`bot.py:612-614`): a /cancel while the reply or its file is
+/// being delivered answers "Nothing is running here.".
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cancel_while_a_file_is_uploaded_gets_an_answer() {
+    let r = rig_on(
+        r#"cat >/dev/null; printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"here\nSEND_FILE: a.txt"}'"#,
+        false,
+        0.0,
+        |f| Arc::new(Slow(f)),
+    );
+    std::fs::write(r.dir.join("workspace").join("a.txt"), "x").unwrap_or_default();
+    say(&r, OWNER, 0, 1, "send me a.txt").await;
+    assert_eq!(texts(&r, &owner(), 1, 10).await, vec!["here".to_owned()]);
+    // the text is out; the file is being uploaded (2 s)
+    assert!(!r.bot.running(&owner()));
+    say(&r, OWNER, 0, 2, "/cancel").await;
+    assert_eq!(
+        texts(&r, &owner(), 2, 5).await,
+        vec!["here".to_owned(), "Nothing is running here.".to_owned()]
+    );
+    r.bot.shutdown().await;
+}
+
+/// S2: `read_text` reads with universal newlines.
+#[test]
+fn group_instructions_read_crlf_and_cr_as_lf() {
+    let r = rig(OK_REPLY, false, 0.0);
+    let ws = r.dir.join("workspace");
+    std::fs::create_dir_all(ws.join("groups")).unwrap_or_default();
+    std::fs::write(
+        ws.join("groups").join("clip.md"),
+        "\r\nline one\r\nline two\rline three\r\n",
+    )
+    .unwrap_or_default();
+    let p = &r.bot.profile;
+    let out = crate::prompts::group_prompt(p, &p.groups[0], "Group").unwrap_or_default();
+    assert!(!out.contains('\r'), "{out:?}");
+    assert!(
+        out.contains("line one\nline two\nline three\n\nIf there is nothing"),
+        "{out:?}"
+    );
+}
+
+/// S3: `outside` counts the messages that have a body, as Python's `bodies` does.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_forward_without_a_body_does_not_make_the_run_outside_content() {
+    let r = rig(
+        &format!("printf '%s\\n' \"$@\" > \"$PWD/args.txt\"; cat >/dev/null; {OK_REPLY}"),
+        false,
+        0.0,
+    );
+    say(&r, OWNER, 0, 1, "/protect").await;
+    texts(&r, &owner(), 1, 5).await;
+    let mut tagged = message(OWNER, 0, 2, "@fake_bot look", true);
+    tagged.mentions_me = true;
+    r.bot.on_event(Inbound::Message(Box::new(tagged))).await;
+    // forwarded with nothing to read (a sticker): it goes with the tag, but has no body
+    let mut sticker = message(OWNER, 0, 3, "", true);
+    sticker.forward = Some(Forward {
+        note: String::new(),
+        origin: ForwardOrigin::Anonymous,
+    });
+    r.bot.on_event(Inbound::Message(Box::new(sticker))).await;
+    assert_eq!(texts(&r, &owner(), 2, 15).await.len(), 2);
+    let args =
+        std::fs::read_to_string(r.dir.join("workspace").join("args.txt")).unwrap_or_default();
+    assert!(!args.is_empty() && !args.contains("inbox/mail"), "{args}");
+    r.bot.shutdown().await;
+}
+
+/// S4: the default title is in the local time zone (`zone::local` reads `TZ`, which its own test covers).
+#[test]
+fn the_default_title_is_in_the_given_zone() {
+    let at = jiff::Timestamp::from_second(1_700_000_000).unwrap_or_default(); // 2023-11-14 22:13:20 UTC
+    assert_eq!(
+        default_title_at(at, &jiff::tz::TimeZone::UTC),
+        "Chat 14 Nov 22:13"
+    );
+    let zone = jiff::tz::TimeZone::fixed(jiff::tz::offset(2));
+    assert_eq!(default_title_at(at, &zone), "Chat 15 Nov 00:13");
+}
+
+/// N1: a file that came with words is not seen: the owner is told once, and the words still run.
+#[tokio::test]
+async fn a_captioned_file_is_announced_as_not_seen_and_the_caption_runs() {
+    let r = rig(
+        &format!("cat > \"$PWD/prompt.txt\"; {OK_REPLY}"),
+        false,
+        0.0,
+    );
+    let mut m = message(OWNER, 0, 1, "what is this?", true);
+    m.text_is_caption = true;
+    m.attachments = vec![Attachment {
+        kind: AttachmentKind::Image,
+        name: "photo_x.jpg".to_owned(),
+        size: Some(10),
+        duration: None,
+        handle: AttachmentHandle::from_native("h"),
+        transcript: None,
+    }];
+    r.bot.on_event(Inbound::Message(Box::new(m))).await;
+    assert_eq!(
+        texts(&r, &owner(), 2, 10).await,
+        vec![ATTACHMENTS_STUB.to_owned(), "hello **there**".to_owned()]
+    );
+    let prompt =
+        std::fs::read_to_string(r.dir.join("workspace").join("prompt.txt")).unwrap_or_default();
+    assert_eq!(prompt, "what is this?");
+    r.bot.shutdown().await;
+}
+
+/// N2: "Dropped" is said first, then the run is stopped, so "Stopped." comes after it (`bot.py:1063-1068`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cancel_says_dropped_before_stopped() {
+    let r = rig(SLOW_RUN, false, 0.5);
+    let g = ConvKey::from_native(GROUP, 0);
+    say(&r, GROUP, 0, 1, "first").await;
+    wait_for_run(&r).await;
+    say(&r, GROUP, 0, 2, "second").await; // waits for company
+    say(&r, GROUP, 0, 3, "/cancel").await;
+    assert_eq!(
+        texts(&r, &g, 2, 15).await,
+        vec![
+            "⏹ Dropped 1 message(s) that were waiting.".to_owned(),
+            "⏹ Stopped.".to_owned()
+        ]
+    );
+    r.bot.shutdown().await;
 }

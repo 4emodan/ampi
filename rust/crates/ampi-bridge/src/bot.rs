@@ -139,6 +139,8 @@ enum Cmd {
     Say(Vec<String>),
     /// `/new`: the rest is asynchronous.
     New(String),
+    /// `/cancel`: say these first, then stop the run (Python's order: "Dropped" comes before "Stopped").
+    Cancel(Vec<String>, Option<CancelToken>),
 }
 
 /// The bot of one profile.
@@ -429,22 +431,51 @@ impl Bot {
         if st.closed {
             return;
         }
-        let tx = st.queues.entry(key).or_insert_with(|| {
-            let (tx, rx) = mpsc::unbounded_channel();
-            lock(&me.workers).push(tokio::spawn(Arc::clone(&me).worker(key, rx)));
-            tx
-        });
-        let _ = tx.send(job);
+        let mut job = job;
+        // (a worker that is gone, which only a bug could cause, is started again)
+        for _ in 0..2 {
+            let tx = st.queues.entry(key).or_insert_with(|| {
+                let (tx, rx) = mpsc::unbounded_channel();
+                lock(&me.workers).push(tokio::spawn(Arc::clone(&me).worker(key, rx)));
+                tx
+            });
+            match tx.send(job) {
+                Ok(()) => return,
+                Err(mpsc::error::SendError(back)) => {
+                    job = back;
+                    st.queues.remove(&key);
+                }
+            }
+        }
     }
 
     async fn worker(self: Arc<Self>, key: ConvKey, mut rx: mpsc::UnboundedReceiver<Job>) {
         while let Some(job) = rx.recv().await {
             let token = CancelToken::new();
-            lock(&self.state).running.insert(key, token.clone());
-            let done = self.process(key, job, &token).await;
+            {
+                // Python: shutdown cancels a `_process` that waits for the conversation's lock, so it ends without a
+                // run and without a word.
+                let mut st = lock(&self.state);
+                if st.closed {
+                    break;
+                }
+                st.running.insert(key, token.clone());
+            }
+            // (its own task: a panic inside a job is only that job's failure)
+            let me = Arc::clone(&self);
+            let t = token.clone();
+            let done = tokio::spawn(async move { me.process(key, job, &t).await }).await;
             lock(&self.state).running.remove(&key);
-            if let Err(e) = done {
-                log::error!(target: LOG, "[{}] message handler failed\n{e}", self.profile.name);
+            match done {
+                Ok(Err(e)) => {
+                    log::error!(target: LOG, "[{}] message handler failed
+{e}", self.profile.name);
+                }
+                Err(e) => {
+                    log::error!(target: LOG, "[{}] message handler failed
+{e}", self.profile.name);
+                }
+                Ok(Ok(())) => {}
             }
         }
     }
@@ -473,6 +504,15 @@ impl Bot {
                     Ok(())
                 }
                 Cmd::New(title) => me.cmd_new(key, title).await,
+                Cmd::Cancel(texts, token) => {
+                    for t in texts {
+                        me.say(&key, &t).await?;
+                    }
+                    if let Some(t) = token {
+                        t.cancel();
+                    }
+                    Ok(())
+                }
             }
         });
     }
@@ -490,10 +530,7 @@ impl Bot {
         } else if token.is_none() {
             say.push("Nothing is running here.".to_owned());
         }
-        if let Some(t) = token {
-            t.cancel();
-        }
-        Cmd::Say(say)
+        Cmd::Cancel(say, token)
     }
 
     fn cmd_reset(&self, key: ConvKey) -> Cmd {
@@ -833,6 +870,8 @@ impl Bot {
     /// `ProfileBot.shutdown`: tells the owner (or the group) about each batch that waits, then cancels the runs and
     /// waits for every job and task. Called after the pollers have stopped, with the channel still open.
     pub async fn shutdown(&self) {
+        // (from here on no job starts: a message that waits behind a running one ends with it, like Python's)
+        lock(&self.state).closed = true;
         let keys: Vec<ConvKey> = lock(&self.state).pending.keys().copied().collect();
         for key in keys {
             if self.drop_waiting(&key) > 0 {
@@ -842,7 +881,6 @@ impl Bot {
         }
         let queues = {
             let mut st = lock(&self.state);
-            st.closed = true;
             for token in st.running.values() {
                 token.cancel();
             }
@@ -876,10 +914,11 @@ impl Bot {
                 bodies.push((m, body));
             }
         }
+        // (until attachments are ported: a file that came with words is not seen either, and the owner is told once)
+        if msgs.iter().any(|m| !m.attachments.is_empty()) {
+            self.say(&key, ATTACHMENTS_STUB).await?;
+        }
         if bodies.is_empty() {
-            if msgs.iter().any(|m| !m.attachments.is_empty()) {
-                self.say(&key, ATTACHMENTS_STUB).await?;
-            }
             return Ok(());
         }
         let prompt = join_items(&bodies.iter().map(|(_, b)| b.as_str()).collect::<Vec<_>>());
@@ -950,6 +989,10 @@ impl Bot {
                 .push_str(&prompts::group_prompt(&self.profile, g, &title).map_err(BotError)?);
         }
 
+        // Forwarded, or an answer to something forwarded: someone else's text (of the messages with a body).
+        let outside = bodies.iter().any(|(m, _)| {
+            m.forward.is_some() || m.reply.as_ref().is_some_and(|r| r.forward.is_some())
+        });
         let typing = self.keep_typing(key);
         let started_at = clock::iso(jiff::Timestamp::now());
         let status_ids: Vec<MessageId> = if group.is_none() {
@@ -971,7 +1014,7 @@ impl Bot {
             .run(
                 &key,
                 &group,
-                &msgs,
+                outside,
                 &conv,
                 &prompt,
                 &system_prompt,
@@ -980,6 +1023,7 @@ impl Bot {
             )
             .await;
         typing.abort();
+        lock(&self.state).running.remove(&key); // (Python: right after `run_turn`; delivery is no longer a run)
         let result = match outcome {
             Ok(Ran::Done(r)) => r,
             Ok(Ran::Cancelled) => {
@@ -1074,7 +1118,7 @@ impl Bot {
         &self,
         key: &ConvKey,
         group: &Option<Group>,
-        msgs: &[Message],
+        outside: bool,
         conv: &Conversation,
         prompt: &str,
         system_prompt: &str,
@@ -1090,10 +1134,6 @@ impl Bot {
             // other people write here: no web browser (see without_browse)
             allowed = without_browse(&allowed);
         }
-        // Forwarded, or an answer to something forwarded: someone else's text.
-        let outside = msgs
-            .iter()
-            .any(|m| m.forward.is_some() || m.reply.as_ref().is_some_and(|r| r.forward.is_some()));
         if group.is_some() || outside {
             denied.push(format!("Read(./{MAIL_FILES}/**)"));
         }
@@ -1533,12 +1573,16 @@ fn join_items(items: &[&str]) -> String {
         .join("\n\n")
 }
 
-/// `datetime.now().strftime("Chat %d %b %H:%M")` (the server's time zone is UTC).
+/// `datetime.now().strftime("Chat %d %b %H:%M")`, in the server's local time zone.
 fn default_title() -> String {
+    default_title_at(jiff::Timestamp::now(), &crate::zone::local())
+}
+
+fn default_title_at(at: jiff::Timestamp, zone: &jiff::tz::TimeZone) -> String {
     const MONTHS: [&str; 12] = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ];
-    let now = jiff::Timestamp::now().to_zoned(jiff::tz::TimeZone::UTC);
+    let now = at.to_zoned(zone.clone());
     format!(
         "Chat {:02} {} {:02}:{:02}",
         now.day(),

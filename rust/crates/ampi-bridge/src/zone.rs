@@ -9,7 +9,7 @@
 
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use jiff::tz::TimeZone;
 
@@ -121,10 +121,64 @@ pub fn zone(name: &str) -> Result<TimeZone, ZoneError> {
     zone_in(name, &tzpath(env.as_deref()))
 }
 
+/// The zone `datetime.now()` (glibc `localtime`) uses: `TZ` (a zone file name, under the zoneinfo directory or by its
+/// path; empty means UTC), else `/etc/localtime`. Anything unreadable is UTC, as in libc.
+#[must_use]
+pub fn local() -> TimeZone {
+    local_in(
+        std::env::var("TZ").ok().as_deref(),
+        Path::new("/usr/share/zoneinfo"),
+    )
+}
+
+fn local_in(tz: Option<&str>, zoneinfo: &Path) -> TimeZone {
+    let load = |file: &Path, name: &str| -> Option<TimeZone> {
+        let bytes = std::fs::read(file).ok()?;
+        TimeZone::tzif(name, &bytes).ok()
+    };
+    let found = match tz {
+        Some(t) => {
+            let t = t.strip_prefix(':').unwrap_or(t);
+            if t.is_empty() {
+                None
+            } else if t.starts_with('/') {
+                load(Path::new(t), t)
+            } else {
+                load(&zoneinfo.join(t), t)
+            }
+        }
+        None => load(Path::new("/etc/localtime"), "localtime"),
+    };
+    found.unwrap_or(TimeZone::UTC)
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+
+    #[test]
+    fn the_local_zone_is_tz_then_etc_localtime_then_utc() {
+        let athens = zone("Europe/Athens").unwrap();
+        let dir = std::env::temp_dir().join(format!("ampi-localzone-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("Europe")).unwrap();
+        let bytes = std::fs::read(
+            tzpath(None)
+                .iter()
+                .map(|d| d.join("Europe/Athens"))
+                .find(|f| f.is_file())
+                .unwrap(),
+        )
+        .unwrap();
+        std::fs::write(dir.join("Europe/Athens"), bytes).unwrap();
+        let t = jiff::Timestamp::from_second(1_700_000_000).unwrap(); // 2023-11-14 22:13:20 UTC
+        let hour = |z: &TimeZone| t.to_zoned(z.clone()).hour();
+        assert_eq!(hour(&local_in(Some("Europe/Athens"), &dir)), hour(&athens));
+        assert_eq!(hour(&local_in(Some(":Europe/Athens"), &dir)), 0);
+        assert_eq!(hour(&local_in(Some(""), &dir)), 22);
+        assert_eq!(hour(&local_in(Some("No/Such"), &dir)), 22);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn keys() {
