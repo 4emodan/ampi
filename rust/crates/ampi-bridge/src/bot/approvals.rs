@@ -32,6 +32,15 @@ const DECIDE_TIMEOUT: Duration = Duration::from_secs(900);
 const CONFIRM_WINDOW: f64 = 30.0;
 /// `LONG_RUN`: seconds; an approved request that took longer also gets its outcome as a new message.
 const LONG_RUN: f64 = 10.0;
+/// `PROGRESS_AFTER`: an approved request still running by then gets a "⏳ working on it" message.
+const PROGRESS_AFTER: Duration = Duration::from_secs(3);
+
+/// `progress_text`.
+fn progress_text(approval_id: i64) -> String {
+    format!(
+        "⏳ Request #{approval_id}: working on it now. This can take a minute or two; the result will come here."
+    )
+}
 /// `PRIVATE_REQUEST`: `ops_checkout`'s label for `checkout.submit`.
 const PRIVATE_REQUEST: &str = "Press a button on a website";
 /// `PROTECT_EVERY`: seconds; also right after (re)connecting.
@@ -703,13 +712,43 @@ impl Relay {
         let payload = dict_of(pairs);
         let started = self.clock();
         lock(&self.state).running.insert(approval_id);
+        let progress_key = ConvKey::from_native(owner_chat, 0);
+        let mut progress: Option<MessageRef> = None;
         let reply = {
             // (removed also when this task is dropped in the middle of the decision, at the shutdown)
             let _running = Running {
                 state: &self.state,
                 id: approval_id,
             };
-            ask(&self.socket, &payload, DECIDE_TIMEOUT).await
+            let decision = ask(&self.socket, &payload, DECIDE_TIMEOUT);
+            tokio::pin!(decision);
+            if approve {
+                // `_progress_later`: the tap's toast is easy to miss and the card changes only at the end, so an
+                // approved request still running after a few seconds says so; the message goes when it ends.
+                tokio::select! {
+                    r = &mut decision => r,
+                    () = tokio::time::sleep(PROGRESS_AFTER) => {
+                        match bot.channel.send_exact(&progress_key, &progress_text(approval_id)).await {
+                            Ok(sent) => progress = Some(sent.at),
+                            Err(e) => log::info!(
+                                target: LOG,
+                                "request #{approval_id}: progress message not sent: {e}"
+                            ),
+                        }
+                        decision.await
+                    }
+                }
+            } else {
+                decision.await
+            }
+        };
+        // `_end_progress`: deleted (best effort); the owner was told the result would come, so it comes as a message.
+        let waited = match progress {
+            Some(at) => {
+                let _ = bot.channel.delete(&at).await;
+                true
+            }
+            None => false,
         };
         let resp = match reply {
             Ok(r) => r,
@@ -824,7 +863,7 @@ impl Relay {
             bot.send_plain(&owner_key, &outcome, social).await?;
             return Ok(());
         }
-        if took >= LONG_RUN {
+        if took >= LONG_RUN || waited {
             // An edit makes no sound and the request may be far up by now: the outcome comes as a message too.
             bot.send_plain(&owner_key, &outcome, social).await?;
         }

@@ -233,6 +233,65 @@ def test_reject_always_and_strangers(ct, tg, tools_sock, targets):
     assert edit.params["text"].endswith("❌ Rejected (request #2)")
 
 
+def slow_decide(queue: Pending, seconds: float):
+    def decide(request, seen):
+        time.sleep(seconds)
+        return queue.decide(request, seen)
+    return decide
+
+
+def progress_messages(tg):
+    return [c for c in tg.calls("sendMessage", TOKEN) if c.params.get("text", "").startswith("⏳")]
+
+
+@slow
+def test_an_approval_still_running_after_3_s_says_so_and_that_message_goes_when_it_ends(ct, tg, tools_sock, targets):
+    queue = Pending(tools_sock, approval_item())
+    tools_sock.on("approvals.decide", slow_decide(queue, 5))
+    bridge = start_bridge(ct, targets, tg, make_config(ct, tg, approvals=True))
+    shown = bridge.wait_for(lambda: request_messages(tg), 10, "the approval request message")[0]
+    cq = tap(tg, shown.result["message_id"], "ap:7:n0nce7a1:y", text=shown.params["text"])
+    assert wait_answer(bridge, tg, cq).params["text"] == "Working on it…"
+    tapped = time.monotonic()
+    (progress,) = bridge.wait_for(lambda: progress_messages(tg), 10, "the progress message")
+    assert 2.5 <= progress.at - tapped <= 4.5  # (about 3 s after the tap, while the decision is still running)
+    assert progress.params == {"chat_id": OWNER, "text": "⏳ Request #7: working on it now. This can take a minute or "
+                               "two; the result will come here.", "link_preview_options": {"is_disabled": True}}
+    delete = tg.wait_call("deleteMessage", TOKEN)
+    assert delete.params == {"chat_id": OWNER, "message_id": progress.result["message_id"]}
+    edit = tg.wait_call("editMessageText", TOKEN)
+    assert delete.n < edit.n  # (gone before the outcome is shown)
+    assert edit.params["text"] == f"{shown.params['text']}\n\n✅ Done (request #7)\nMail sent."
+    # The owner was told the result would come: it does, as a message, although the run took less than 10 s.
+    outcome = tg.wait_call("sendMessage", TOKEN, where=lambda c: c.params.get("text", "").startswith("✅ Done"))
+    assert outcome.params["text"] == "✅ Done (request #7)\nMail sent." and outcome.n > edit.n
+
+
+@slow
+def test_a_slow_reject_gets_no_progress_message(ct, tg, tools_sock, targets):
+    queue = Pending(tools_sock, approval_item())
+    queue.reply = {"ok": True, "status": "rejected", "text": ""}
+    tools_sock.on("approvals.decide", slow_decide(queue, 4))
+    bridge = start_bridge(ct, targets, tg, make_config(ct, tg, approvals=True))
+    shown = bridge.wait_for(lambda: request_messages(tg), 10, "the approval request message")[0]
+    cq = tap(tg, shown.result["message_id"], "ap:7:n0nce7a1:n", text=shown.params["text"])
+    assert wait_answer(bridge, tg, cq).params["text"] == "Rejected"
+    tg.wait_call("editMessageText", TOKEN)
+    assert progress_messages(tg) == [] and tg.calls("deleteMessage", TOKEN) == []
+
+
+@slow
+def test_a_quick_approval_gets_no_progress_message(ct, tg, tools_sock, targets):
+    Pending(tools_sock, approval_item())
+    bridge = start_bridge(ct, targets, tg, make_config(ct, tg, approvals=True))
+    shown = bridge.wait_for(lambda: request_messages(tg), 10, "the approval request message")[0]
+    cq = tap(tg, shown.result["message_id"], "ap:7:n0nce7a1:y", text=shown.params["text"])
+    wait_answer(bridge, tg, cq)
+    tg.wait_call("editMessageText", TOKEN)
+    time.sleep(3.5)  # (a negative check: the timer must have been stopped)
+    assert progress_messages(tg) == [] and tg.calls("deleteMessage", TOKEN) == []
+
+
 def test_a_button_sent_before_a_restart_is_still_accepted(ct, tg, tools_sock, targets):
     queue = Pending(tools_sock, approval_item())
     config = make_config(ct, tg, approvals=True)
