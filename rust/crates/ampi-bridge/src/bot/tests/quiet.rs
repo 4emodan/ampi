@@ -3,8 +3,8 @@
 use serde_json::{Value, json};
 
 use super::tools::fake_tools;
-use crate::bot::quiet::is_reject;
 use super::*;
+use crate::bot::quiet::is_reject;
 
 fn now() -> f64 {
     std::time::SystemTime::now()
@@ -120,7 +120,9 @@ async fn a_button_is_held_the_same_way_and_the_answer_is_cut_to_190_characters()
         shown: None,
         edited: false,
     };
-    r.bot.on_event(Inbound::Press(press("held", "ap:7:abc:y"))).await;
+    r.bot
+        .on_event(Inbound::Press(press("held", "ap:7:abc:y")))
+        .await;
     let answer = |id: &str| {
         r.fake.calls().into_iter().find_map(|c| match c {
             channel::testing::Call::AnswerPress(p, text) if p.native() == id => Some(text),

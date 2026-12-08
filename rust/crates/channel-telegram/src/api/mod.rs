@@ -563,7 +563,7 @@ impl Api {
         // `finally: tmp.unlink(missing_ok=True)`: also when the future is dropped (a /cancel, the shutdown)
         let _cleanup = RemoveOnDrop(tmp.clone());
         let path = format!("/file/bot{}/{}", self.token, file_path);
-        let result = match self
+        match self
             .http
             .download(path, &tmp, Duration::from_secs(120))
             .await
@@ -585,8 +585,7 @@ impl Api {
                 method: "download".to_owned(),
                 what,
             }),
-        };
-        result
+        }
     }
 
     /// `send_file` (`telegram.py:172-183`): `sendPhoto` with the field `photo` or `sendDocument` with `document`,

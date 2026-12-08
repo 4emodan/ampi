@@ -527,8 +527,7 @@ impl Relay {
                     ("id", id_value.clone()),
                     (
                         "message_id",
-                        real_id(&sent.at.id)
-                            .map_or(Value::Null, |m| Value::int(m.native())),
+                        real_id(&sent.at.id).map_or(Value::Null, |m| Value::int(m.native())),
                     ),
                 ]),
                 ASK_DEFAULT,
@@ -579,7 +578,9 @@ impl Relay {
                     key.native().1,
                     e.description
                 );
-                bot.channel.send_choices(&ConvKey::from_native(key.native().0, 0), content, rows).await
+                bot.channel
+                    .send_choices(&ConvKey::from_native(key.native().0, 0), content, rows)
+                    .await
             }
             other => other,
         }
@@ -893,6 +894,27 @@ impl Bot {
     }
 }
 
+/// Aborts a task when dropped: a tick must not outlive the relay task that was aborted at the shutdown.
+struct AbortOnDrop(tokio::task::AbortHandle);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// Takes a request out of `running` when dropped (the decision ended, or the task was dropped in the middle of it).
+struct Running<'a> {
+    state: &'a Mutex<State>,
+    id: i64,
+}
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        lock(self.state).running.remove(&self.id);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -971,26 +993,5 @@ mod tests {
             .collect();
         assert_eq!(ids, vec![vec!["ap:7:n1:y", "ap:7:n1:n"], vec!["ap:7:n1:a"]]);
         assert!(request_text(&item(r#"{"id": 7}"#), &id).is_err());
-    }
-}
-
-/// Aborts a task when dropped: a tick must not outlive the relay task that was aborted at the shutdown.
-struct AbortOnDrop(tokio::task::AbortHandle);
-
-impl Drop for AbortOnDrop {
-    fn drop(&mut self) {
-        self.0.abort();
-    }
-}
-
-/// Takes a request out of `running` when dropped (the decision ended, or the task was dropped in the middle of it).
-struct Running<'a> {
-    state: &'a Mutex<State>,
-    id: i64,
-}
-
-impl Drop for Running<'_> {
-    fn drop(&mut self) {
-        lock(self.state).running.remove(&self.id);
     }
 }

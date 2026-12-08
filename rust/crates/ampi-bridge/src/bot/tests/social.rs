@@ -84,7 +84,10 @@ mcp__social__instagram,mcp__social__threads
         "{argv}"
     );
     // the server runs with exactly the interpreter the deployment named, nothing searched for
-    assert!(argv.contains(&format!("\"command\": \"{PYTHON}\"")), "{argv}");
+    assert!(
+        argv.contains(&format!("\"command\": \"{PYTHON}\"")),
+        "{argv}"
+    );
     // nothing of it is in the chat logs, and what was sent is known as social
     let log = std::fs::read_dir(r.dir.join("workspace").join("chats"))
         .map(|d| d.count())

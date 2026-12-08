@@ -157,7 +157,9 @@ async fn serve(config: Config, env: &LoadEnv) -> Result<(), String> {
     if python.is_none() {
         let why = "AMPI_PYTHON is not set to an existing absolute path: the social tools have no interpreter (set Environment=AMPI_PYTHON=/home/assistant/app/.venv/bin/python in rust.conf)";
         if cfg!(feature = "switchable") {
-            return Err(format!("ampi-bridge: this build cannot replace the Python bridge: {why}"));
+            return Err(format!(
+                "ampi-bridge: this build cannot replace the Python bridge: {why}"
+            ));
         }
         log::warn!(target: LOG, "{why}; social mode will answer that it cannot run");
     }
@@ -536,7 +538,10 @@ mod tests {
         };
         assert!(!has_telegram_new_trigger(&wdb));
         add("a", r#"{"seen": ["x"]}"#);
-        assert!(!has_telegram_new_trigger(&wdb), "other triggers do not count");
+        assert!(
+            !has_telegram_new_trigger(&wdb),
+            "other triggers do not count"
+        );
         add("b", r#"{"last_id": 4, "peer_id": null}"#);
         assert!(has_telegram_new_trigger(&wdb));
         let _ = std::fs::remove_dir_all(&dir);

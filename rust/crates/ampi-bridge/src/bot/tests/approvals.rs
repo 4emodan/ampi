@@ -249,8 +249,10 @@ async fn a_second_tap_on_a_request_being_carried_out_is_answered_and_decides_not
                     let cmd = req["cmd"].as_str().unwrap_or("").to_owned();
                     seen.lock().unwrap().push(req);
                     let out = match cmd.as_str() {
-                        "approvals.pending" => json!({"ok": true, "items": [{"id": 7, "nonce": "n0nce7a1",
-                            "summary": "Send a mail"}], "notices": []}),
+                        "approvals.pending" => {
+                            json!({"ok": true, "items": [{"id": 7, "nonce": "n0nce7a1",
+                            "summary": "Send a mail"}], "notices": []})
+                        }
                         "approvals.decide" => {
                             gate.notified().await;
                             json!({"ok": true, "status": "done", "text": "Mail sent."})
@@ -423,7 +425,9 @@ async fn a_request_the_chat_refuses_is_marked_shown_and_the_owner_is_told_it_was
     tick_ok(&r, &relay).await;
     assert_eq!(
         shown_texts(&r),
-        ["⚠️ Approval request #9 couldn't be shown (Bad Request: can't parse); it was not carried out."]
+        [
+            "⚠️ Approval request #9 couldn't be shown (Bad Request: can't parse); it was not carried out."
+        ]
     );
     // not asked again, and never reported as shown
     tick_ok(&r, &relay).await;
@@ -443,7 +447,11 @@ async fn a_request_that_failed_on_the_network_is_tried_again_without_a_word_to_t
     tick_ok(&r, &relay).await;
     assert!(r.fake.delivered(&owner()).is_empty());
     tick_ok(&r, &relay).await;
-    assert_eq!(r.fake.delivered(&owner()).len(), 1, "shown on the next tick");
+    assert_eq!(
+        r.fake.delivered(&owner()).len(),
+        1,
+        "shown on the next tick"
+    );
     assert_eq!(cmds(&seen, "approvals.notified").len(), 1);
     r.bot.shutdown().await;
 }

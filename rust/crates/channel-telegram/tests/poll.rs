@@ -332,6 +332,14 @@ async fn a_stop_ends_the_poller_in_the_middle_of_a_batch() {
         .await
         .expect("the poller ends at the stop")
         .unwrap();
-    assert_eq!(*inbox.seen.lock().unwrap(), 1, "the later updates are not handled");
-    assert_eq!(offsets.get(), Some(11), "the handled one was saved first, the others not");
+    assert_eq!(
+        *inbox.seen.lock().unwrap(),
+        1,
+        "the later updates are not handled"
+    );
+    assert_eq!(
+        offsets.get(),
+        Some(11),
+        "the handled one was saved first, the others not"
+    );
 }
