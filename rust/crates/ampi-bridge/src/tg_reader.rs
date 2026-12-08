@@ -63,18 +63,14 @@ pub async fn request(payload: &Value, path: &Path, timeout: Duration) -> Result<
             data.extend_from_slice(&chunk[..n]);
         }
     };
-    let data = match tokio::time::timeout(timeout, talk).await {
-        Ok(Ok(d)) => d,
-        Ok(Err(e)) => {
+    // (no timeout around the whole exchange: as in Python the timeout is per operation, here per read)
+    let data = match talk.await {
+        Ok(d) => d,
+        Err(e) => {
             return Ok(error_reply(&format!(
                 "the Telegram reader didn't answer ({})",
                 exception_name(&e)
             )));
-        }
-        Err(_) => {
-            return Ok(error_reply(
-                "the Telegram reader didn't answer (TimeoutError)",
-            ));
         }
     };
     match parse_reply(&data) {

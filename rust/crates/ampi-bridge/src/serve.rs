@@ -1,8 +1,8 @@
 //! The bridge itself (`main.serve`, `main.py:131-267`): the store, the runner, a channel and a bot per profile, the
 //! permission brokers, the supervision of the pollers and the shutdown (design S2, S10, 12, S17, 19.6).
 //!
-//! **The shutdown order** (S17): the signal (or a poller that ended) sets the stop; (1) the pollers are cancelled and
-//! awaited, so nothing new arrives; (2) every bot tells the owner about the batches that wait, cancels its runs and
+//! **The shutdown order** (S17): the signal (or a poller that ended) sets the stop; (1) the approvals relay is aborted, the pollers are
+//! cancelled and awaited, so nothing new arrives; (2) every bot tells the owner about the batches that wait, cancels its runs and
 //! awaits them (each child gets `stop`, then `on_exit`, then its `RunGuard` drops and withdraws the run's open
 //! questions); (3) the brokers are told to stop and awaited (they close what is still open, with the channel still
 //! working); (4) only then do the channels and the store go.
@@ -108,8 +108,9 @@ async fn serve(config: Config, env: &LoadEnv) -> Result<(), String> {
         Store::open(&config.db_path, Arc::new(TelegramColumns)).map_err(|e| e.to_string())?,
     );
     // (the watchers' tables live in the same file; Python's `WatchDB(path)` creates them)
-    let _wdb =
-        WatchDb::open(&config.db_path, Arc::new(TelegramColumns)).map_err(|e| e.to_string())?;
+    let wdb = Arc::new(
+        WatchDb::open(&config.db_path, Arc::new(TelegramColumns)).map_err(|e| e.to_string())?,
+    );
     // systemd: /run/claude-assistant
     let run_dir: PathBuf = match env.vars.get("RUNTIME_DIRECTORY").filter(|d| !d.is_empty()) {
         Some(d) => PathBuf::from(d),
@@ -222,9 +223,10 @@ async fn serve(config: Config, env: &LoadEnv) -> Result<(), String> {
         if index == 0 && config.tools.approvals {
             let profiles = config.profiles.clone();
             let store = Arc::clone(&store);
+            let wdb = Arc::clone(&wdb);
             relay = Some(Arc::new(Relay::new(
                 PathBuf::from(&config.tools.socket),
-                Some(Box::new(move || protected_chats(&profiles, &store))),
+                Some(Box::new(move || protected_chats(&profiles, &store, &wdb))),
                 own_bots.clone(),
             )));
         }
@@ -285,7 +287,7 @@ async fn serve(config: Config, env: &LoadEnv) -> Result<(), String> {
         });
         bots.push(part.bot);
     }
-    let relay_task = relay
+    let mut relay_task = relay
         .zip(bots.first().map(Arc::clone))
         .map(|(relay, bot)| tokio::spawn(relay.run_forever(bot)));
     log::info!(
@@ -304,6 +306,19 @@ async fn serve(config: Config, env: &LoadEnv) -> Result<(), String> {
     tokio::select! {
         _ = term.recv() => {}
         _ = int.recv() => {}
+        done = async {
+            match relay_task.as_mut() {
+                Some(task) => task.await,
+                None => std::future::pending().await,
+            }
+        } => {
+            // Python puts the relay task among the pollers (`main.py`): when it ends, so does the bridge.
+            relay_task = None;
+            match done {
+                Ok(()) => log::info!(target: LOG, "approval relay ended"),
+                Err(e) => log::error!(target: LOG, "approval relay failed: {e}"),
+            }
+        }
         done = pollers.join_next() => {
             match done {
                 Some(Ok((name, Err(e)))) => log::error!(target: LOG, "poller {name} crashed\n{e}"),
@@ -314,13 +329,14 @@ async fn serve(config: Config, env: &LoadEnv) -> Result<(), String> {
         }
     }
     log::info!(target: LOG, "shutting down");
-    // (1) the pollers
-    poller_stop_handle.cancel();
-    while pollers.join_next().await.is_some() {}
+    // (1) the relay first (it sends through the channels and must not start a request once the pollers are going),
+    // then the pollers
     if let Some(task) = relay_task {
         task.abort();
         let _ = task.await;
     }
+    poller_stop_handle.cancel();
+    while pollers.join_next().await.is_some() {}
     // (2) the runs
     let mut stopping: JoinSet<()> = JoinSet::new();
     for bot in &bots {
@@ -354,10 +370,12 @@ fn social_python(env: &LoadEnv) -> Option<PathBuf> {
 /// the owner's own command: every profile's bot, its groups, and the chats its Telegram watchers follow. Incomplete
 /// while a Telegram watcher has not learned its chat's id yet.
 ///
-/// (2e adds the chats that the watchers v2's `telegram.new` triggers read.)
-fn protected_chats(profiles: &[Profile], store: &Store) -> (Vec<i64>, bool) {
+/// (2e adds the chats that the watchers v2's `telegram.new` triggers read. Until then the list fails closed: while the
+/// watch database has the memory of any `telegram.new` trigger (a row whose state has a `peer_id`), it is reported
+/// incomplete, because this bridge cannot tell which chats those read.)
+fn protected_chats(profiles: &[Profile], store: &Store, wdb: &WatchDb) -> (Vec<i64>, bool) {
     let mut ids: Vec<i64> = Vec::new();
-    let mut complete = true;
+    let mut complete = !has_telegram_new_trigger(wdb);
     for p in profiles {
         ids.extend(bot_id_of_token(&p.bot_token));
         ids.extend(p.groups.iter().map(|g| g.chat_id));
@@ -379,6 +397,21 @@ fn protected_chats(profiles: &[Profile], store: &Store) -> (Vec<i64>, bool) {
     ids.sort_unstable();
     ids.dedup();
     (ids, complete)
+}
+
+/// Whether the watch database remembers a `telegram.new` trigger: its state has a `peer_id` (`watch/triggers.py`: `last_id`
+/// and `peer_id`). A database that cannot be read counts as yes (fail closed). A trigger that never ran leaves no row, so
+/// it is not seen here; the watchers are 2e.
+fn has_telegram_new_trigger(wdb: &WatchDb) -> bool {
+    wdb.with_connection(|c| {
+        let n: i64 = c.query_row(
+            "SELECT COUNT(*) FROM wt_triggers WHERE state LIKE '%\"peer_id\"%'",
+            [],
+            |r| r.get(0),
+        )?;
+        Ok(n > 0)
+    })
+    .unwrap_or(true)
 }
 
 /// `[%s] %s is missing or not owned by root: Claude could give itself settings or hooks.`
@@ -484,5 +517,28 @@ mod tests {
         let why = refusal(true, &["a", "b"]).unwrap_or_default();
         assert!(why.contains("not complete") && why.ends_with("Missing: a; b"));
         assert!(!MISSING_PARTS.is_empty());
+    }
+
+    #[test]
+    fn a_telegram_new_trigger_in_the_watch_database_makes_the_protect_list_incomplete() {
+        let dir = std::env::temp_dir().join(format!("ampi-wt-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap_or_default();
+        let wdb = WatchDb::open(&dir.join("b.db"), Arc::new(TelegramColumns)).unwrap();
+        let add = |ident: &str, state: &str| {
+            wdb.with_connection(|c| {
+                c.execute(
+                    "INSERT INTO wt_triggers VALUES ('p', 'w', ?, ?, 'now')",
+                    [ident, state],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        };
+        assert!(!has_telegram_new_trigger(&wdb));
+        add("a", r#"{"seen": ["x"]}"#);
+        assert!(!has_telegram_new_trigger(&wdb), "other triggers do not count");
+        add("b", r#"{"last_id": 4, "peer_id": null}"#);
+        assert!(has_telegram_new_trigger(&wdb));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

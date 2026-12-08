@@ -1001,9 +1001,15 @@ impl Bot {
                 Err(e) => &e.sent,
             };
             for m in sent {
-                let _ = self
-                    .store
-                    .add_social_message(key, Some(&m.at.id), Some(&m.text));
+                // A store error is ignored (logged) here: in Python it would raise out of `_send_text` after the
+                // message went out, and the caller can do nothing about a message that is already sent.
+                if let Err(e) = self.store.add_social_message(
+                    key,
+                    approvals::real_id(&m.at.id).as_ref(),
+                    Some(&m.text),
+                ) {
+                    log::warn!(target: LOG, "[{}] could not record a social message: {e}", self.profile.name);
+                }
             }
         }
         result.map(|_| ())
@@ -1185,7 +1191,7 @@ impl Bot {
         }
         let topic = match &self.extras().tools {
             Some(tools) => {
-                let title_now = self.topic_title(&key, conv.title.as_deref(), &title);
+                let title_now = self.topic_title(&key, conv.title.as_deref(), &title)?;
                 Some(tools.topics.get(self, &key, &title_now).await)
             }
             None => None,
@@ -1511,7 +1517,11 @@ impl Bot {
             duration_ms: result.duration_ms,
             // (social mode records only that it failed)
             error: if conv.social {
-                result.error.as_ref().map(|_| "failed")
+                result
+                    .error
+                    .as_ref()
+                    .filter(|e| !e.is_empty())
+                    .map(|_| "failed")
             } else {
                 result.error.as_deref()
             },

@@ -429,7 +429,10 @@ impl Bot {
         let name = &self.profile.name;
         let text = persona::clean(args);
         if text.is_empty() {
-            let current = self.store.get_setting(name, persona::KEY).ok().flatten();
+            let current = match self.store.get_setting(name, persona::KEY) {
+                Ok(c) => c,
+                Err(e) => return self.failed(&e),
+            };
             return Cmd::Say(vec![persona::describe(current.as_deref())]);
         }
         let lowered = strs::lower(&text);
@@ -465,15 +468,15 @@ impl Bot {
         key: &ConvKey,
         conv_title: Option<&str>,
         chat_title: &str,
-    ) -> String {
+    ) -> Res<String> {
         let (chat, thread) = key.native();
+        // (a store error is raised in Python, not taken for "not set")
         let saved = self
             .store
             .get_setting(&self.profile.name, &format!("topic-title:{chat}:{thread}"))
-            .ok()
-            .flatten()
+            .map_err(|e| BotError(e.to_string()))?
             .filter(|s| !s.is_empty());
-        saved
+        Ok(saved
             .or_else(|| conv_title.filter(|t| !t.is_empty()).map(str::to_owned))
             .unwrap_or_else(|| {
                 if thread == 0 {
@@ -481,7 +484,7 @@ impl Bot {
                 } else {
                     String::new()
                 }
-            })
+            }))
     }
 
     /// `_cmd_topic`.
@@ -491,7 +494,7 @@ impl Bot {
                 .await?;
             return Ok(());
         };
-        let title = self.topic_title(&key, None, "");
+        let title = self.topic_title(&key, None, "")?;
         let text = tools.topics.command(self, &key, args, &title).await;
         self.say(&key, &text).await?;
         Ok(())

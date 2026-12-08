@@ -67,6 +67,12 @@ fn shown_or(d: &Dict, key: &str, default: &str) -> String {
     get(d, key).map_or_else(|| default.to_owned(), s)
 }
 
+/// A sent message that has an id: a `sendMessage` reply without one is carried as id 0 by the channel, and Python
+/// (`isinstance(message_id, int)`, `store.add_social_message`) records nothing for it.
+pub(super) fn real_id(id: &channel::MessageId) -> Option<channel::MessageId> {
+    (id.native() != 0).then_some(*id)
+}
+
 fn flag(d: &Dict, key: &str) -> bool {
     get(d, key).is_some_and(truthy)
 }
@@ -299,10 +305,11 @@ impl Relay {
         lock(&self.state).running.contains(&id)
     }
 
-    /// `run_forever`.
+    /// `run_forever`. A tick runs as its own task so that a panic in it is caught per tick (Python catches every
+    /// exception per tick, `approvals.py`): it is logged as "approval relay failed" and the loop goes on.
     pub async fn run_forever(self: Arc<Self>, bot: Arc<Bot>) {
         loop {
-            match self.tick(&bot).await {
+            match self.tick_caught(&bot).await {
                 Ok(()) => {
                     let was_down = std::mem::take(&mut lock(&self.state).down);
                     if was_down {
@@ -320,6 +327,16 @@ impl Relay {
                 }
             }
             tokio::time::sleep(self.interval).await;
+        }
+    }
+
+    async fn tick_caught(self: &Arc<Self>, bot: &Arc<Bot>) -> Result<(), TickError> {
+        let (me, bot) = (Arc::clone(self), Arc::clone(bot));
+        let task = tokio::spawn(async move { me.tick(&bot).await });
+        let _abort = AbortOnDrop(task.abort_handle());
+        match task.await {
+            Ok(r) => r,
+            Err(e) => Err(TickError::Crash(format!("{e}"))),
         }
     }
 
@@ -471,15 +488,19 @@ impl Relay {
             };
             lock(&self.state).sent.insert(id);
             if flag(item, "social") {
-                let _ = bot.store.add_social_message(
-                    &ConvKey::from_native(bot.owner_chat(), 0),
-                    Some(&sent.at.id),
-                    Some(if sent.text.is_empty() {
-                        &text
-                    } else {
-                        &sent.text
-                    }),
-                );
+                // (a store error is raised in Python and ends this tick: "approval relay failed" in the log; the
+                // request is already in `sent`, so it is not shown twice)
+                bot.store
+                    .add_social_message(
+                        &ConvKey::from_native(bot.owner_chat(), 0),
+                        real_id(&sent.at.id).as_ref(),
+                        Some(if sent.text.is_empty() {
+                            &text
+                        } else {
+                            &sent.text
+                        }),
+                    )
+                    .map_err(|e| TickError::Crash(e.to_string()))?;
             }
             if let Some(Value::List(keys)) = get(item, "confirm_keys") {
                 let keys: HashSet<String> = keys
@@ -496,7 +517,11 @@ impl Relay {
                 &dict_of(vec![
                     ("cmd", Value::str("approvals.notified")),
                     ("id", id_value.clone()),
-                    ("message_id", Value::int(sent.at.id.native())),
+                    (
+                        "message_id",
+                        real_id(&sent.at.id)
+                            .map_or(Value::Null, |m| Value::int(m.native())),
+                    ),
                 ]),
                 ASK_DEFAULT,
             )
@@ -536,11 +561,20 @@ impl Relay {
         );
         // (the card's own plain-text fallback is inside each attempt: a topic that refuses the styled card first gets
         // the plain text, and only then does the request go to the main chat)
-        fallback_main(&key, |to| {
-            let content = content.clone();
-            async move { bot.channel.send_choices(&to, content, rows).await }
-        })
-        .await
+        let first = bot.channel.send_choices(&key, content.clone(), rows).await;
+        match first {
+            Err(e) if e.kind == ErrorKind::Refused && !key.is_main() => {
+                log::info!(
+                    target: LOG,
+                    "request #{}: topic {} refused ({}), main chat instead",
+                    s(id),
+                    key.native().1,
+                    e.description
+                );
+                bot.channel.send_choices(&ConvKey::from_native(key.native().0, 0), content, rows).await
+            }
+            other => other,
+        }
     }
 
     /// `answer_quietly`.
@@ -660,8 +694,14 @@ impl Relay {
         let payload = dict_of(pairs);
         let started = self.clock();
         lock(&self.state).running.insert(approval_id);
-        let reply = ask(&self.socket, &payload, DECIDE_TIMEOUT).await;
-        lock(&self.state).running.remove(&approval_id);
+        let reply = {
+            // (removed also when this task is dropped in the middle of the decision, at the shutdown)
+            let _running = Running {
+                state: &self.state,
+                id: approval_id,
+            };
+            ask(&self.socket, &payload, DECIDE_TIMEOUT).await
+        };
         let resp = match reply {
             Ok(r) => r,
             Err(ServiceError::Unavailable(_)) => {
@@ -923,5 +963,26 @@ mod tests {
             .collect();
         assert_eq!(ids, vec![vec!["ap:7:n1:y", "ap:7:n1:n"], vec!["ap:7:n1:a"]]);
         assert!(request_text(&item(r#"{"id": 7}"#), &id).is_err());
+    }
+}
+
+/// Aborts a task when dropped: a tick must not outlive the relay task that was aborted at the shutdown.
+struct AbortOnDrop(tokio::task::AbortHandle);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// Takes a request out of `running` when dropped (the decision ended, or the task was dropped in the middle of it).
+struct Running<'a> {
+    state: &'a Mutex<State>,
+    id: i64,
+}
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        lock(self.state).running.remove(&self.id);
     }
 }
