@@ -562,7 +562,7 @@ async fn run_turn_vectors() {
                 .iter()
                 .map(|(k, v)| (k.to_string_lossy().into_owned(), text(v)))
                 .collect(),
-            None => BTreeMap::new(),
+            None => Vec::new(),
         };
         turn.tag = tag_of(get(d, "tag"));
         turn.tools = opt_text(get(d, "tools"));

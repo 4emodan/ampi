@@ -18,21 +18,22 @@
 //! Python's lone surrogate in a prompt (`UnicodeEncodeError` after the spawn, the child left running) cannot occur
 //! here: a Rust `&str` holds none. The prompt is `&str`; whoever holds a `PyStr` with a surrogate must decide first.
 
-use std::collections::BTreeMap;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::future::Future;
 use std::io;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use pyjson::{DumpOptions, Value};
 use pytext::pyre::{Flags, PyRegex};
 use pytext::strs;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{Semaphore, watch};
 use watch_spec::py;
 
@@ -84,14 +85,68 @@ pub const STOP_TERM_WAIT: Duration = Duration::from_secs(10);
 /// The text of a run the tools service would not register for a topic with limits of its own.
 pub const NOT_REGISTERED_TEXT: &str = "the tools service isn't reachable, and this topic has limits of its own: nothing was run. Try again in a minute.";
 
-/// A process environment. Names and values are bytes on Linux, so they are `OsString`.
-pub type Env = BTreeMap<OsString, OsString>;
+/// A process environment, **in order** (a Python `dict`): `os.environ`'s order, then the keys that were added. Names
+/// and values are bytes on Linux, so they are `OsString`. Setting a name that is there keeps its place, as a dict does.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Env(Vec<(OsString, OsString)>);
+
+impl Env {
+    /// No variables.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// `env[name] = value`: replaces the value in place, or appends.
+    pub fn insert(&mut self, name: impl Into<OsString>, value: impl Into<OsString>) {
+        let (name, value) = (name.into(), value.into());
+        match self.0.iter_mut().find(|(k, _)| *k == name) {
+            Some(slot) => slot.1 = value,
+            None => self.0.push((name, value)),
+        }
+    }
+
+    /// `env.get(name)`.
+    #[must_use]
+    pub fn get(&self, name: impl AsRef<OsStr>) -> Option<&OsString> {
+        let name = name.as_ref();
+        self.0.iter().find(|(k, _)| k == name).map(|(_, v)| v)
+    }
+
+    /// The variables, in order.
+    pub fn iter(&self) -> impl Iterator<Item = (&OsString, &OsString)> {
+        self.0.iter().map(|(k, v)| (k, v))
+    }
+
+    /// How many variables.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// No variables at all.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl FromIterator<(OsString, OsString)> for Env {
+    fn from_iter<T: IntoIterator<Item = (OsString, OsString)>>(iter: T) -> Self {
+        let mut env = Self::new();
+        for (k, v) in iter {
+            env.insert(k, v);
+        }
+        env
+    }
+}
 
 /// A boxed future (the traits below are used as trait objects).
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
-/// `clean_env`: a copy of the environment without bot tokens and API-billing credentials. Names are exact and case
-/// sensitive; everything else (`AMPI_ORIGIN` included) passes.
+/// `clean_env`: a copy of the environment without bot tokens and API-billing credentials, in the order it came (a
+/// Python dict comprehension over `os.environ`). Names are exact and case sensitive; everything else (`AMPI_ORIGIN`
+/// included) passes.
 pub fn clean_env<I, S>(environ: I, secret_names: &[S]) -> Env
 where
     I: IntoIterator<Item = (OsString, OsString)>,
@@ -450,7 +505,9 @@ pub trait Process: Send {
     /// The process id.
     fn pid(&self) -> u32;
     /// Writes `input` to stdin and closes it, reads stdout and stderr to the end, reaps the process
-    /// (`Process.communicate`). Dropping the future is safe: the pipes close, the process is untouched.
+    /// (`Process.communicate`). Dropping the future is safe: the process is untouched and (as in Python, where the pipe
+    /// transports outlive a cancelled `communicate`) its pipes stay open and are read on until the process is reaped or
+    /// dropped; stdin stays open too, unless the prompt had been written and closed already.
     fn communicate<'a>(&'a mut self, input: &'a [u8]) -> BoxFuture<'a, io::Result<Exit>>;
     /// `returncode` if the process has been reaped (this reaps it if it has ended).
     fn try_wait(&mut self) -> io::Result<Option<i32>>;
@@ -482,15 +539,37 @@ fn returncode(status: std::process::ExitStatus) -> i32 {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct TokioSpawner;
 
+/// Where `env(1)` is (see [`TokioSpawner`]).
+const ENV_BINARY: &str = "/usr/bin/env";
+
 impl Spawner for TokioSpawner {
     fn spawn(&self, spec: &SpawnSpec) -> io::Result<Box<dyn Process>> {
         let Some((program, rest)) = spec.argv.split_first() else {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "empty command"));
         };
-        let child = tokio::process::Command::new(program)
-            .args(rest)
-            .env_clear()
-            .envs(&spec.env)
+        let mut cmd = if spec.env.is_sorted() || program.contains('=') {
+            let mut cmd = tokio::process::Command::new(program);
+            cmd.env_clear().args(rest).envs(spec.env.iter());
+            cmd
+        } else {
+            // `std::process::Command` keeps the environment in a sorted map, so the order a Python `dict` has would
+            // be lost. `env -i -- NAME=VALUE... program args...` puts the variables in the child's `environ` in the
+            // order given, and execs the program under the same name (argv[0], and the PATH search in the new
+            // environment, are Python's). A program that cannot be started is reported here, as the `OSError` Python
+            // raises: `env` itself would only exit with 126 or 127.
+            check_program(program, &spec.env, &spec.cwd)?;
+            let mut cmd = tokio::process::Command::new(ENV_BINARY);
+            cmd.env_clear().arg("-i").arg("--");
+            for (k, v) in spec.env.iter() {
+                let mut assignment = k.clone().into_vec();
+                assignment.push(b'=');
+                assignment.extend_from_slice(v.as_bytes());
+                cmd.arg(OsString::from_vec(assignment));
+            }
+            cmd.arg(program).args(rest);
+            cmd
+        };
+        let child = cmd
             .current_dir(&spec.cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -500,7 +579,75 @@ impl Spawner for TokioSpawner {
         let pid = child
             .id()
             .ok_or_else(|| io::Error::other("the process ended before it had a pid"))?;
-        Ok(Box::new(TokioProcess { child, pid }))
+        Ok(Box::new(TokioProcess {
+            child,
+            pid,
+            pipes: None,
+        }))
+    }
+}
+
+impl Env {
+    /// Whether the order is the one `std::process::Command` sends anyway (its environment is a sorted map).
+    fn is_sorted(&self) -> bool {
+        self.0.windows(2).all(|w| w[0].0 < w[1].0)
+    }
+}
+
+/// What Python's `_posixsubprocess` would find when it runs `program` (a name searched in the new environment's
+/// `PATH`, or a path relative to the new working directory): `Ok` if something executable is there, else the `OSError`
+/// it raises (`FileNotFoundError`, or `PermissionError` for a file that is not executable).
+fn check_program(program: &str, env: &Env, cwd: &std::path::Path) -> io::Result<()> {
+    let try_path = |p: &std::path::Path| -> io::Result<()> {
+        let m = std::fs::metadata(p)?;
+        if m.is_file() && m.permissions().mode() & 0o111 != 0 {
+            Ok(())
+        } else {
+            Err(io::Error::from_raw_os_error(13))
+        }
+    };
+    if program.contains('/') {
+        return try_path(&cwd.join(program));
+    }
+    let path = env
+        .get("PATH")
+        .map_or_else(|| OsString::from("/bin:/usr/bin"), Clone::clone);
+    let mut denied = None;
+    for dir in path.as_bytes().split(|b| *b == b':') {
+        let dir = std::path::Path::new(OsStr::from_bytes(dir));
+        match try_path(&cwd.join(dir).join(program)) {
+            Ok(()) => return Ok(()),
+            Err(e) if e.raw_os_error() == Some(13) => denied = Some(e),
+            Err(_) => {}
+        }
+    }
+    Err(denied.unwrap_or_else(|| io::Error::from_raw_os_error(2)))
+}
+
+/// The three pipes of a running child, each served by a task of its own. They are started by the first
+/// [`TokioProcess::communicate`] and outlive its future: Python's `communicate` is cancelled by the timeout or the
+/// cancel, but the pipe *transports* stay open and the child keeps writing into them while it handles SIGTERM (what it
+/// writes is read and thrown away). The tasks end when the pipes reach end of file, or when the process is reaped or
+/// dropped.
+struct Pipes {
+    stdin: tokio::task::JoinHandle<io::Result<()>>,
+    stdout: tokio::task::JoinHandle<io::Result<Vec<u8>>>,
+    stderr: tokio::task::JoinHandle<io::Result<Vec<u8>>>,
+    /// Set when the `communicate` future was dropped before it was done.
+    abandoned: Arc<AtomicBool>,
+}
+
+impl Pipes {
+    fn abort(&self) {
+        self.stdin.abort();
+        self.stdout.abort();
+        self.stderr.abort();
+    }
+}
+
+impl std::fmt::Debug for Pipes {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Pipes")
     }
 }
 
@@ -509,6 +656,78 @@ impl Spawner for TokioSpawner {
 pub struct TokioProcess {
     child: tokio::process::Child,
     pid: u32,
+    pipes: Option<Pipes>,
+}
+
+/// Marks the pipes as abandoned when the `communicate` future is dropped before it is done.
+struct AbandonGuard(Option<Arc<AtomicBool>>);
+
+impl Drop for AbandonGuard {
+    fn drop(&mut self) {
+        if let Some(flag) = &self.0 {
+            flag.store(true, Ordering::SeqCst);
+        }
+    }
+}
+
+/// A child that stops reading early is not an error (`communicate` ignores both).
+fn ignorable(e: &io::Error) -> bool {
+    matches!(
+        e.kind(),
+        io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset
+    )
+}
+
+fn start_pipes(child: &mut tokio::process::Child, input: Vec<u8>) -> Pipes {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let abandoned = Arc::new(AtomicBool::new(false));
+    let (stdin, stdout, stderr) = (
+        child.stdin.take(),
+        child.stdout.take(),
+        child.stderr.take(),
+    );
+    let flag = Arc::clone(&abandoned);
+    let stdin = tokio::spawn(async move {
+        let Some(mut stdin) = stdin else {
+            return Ok(());
+        };
+        if let Err(e) = stdin.write_all(&input).await
+            && !ignorable(&e)
+        {
+            return Err(e);
+        }
+        if flag.load(Ordering::SeqCst) {
+            // `communicate` was cancelled while it was still writing: Python never gets to `close()`, the pipe stays
+            // open (this task is aborted when the child is reaped).
+            std::future::pending::<()>().await;
+        }
+        drop(stdin);
+        Ok(())
+    });
+    let stdout = tokio::spawn(async move {
+        let mut buf = Vec::new();
+        if let Some(mut p) = stdout {
+            p.read_to_end(&mut buf).await?;
+        }
+        Ok(buf)
+    });
+    let stderr = tokio::spawn(async move {
+        let mut buf = Vec::new();
+        if let Some(mut p) = stderr {
+            p.read_to_end(&mut buf).await?;
+        }
+        Ok(buf)
+    });
+    Pipes {
+        stdin,
+        stdout,
+        stderr,
+        abandoned,
+    }
+}
+
+fn joined<T>(r: Result<io::Result<T>, tokio::task::JoinError>) -> io::Result<T> {
+    r.unwrap_or_else(|e| Err(io::Error::other(e)))
 }
 
 impl Process for TokioProcess {
@@ -518,47 +737,20 @@ impl Process for TokioProcess {
 
     fn communicate<'a>(&'a mut self, input: &'a [u8]) -> BoxFuture<'a, io::Result<Exit>> {
         Box::pin(async move {
-            let stdin = self.child.stdin.take();
-            let stdout = self.child.stdout.take();
-            let stderr = self.child.stderr.take();
-            let write = async move {
-                let Some(mut stdin) = stdin else {
-                    return Ok(());
-                };
-                // A child that stops reading early is not an error (`communicate` ignores both).
-                let ignorable = |e: &io::Error| {
-                    matches!(
-                        e.kind(),
-                        io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset
-                    )
-                };
-                match stdin.write_all(input).await {
-                    Err(e) if !ignorable(&e) => return Err(e),
-                    _ => {}
-                }
-                match stdin.shutdown().await {
-                    Err(e) if !ignorable(&e) => Err(e),
-                    _ => Ok(()),
-                }
+            let Self { child, pipes, .. } = self;
+            if pipes.is_none() {
+                *pipes = Some(start_pipes(child, input.to_vec()));
+            }
+            let Some(p) = pipes.as_mut() else {
+                return Err(io::Error::other("no pipes"));
             };
-            let read_out = async move {
-                let mut buf = Vec::new();
-                if let Some(mut p) = stdout {
-                    p.read_to_end(&mut buf).await?;
-                }
-                Ok::<_, io::Error>(buf)
-            };
-            let read_err = async move {
-                let mut buf = Vec::new();
-                if let Some(mut p) = stderr {
-                    p.read_to_end(&mut buf).await?;
-                }
-                Ok::<_, io::Error>(buf)
-            };
-            let (w, o, e) = tokio::join!(write, read_out, read_err);
-            w?;
-            let (stdout, stderr) = (o?, e?);
-            let status = self.child.wait().await?;
+            let mut guard = AbandonGuard(Some(Arc::clone(&p.abandoned)));
+            let (w, o, e) = tokio::join!(&mut p.stdin, &mut p.stdout, &mut p.stderr);
+            guard.0 = None;
+            *pipes = None;
+            joined(w)?;
+            let (stdout, stderr) = (joined(o)?, joined(e)?);
+            let status = child.wait().await?;
             Ok(Exit {
                 code: returncode(status),
                 stdout,
@@ -568,7 +760,13 @@ impl Process for TokioProcess {
     }
 
     fn try_wait(&mut self) -> io::Result<Option<i32>> {
-        Ok(self.child.try_wait()?.map(returncode))
+        let r = self.child.try_wait()?.map(returncode);
+        if r.is_some()
+            && let Some(p) = self.pipes.take()
+        {
+            p.abort();
+        }
+        Ok(r)
     }
 
     fn terminate(&mut self) -> io::Result<bool> {
@@ -593,7 +791,19 @@ impl Process for TokioProcess {
     fn wait(&mut self) -> BoxFuture<'_, ()> {
         Box::pin(async move {
             let _ = self.child.wait().await;
+            // Reaped: what is left in the pipes is of no use.
+            if let Some(p) = self.pipes.take() {
+                p.abort();
+            }
         })
+    }
+}
+
+impl Drop for TokioProcess {
+    fn drop(&mut self) {
+        if let Some(p) = self.pipes.take() {
+            p.abort();
+        }
     }
 }
 
@@ -714,8 +924,9 @@ pub struct Turn {
     pub extra_args: Vec<String>,
     /// `AMPI_ORIGIN`, e.g. `group:clip`; marks runs that handle outside content.
     pub origin: Option<String>,
-    /// Merged over the runner's environment (before `AMPI_ORIGIN`).
-    pub extra_env: BTreeMap<String, String>,
+    /// Merged over the runner's environment (before `AMPI_ORIGIN`), in this order: a name that is there keeps its place,
+    /// a new one goes last (`{**self._env, **extra_env}`).
+    pub extra_env: Vec<(String, String)>,
     /// What the run is for.
     pub tag: Tag,
     /// `--tools`.
@@ -853,7 +1064,8 @@ impl Runner {
                     Ok(()) => {}
                     Err(HookError::NotRegistered) => return Ended::NotRegistered,
                     Err(HookError::Failed(e)) => {
-                        log::warn!(target: LOG, "could not register run {pid} with the tools service: {e}");
+                        log::warn!(target: LOG, "could not register run {pid} with the tools service
+{e}");
                     }
                 },
                 () = cancel.cancelled() => return Ended::Cancelled,
@@ -882,12 +1094,13 @@ impl Runner {
         }
         let mut env = self.env.clone();
         for (k, v) in &turn.extra_env {
-            env.insert(k.into(), v.into());
+            env.insert(k, v);
         }
         if let Some(origin) = turn.origin.as_deref().filter(|o| !o.is_empty()) {
             // Tells the tool commands (and so the owner's approval requests) that this run handles outside
             // content. Claude can't drop it: the allowed `Bash(tool:*)` rules don't match `env`/`unset` prefixes.
-            env.insert("AMPI_ORIGIN".into(), origin.into());
+            // (Already set: it keeps its place and takes the new value, as in a dict.)
+            env.insert("AMPI_ORIGIN", origin);
         }
         let spec = SpawnSpec {
             argv: args,

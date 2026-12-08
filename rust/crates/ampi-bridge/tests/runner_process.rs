@@ -11,7 +11,6 @@
     clippy::too_many_lines
 )]
 
-use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -21,7 +20,7 @@ use std::time::Duration;
 use ampi_bridge::registry::Tag;
 use ampi_bridge::runner::{
     BoxFuture, CancelToken, Exit, HookError, Process, RunError, RunHooks, Runner, SpawnSpec,
-    Spawner, Topic, Turn, clean_env, stop,
+    Spawner, Topic, Turn, clean_env, stop, Env,
 };
 use tokio::sync::Notify;
 use tokio::time::Instant;
@@ -180,7 +179,7 @@ fn runner(counts: &Arc<Counts>, stubborn: bool, hooks: Option<Arc<Hooks>>, timeo
         &["claude".to_owned()],
         timeout,
         2,
-        Some(BTreeMap::new()),
+        Some(Env::new()),
         None,
     )
     .with_spawner(Arc::new(OneProcess {
@@ -398,7 +397,7 @@ impl Rig {
             &self.cwd,
             "11111111-2222-3333-4444-555555555555",
         );
-        t.extra_env = BTreeMap::from([
+        t.extra_env = Vec::from([
             ("FAKE_CLAUDE_MODE".to_owned(), mode.to_owned()),
             (
                 "FAKE_CLAUDE_LOG".to_owned(),
@@ -588,7 +587,7 @@ async fn the_largest_timeout_and_concurrency_do_not_panic() {
             &["claude".to_owned()],
             u64::MAX as f64,
             u64::MAX as usize,
-            Some(BTreeMap::new()),
+            Some(Env::new()),
             None,
         )
         .with_spawner(Arc::new(OneProcess {
@@ -605,4 +604,174 @@ async fn the_largest_timeout_and_concurrency_do_not_panic() {
     assert_eq!(counts.spawns.load(Ordering::SeqCst), 1); // still running: the timeout did not fire
     cancel.cancel();
     assert!(matches!(run.await.unwrap(), Err(RunError::Cancelled)));
+}
+
+// --- the pipes stay open while the child handles SIGTERM (design S2, review B1) --------------------------------------
+
+/// Traps TERM and answers it with 100 KB on stdout and 1 KB on stderr, then tells what happened to a file. Under Python
+/// the pipe transports outlive the cancelled `communicate`, so both writes work.
+const TERM_WRITER: &str = r#"
+import os, signal, sys, time
+def on_term(*_):
+    try:
+        sys.stdout.write("x" * 100000); sys.stdout.flush()
+        r = "stdout ok"
+    except BaseException as e:
+        r = type(e).__name__
+    try:
+        sys.stderr.write("y" * 1000); sys.stderr.flush()
+        r += ", stderr ok"
+    except BaseException as e:
+        r += ", stderr " + type(e).__name__
+    with open(os.environ["MARK"], "w") as f:
+        f.write(r)
+    os._exit(0)
+signal.signal(signal.SIGTERM, on_term)
+open(os.environ["READY"], "w").write("1")
+sys.stdin.read()
+time.sleep(60)
+"#;
+
+struct PipeRig {
+    runner: Arc<Runner>,
+    turn: Turn,
+    mark: PathBuf,
+    ready: PathBuf,
+}
+
+fn pipe_rig(python: &str, tag: &str, timeout: f64) -> PipeRig {
+    let dir = scratch(tag);
+    let (mark, ready) = (dir.join("mark"), dir.join("ready"));
+    let command = vec![python.to_owned(), "-c".to_owned(), TERM_WRITER.to_owned()];
+    let runner = Runner::new(
+        &command,
+        timeout,
+        2,
+        Some(clean_env(std::env::vars_os(), &[] as &[&str])),
+        None,
+    );
+    let mut turn = Turn::new("a prompt", &dir, "11111111-2222-3333-4444-555555555555");
+    turn.extra_env = vec![
+        ("MARK".to_owned(), mark.to_str().unwrap().to_owned()),
+        ("READY".to_owned(), ready.to_str().unwrap().to_owned()),
+    ];
+    PipeRig {
+        runner: Arc::new(runner),
+        turn,
+        mark,
+        ready,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cancelled_child_can_still_write_to_its_pipes_while_it_handles_sigterm() {
+    let Some(py) = python() else {
+        eprintln!("SKIPPED: no python3 (3.9 or newer)");
+        return;
+    };
+    let rig = pipe_rig(&py, "pipes-cancel", 900.0);
+    let cancel = CancelToken::new();
+    let run = {
+        let (runner, turn, cancel) = (rig.runner.clone(), rig.turn.clone(), cancel.clone());
+        tokio::spawn(async move { runner.run_turn(&turn, &cancel).await })
+    };
+    for _ in 0..200 {
+        if rig.ready.exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(rig.ready.exists(), "the child never started");
+    cancel.cancel();
+    assert!(matches!(run.await.unwrap(), Err(RunError::Cancelled)));
+    assert_eq!(
+        std::fs::read_to_string(&rig.mark).unwrap(),
+        "stdout ok, stderr ok"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_timed_out_child_can_still_write_to_its_pipes_while_it_handles_sigterm() {
+    let Some(py) = python() else {
+        eprintln!("SKIPPED: no python3 (3.9 or newer)");
+        return;
+    };
+    let rig = pipe_rig(&py, "pipes-timeout", 4.0);
+    let res = rig
+        .runner
+        .run_turn(&rig.turn, &CancelToken::new())
+        .await
+        .unwrap();
+    assert!(res.timed_out);
+    assert_eq!(
+        std::fs::read_to_string(&rig.mark).unwrap(),
+        "stdout ok, stderr ok"
+    );
+}
+
+// --- the child's environment is in Python's order (review item 6) ----------------------------------------------------
+
+const DUMP_ENVIRON: &str = r#"
+import os
+raw = open("/proc/self/environ", "rb").read().split(b"\0")
+with open(os.environ["DUMP"], "w") as f:
+    f.write("\n".join(x.decode() for x in raw if x))
+"#;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_child_gets_its_environment_in_dict_order() {
+    let Some(py) = python() else {
+        eprintln!("SKIPPED: no python3 (3.9 or newer)");
+        return;
+    };
+    let dir = scratch("environ-order");
+    let dump = dir.join("dump");
+    let path = std::env::var_os("PATH").unwrap();
+    // names that are not in sorted order, `PATH` in the middle (the program is found through it)
+    let mut env = Env::new();
+    env.insert("ZED", "1");
+    env.insert("PATH", path.clone());
+    env.insert("ALPHA", "2");
+    env.insert("AMPI_ORIGIN", "old");
+    env.insert("MID", "3");
+    let command = vec![py.clone(), "-c".to_owned(), DUMP_ENVIRON.to_owned()];
+    let runner = Runner::new(&command, 60.0, 2, Some(env), None);
+    let mut turn = Turn::new("p", &dir, "11111111-2222-3333-4444-555555555555");
+    turn.extra_env = vec![
+        ("NEW_B".to_owned(), "b".to_owned()),
+        ("ALPHA".to_owned(), "two".to_owned()),
+        ("DUMP".to_owned(), dump.to_str().unwrap().to_owned()),
+        ("A_LAST".to_owned(), "z".to_owned()),
+    ];
+    turn.origin = Some("group:clip".to_owned());
+    let res = runner.run_turn(&turn, &CancelToken::new()).await.unwrap();
+    let _ = res; // the output is not claude's JSON; only the dump matters
+    let got = std::fs::read_to_string(&dump).unwrap();
+    let want = [
+        "ZED=1".to_owned(),
+        format!("PATH={}", path.to_str().unwrap()),
+        "ALPHA=two".to_owned(),
+        // an existing AMPI_ORIGIN keeps its place and takes the run's value
+        "AMPI_ORIGIN=group:clip".to_owned(),
+        "MID=3".to_owned(),
+        "NEW_B=b".to_owned(),
+        format!("DUMP={}", dump.to_str().unwrap()),
+        "A_LAST=z".to_owned(),
+    ]
+    .join("\n");
+    assert_eq!(got, want);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_program_that_is_not_there_is_the_spawn_error_python_raises_also_with_an_unsorted_environment() {
+    let mut env = Env::new();
+    env.insert("ZED", "1");
+    env.insert("PATH", "/nonexistent-dir");
+    env.insert("ALPHA", "2");
+    let runner = Runner::new(&["no-such-claude".to_owned()], 60.0, 2, Some(env), None);
+    let turn = Turn::new("p", "/", "11111111-2222-3333-4444-555555555555");
+    match runner.run_turn(&turn, &CancelToken::new()).await {
+        Err(RunError::Spawn(e)) => assert_eq!(e.raw_os_error(), Some(2)),
+        other => panic!("{other:?}"),
+    }
 }
