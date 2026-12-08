@@ -56,6 +56,7 @@ fn rig_tools(script: &str, reply: impl Fn(&Value) -> Value + Send + Sync + 'stat
     r.bot.wire(Extras {
         tg_socket: None,
         tools: Some(ToolsUse::new(&sock)),
+        approvals: None,
     });
     (r, seen)
 }
@@ -215,6 +216,7 @@ async fn with_the_tools_service_away_the_owner_is_told_and_nothing_outside_is_al
     r.bot.wire(Extras {
         tg_socket: None,
         tools: Some(ToolsUse::new(&r.dir.join("missing.sock"))),
+        approvals: None,
     });
     say(&r, OWNER, 0, 1, "hi").await;
     let got = texts(&r, &owner(), 2, 10).await;

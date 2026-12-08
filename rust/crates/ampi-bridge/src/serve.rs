@@ -23,9 +23,9 @@ use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::oneshot;
 use tokio::task::JoinSet;
 
-use crate::bot::{Bot, Extras, ToolsUse};
+use crate::bot::{Bot, Extras, Relay, ToolsUse};
 use crate::chatlog;
-use crate::config::{Config, LoadEnv};
+use crate::config::{Config, LoadEnv, Profile};
 use crate::permissions::{ChannelOwner, PERMISSION_TIMEOUT, PermissionBroker};
 use crate::registry::Registry;
 use crate::runner::{Runner, clean_env};
@@ -39,7 +39,7 @@ const LOG: &str = "assistant_bridge";
 /// so that a half binary cannot be installed by mistake (design 3).
 pub const MISSING_PARTS: &[&str] = &[
     "the commands /watchers, /watcher (2e) and /social (2d)",
-    "the approvals relay, the ap:, pi: and wt: buttons (2d)",
+    "the wt: buttons (2e)",
     "device-quiet (2d)",
     "social mode (2d)",
     "watchers: engine, control socket, migration (2e)",
@@ -155,7 +155,13 @@ async fn serve(config: Config, env: &LoadEnv) -> Result<(), String> {
         .collect();
     let (poller_stop_handle, poller_stop) = cancel_pair();
     let mut parts: Vec<Profiled> = Vec::new();
-    for p in &config.profiles {
+    // `own_bots = sorted({...})`
+    let mut own_bots = own_bot_ids.clone();
+    own_bots.sort_unstable();
+    own_bots.dedup();
+    // Approval requests go to the first profile's owner chat (one relay, so no duplicates).
+    let mut relay: Option<Arc<Relay>> = None;
+    for (index, p) in config.profiles.iter().enumerate() {
         std::fs::create_dir_all(&p.workspace)
             .map_err(|e| format!("cannot create {}: {e}", p.workspace.display()))?;
         warn_dot_claude(&p.name, &p.workspace);
@@ -207,7 +213,17 @@ async fn serve(config: Config, env: &LoadEnv) -> Result<(), String> {
         );
         // `main.py`: voice messages get Telegram's transcript through tg-reader; /info, /topic and device-quiet need the
         // tools socket, which is used only when `[tools] approvals` is on.
+        if index == 0 && config.tools.approvals {
+            let profiles = config.profiles.clone();
+            let store = Arc::clone(&store);
+            relay = Some(Arc::new(Relay::new(
+                PathBuf::from(&config.tools.socket),
+                Some(Box::new(move || protected_chats(&profiles, &store))),
+                own_bots.clone(),
+            )));
+        }
         bot.wire(Extras {
+            approvals: relay.clone().filter(|_| index == 0),
             tg_socket: Some(config.tools.tg_reader_socket.as_str())
                 .filter(|s| !s.is_empty())
                 .map(PathBuf::from),
@@ -257,6 +273,9 @@ async fn serve(config: Config, env: &LoadEnv) -> Result<(), String> {
         });
         bots.push(part.bot);
     }
+    let relay_task = relay
+        .zip(bots.first().map(Arc::clone))
+        .map(|(relay, bot)| tokio::spawn(relay.run_forever(bot)));
     log::info!(
         target: LOG,
         "running {} profile(s): {}",
@@ -286,6 +305,10 @@ async fn serve(config: Config, env: &LoadEnv) -> Result<(), String> {
     // (1) the pollers
     poller_stop_handle.cancel();
     while pollers.join_next().await.is_some() {}
+    if let Some(task) = relay_task {
+        task.abort();
+        let _ = task.await;
+    }
     // (2) the runs
     let mut stopping: JoinSet<()> = JoinSet::new();
     for bot in &bots {
@@ -301,6 +324,37 @@ async fn serve(config: Config, env: &LoadEnv) -> Result<(), String> {
     // (4) the channels and the store go with the end of this function
     drop(bots);
     Ok(())
+}
+
+/// `main.protected_chats`: chats the assistant reads itself, where a message from the owner's account would count as
+/// the owner's own command: every profile's bot, its groups, and the chats its Telegram watchers follow. Incomplete
+/// while a Telegram watcher has not learned its chat's id yet.
+///
+/// (2e adds the chats that the watchers v2's `telegram.new` triggers read.)
+fn protected_chats(profiles: &[Profile], store: &Store) -> (Vec<i64>, bool) {
+    let mut ids: Vec<i64> = Vec::new();
+    let mut complete = true;
+    for p in profiles {
+        ids.extend(bot_id_of_token(&p.bot_token));
+        ids.extend(p.groups.iter().map(|g| g.chat_id));
+        for w in p.watchers.iter().filter(|w| w.kind == "telegram") {
+            let state = store.get_watch_state(&p.name, &w.name).ok().flatten();
+            let peer = match &state {
+                Some(pyjson::Value::Dict(d)) => match d.get(&pyjson::PyStr::from("peer_id")) {
+                    Some(pyjson::Value::Int(n)) => n.to_i64(),
+                    _ => None,
+                },
+                _ => None,
+            };
+            match peer {
+                Some(id) => ids.push(id),
+                None => complete = false,
+            }
+        }
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    (ids, complete)
 }
 
 /// `[%s] %s is missing or not owned by root: Claude could give itself settings or hooks.`

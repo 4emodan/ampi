@@ -45,8 +45,10 @@ use crate::runner::{CancelToken, RunError, RunResult, Runner, Turn};
 use crate::store::{Conversation, RunRecord, Store};
 
 mod attach;
+mod approvals;
 mod tools;
 
+pub use approvals::{Protected, Relay};
 pub use tools::{Info as TopicInfo, ToolsUse};
 
 const LOG: &str = "assistant_bridge.bot";
@@ -172,6 +174,8 @@ pub struct Extras {
     pub tg_socket: Option<PathBuf>,
     /// `info_ui` and `topics`: set when `[tools] approvals` is on.
     pub tools: Option<ToolsUse>,
+    /// `approvals`: the relay, on the first profile's bot only (and only when `[tools] approvals` is on).
+    pub approvals: Option<Arc<Relay>>,
 }
 
 /// The bot of one profile.
@@ -885,20 +889,23 @@ impl Bot {
         if data.starts_with("pi:") && self.extras().tools.is_some() {
             return self.on_info_press(&press).await;
         }
-        for prefix in ["pi:", "wt:", "ap:"] {
-            if data.starts_with(prefix) {
-                if press.on.is_none() && prefix != "ap:" {
-                    // (a press without a message: only stop the spinner, as Python does)
-                    let _ = self.channel.answer_press(&press.id, None).await;
-                    return Ok(());
-                }
-                // the components that own these buttons are not ported yet (2d, 2e)
-                let _ = self
-                    .channel
-                    .answer_press(&press.id, Some("Not ported yet in this build."))
-                    .await;
+        if data.starts_with("wt:") {
+            if press.on.is_none() {
+                // (a press without a message: only stop the spinner, as Python does)
+                let _ = self.channel.answer_press(&press.id, None).await;
                 return Ok(());
             }
+            // the watchers' buttons are 2e's
+            let _ = self
+                .channel
+                .answer_press(&press.id, Some("Not ported yet in this build."))
+                .await;
+            return Ok(());
+        }
+        if data.starts_with("ap:")
+            && let Some(relay) = self.extras().approvals.as_ref()
+        {
+            return relay.handle_press(self, &press).await;
         }
         if let Some(broker) = &self.permissions
             && data.starts_with(crate::choice_id::PREFIX)
@@ -1648,7 +1655,12 @@ const SOCIAL_STUB: &str = "Social mode is not ported yet in this build. /reset l
 
 impl Inbox for Bot {
     fn on_event<'a>(&'a self, ev: Inbound) -> Fut<'a, ()> {
-        Box::pin(async move { self.event(ev) })
+        // (Python's poll loop awaits `_already_running` and `_typed_on_ampis_phone` before it spawns the handler)
+        Box::pin(async move {
+            if !self.already_running(&ev).await {
+                self.event(ev);
+            }
+        })
     }
 
     fn commands(&self) -> Vec<BotCommand> {

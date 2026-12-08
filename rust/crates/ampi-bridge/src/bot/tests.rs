@@ -15,6 +15,7 @@ use channel_telegram::ids::TelegramColumns;
 use channel_telegram::reactions::reaction_set;
 
 use super::*;
+mod approvals;
 mod tools;
 use crate::runner::Env;
 
