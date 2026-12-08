@@ -100,7 +100,7 @@ fn is_cancel(text: &str) -> bool {
 }
 
 /// A button that only ever stops something: rejecting a request.
-fn is_reject(data: &str) -> bool {
+pub(super) fn is_reject(data: &str) -> bool {
     static RE: OnceLock<Option<PyRegex>> = OnceLock::new();
     matches_whole(&RE, r"ap:\d+:\w+:(n|xreject)", data)
 }

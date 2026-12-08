@@ -267,6 +267,8 @@ struct State {
     running: HashSet<i64>,
     down: bool,
     protected_at: Option<f64>,
+    /// Seconds the clock was moved on by (tests only: `time.monotonic()` cannot be paused).
+    skew: f64,
 }
 
 /// `ApprovalRelay`.
@@ -296,7 +298,13 @@ impl Relay {
 
     /// `time.monotonic()`.
     fn clock(&self) -> f64 {
-        self.start.elapsed().as_secs_f64()
+        self.start.elapsed().as_secs_f64() + lock(&self.state).skew
+    }
+
+    /// Moves the clock on (tests).
+    #[cfg(test)]
+    pub(super) fn advance(&self, secs: f64) {
+        lock(&self.state).skew += secs;
     }
 
     /// Whether a request is being carried out (`approvals.running`).
