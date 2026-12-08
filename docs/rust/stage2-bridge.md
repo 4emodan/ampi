@@ -1643,7 +1643,7 @@ Questions; **none blocks 2b**:
 
 **Python behaviour pinned, not fixed.** The order of fallbacks above; the held `pm:` reject; `/social` in a group says it is for the private chat only; a social run without a tool rule says why and runs nothing; the answer to a checkout request (`PRIVATE_REQUEST`) is logged as `Request #N (label)` and its outcome only, not the text of the request; the high-risk confirmation window is 30 s and a second tap after it arms again.
 
-**Gates.** The seven contract files pass against the Rust bridge and against Python, except the watcher-dependent cases listed in the report of this stage. `scripts/rust-check.sh` and `tests/vectors` are green.
+**Gates.** The seven contract files (telegram 8, lifecycle 12, permissions 5, messages 13, slice 51, channel 56, approvals 18) pass in full against the Rust bridge and against Python; none of them needed the watchers. `scripts/rust-check.sh` and `tests/vectors` are green.
 
 **What 2e must add.**
 - The watcher engines, their `watchers.sock` control socket (the bridge exports its path to every run already) and the migration of old watchers; then `/watchers`, `/watcher` and the `wt:` buttons (`Bot::on_press` answers "Not ported yet in this build." now), and `cmd_cancel`'s extra: from the main chat `/cancel` also stops a running watcher (`bot.py:1055`).
