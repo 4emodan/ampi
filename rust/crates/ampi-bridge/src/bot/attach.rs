@@ -8,7 +8,7 @@ use pyjson::Value;
 use pytext::pyre::{Flags, PyRegex};
 use pytext::strs;
 
-use super::{BotError, Bot, ConvKey, LOG, Message, MessageId, Res};
+use super::{Bot, BotError, ConvKey, LOG, Message, MessageId, Res};
 
 /// `MAX_DOWNLOAD_BYTES`: the Bot API's download limit on Telegram's servers.
 const MAX_DOWNLOAD_BYTES: u64 = 20 * 1024 * 1024;
@@ -105,7 +105,11 @@ impl Bot {
                 ));
                 continue;
             }
-            if let Err(e) = self.channel.fetch(a, &self.profile.workspace.join(&rel)).await {
+            if let Err(e) = self
+                .channel
+                .fetch(a, &self.profile.workspace.join(&rel))
+                .await
+            {
                 log::warn!(target: LOG, "[{}] could not download {name}: {e}", self.profile.name);
                 notes.push(format!("- {name} ({kind}): download failed"));
                 continue;

@@ -71,7 +71,12 @@ async fn a_pending_request_is_shown_once_and_a_tap_decides_it() {
         shown[0].text,
         "🔐 Approve? (request #7)\n\nSend a mail\n\nThe assistant says why: asked"
     );
-    let ids: Vec<&str> = shown[0].rows.iter().flatten().map(|c| c.id.0.as_str()).collect();
+    let ids: Vec<&str> = shown[0]
+        .rows
+        .iter()
+        .flatten()
+        .map(|c| c.id.0.as_str())
+        .collect();
     assert_eq!(ids, ["ap:7:n0nce7a1:y", "ap:7:n0nce7a1:n"]);
     let notified: Vec<Value> = requests(&seen)
         .into_iter()
@@ -94,7 +99,9 @@ async fn a_pending_request_is_shown_once_and_a_tap_decides_it() {
     );
     let after = r.fake.delivered(&owner());
     assert!(
-        after[0].text.ends_with("\n\n✅ Done (request #7)\nMail sent."),
+        after[0]
+            .text
+            .ends_with("\n\n✅ Done (request #7)\nMail sent."),
         "{after:?}"
     );
     assert!(after[0].text.starts_with(&shown[0].text));
@@ -115,18 +122,23 @@ async fn a_stranger_a_changed_message_and_bad_data_decide_nothing() {
         m.conv = ConvKey::from_native(999, 0);
         m
     });
-    let mut pressed = vec![
-        tap(&r, "p3", "ap:7:n0nce7a1:y", false),
-        edited,
-        elsewhere,
-    ];
-    for data in ["ap:7:n0nce7a1:maybe", "ap:seven:n0nce7a1:y", "ap:7:y", "ap:7:a:b:y"] {
+    let mut pressed = vec![tap(&r, "p3", "ap:7:n0nce7a1:y", false), edited, elsewhere];
+    for data in [
+        "ap:7:n0nce7a1:maybe",
+        "ap:seven:n0nce7a1:y",
+        "ap:7:y",
+        "ap:7:a:b:y",
+    ] {
         pressed.push(tap(&r, "p4", data, true));
     }
     for p in &pressed {
         assert!(relay.handle_press(&r.bot, p).await.is_ok());
     }
-    assert!(requests(&seen).iter().all(|q| q["cmd"] != "approvals.decide"));
+    assert!(
+        requests(&seen)
+            .iter()
+            .all(|q| q["cmd"] != "approvals.decide")
+    );
     r.bot.shutdown().await;
 }
 
@@ -134,11 +146,18 @@ async fn a_stranger_a_changed_message_and_bad_data_decide_nothing() {
 async fn a_high_risk_choice_needs_a_second_tap() {
     let item = json!({"id": 8, "nonce": "cccc3333", "summary": "Go?", "confirm_keys": ["go"],
         "choices": [{"key": "go", "label": "Go ahead"}, {"key": "reject", "label": "Stop"}]});
-    let (r, seen, relay) = rig_relay(json!([item]), json!({"ok": true, "status": "done", "text": ""}));
+    let (r, seen, relay) = rig_relay(
+        json!([item]),
+        json!({"ok": true, "status": "done", "text": ""}),
+    );
     tick_ok(&r, &relay).await;
     let first = tap(&r, "p1", "ap:8:cccc3333:xgo", true);
     assert!(relay.handle_press(&r.bot, &first).await.is_ok());
-    assert!(requests(&seen).iter().all(|q| q["cmd"] != "approvals.decide"));
+    assert!(
+        requests(&seen)
+            .iter()
+            .all(|q| q["cmd"] != "approvals.decide")
+    );
     assert!(relay.handle_press(&r.bot, &first).await.is_ok());
     let decide = requests(&seen)
         .into_iter()

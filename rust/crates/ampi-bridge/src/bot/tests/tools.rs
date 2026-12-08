@@ -72,11 +72,22 @@ async fn persona_is_set_shown_and_ended_by_the_owner_only() {
     let r = rig(OK_REPLY, false, 0.0);
     say(&r, OWNER, 0, 1, "/persona").await;
     say(&r, OWNER, 0, 2, "/persona butler").await;
-    say(&r, OWNER, 0, 3, "/persona   Talk\u{200b} like\u{202e} a pirate \n\n  ").await;
+    say(
+        &r,
+        OWNER,
+        0,
+        3,
+        "/persona   Talk\u{200b} like\u{202e} a pirate \n\n  ",
+    )
+    .await;
     say(&r, OWNER, 0, 4, &format!("/persona {}", "x".repeat(1501))).await;
     say(&r, OWNER, 0, 5, "/persona OFF").await;
     let got = texts(&r, &owner(), 5, 5).await;
-    assert!(got[0].starts_with("Persona: default\n\nReady-made ones:\n/persona concise – Short and plain."));
+    assert!(
+        got[0].starts_with(
+            "Persona: default\n\nReady-made ones:\n/persona concise – Short and plain."
+        )
+    );
     assert!(got[0].ends_with("from the next message on."));
     assert_eq!(
         got[1],
@@ -86,7 +97,10 @@ async fn persona_is_set_shown_and_ended_by_the_owner_only() {
         got[2],
         "From the next message on: your own words.\n“Talk like a pirate”\n/persona off – back to the default."
     );
-    assert_eq!(got[3], "That's 1501 characters; at most 1500 fit. Nothing changed.");
+    assert_eq!(
+        got[3],
+        "That's 1501 characters; at most 1500 fit. Nothing changed."
+    );
     assert_eq!(got[4], "Back to my default tone.");
     assert_eq!(
         r.bot.store.get_setting("main", persona::KEY).ok().flatten(),
@@ -107,11 +121,17 @@ async fn topic_commands_ask_the_tools_service_and_say_what_holds() {
     let (r, seen) = rig_tools(OK_REPLY, topic_reply);
     let t = ConvKey::from_native(OWNER, 7);
     let cases: [(&str, Value); 7] = [
-        ("/topic role You are\nan accountant", json!({"role": "You are\nan accountant"})),
+        (
+            "/topic role You are\nan accountant",
+            json!({"role": "You are\nan accountant"}),
+        ),
         ("/topic\nrole X", json!({"role": "X"})),
         ("/topic role Clear", json!({"role": ""})),
         ("/topic ask gmail", json!({"changes": {"gmail.*": "ask"}})),
-        ("/topic changes on", json!({"changes": {"changes.*": "default"}})),
+        (
+            "/topic changes on",
+            json!({"changes": {"changes.*": "default"}}),
+        ),
         ("/topic on web", json!({"changes": {"web.*": "default"}})),
         ("/topic reset", json!({"reset": true})),
     ];
@@ -168,7 +188,10 @@ async fn topic_watcher_commands_and_errors() {
     say(&r, OWNER, 7, 2, "/topic watcher gmail-inbox off").await;
     say(&r, OWNER, 7, 3, "/topic reset").await;
     let got = texts(&r, &t, 3, 10).await;
-    assert_eq!(got[0], "From now on its messages, reports and requests come here.");
+    assert_eq!(
+        got[0],
+        "From now on its messages, reports and requests come here."
+    );
     assert_eq!(got[1], "From now on they come to the main chat.");
     assert_eq!(got[2], "Not done: nope");
     let asked = requests(&seen);
@@ -190,15 +213,28 @@ async fn topic_watcher_commands_and_errors() {
 #[tokio::test]
 async fn a_run_gets_its_topics_role_and_what_is_off_is_left_out() {
     let (r, seen) = rig_tools(
-        &format!("printf '%s\\n' \"$@\" > \"$PWD/argv.txt\"; cat > \"$PWD/prompt.txt\"; {OK_REPLY}"),
+        &format!(
+            "printf '%s\\n' \"$@\" > \"$PWD/argv.txt\"; cat > \"$PWD/prompt.txt\"; {OK_REPLY}"
+        ),
         topic_reply,
     );
     say(&r, OWNER, 7, 1, "hi").await;
-    assert_eq!(texts(&r, &ConvKey::from_native(OWNER, 7), 1, 10).await, vec!["hello **there**"]);
-    let argv = std::fs::read_to_string(r.dir.join("workspace").join("argv.txt")).unwrap_or_default();
-    assert!(argv.contains("The owner's instructions for this topic"), "{argv}");
+    assert_eq!(
+        texts(&r, &ConvKey::from_native(OWNER, 7), 1, 10).await,
+        vec!["hello **there**"]
+    );
+    let argv =
+        std::fs::read_to_string(r.dir.join("workspace").join("argv.txt")).unwrap_or_default();
+    assert!(
+        argv.contains("The owner's instructions for this topic"),
+        "{argv}"
+    );
     assert!(argv.contains("Be brief."));
-    assert!(argv.lines().any(|l| l.ends_with("WebFetch") || l.contains("WebSearch,WebFetch")), "{argv}");
+    assert!(
+        argv.lines()
+            .any(|l| l.ends_with("WebFetch") || l.contains("WebSearch,WebFetch")),
+        "{argv}"
+    );
     assert_eq!(
         requests(&seen)[0],
         json!({"cmd": "topic.get", "scope": "topic:main/private/7", "title": ""})
@@ -224,7 +260,8 @@ async fn with_the_tools_service_away_the_owner_is_told_and_nothing_outside_is_al
         got[0],
         "⚠️ The tools service isn't reachable. I work without web and Telegram reading for now."
     );
-    let argv = std::fs::read_to_string(r.dir.join("workspace").join("argv.txt")).unwrap_or_default();
+    let argv =
+        std::fs::read_to_string(r.dir.join("workspace").join("argv.txt")).unwrap_or_default();
     for t in ["Bash(browse:*)", "Bash(tg-read:*)", "WebSearch", "WebFetch"] {
         assert!(argv.contains(t), "{t} not denied: {argv}");
     }
@@ -321,7 +358,10 @@ async fn dashboard_link_goes_to_the_chat_and_info_shows_buttons_that_remove_a_gr
         }))
         .await;
     for _ in 0..100 {
-        if requests(&seen).iter().any(|q| q["cmd"] == "info.revoke_grant") {
+        if requests(&seen)
+            .iter()
+            .any(|q| q["cmd"] == "info.revoke_grant")
+        {
             break;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;

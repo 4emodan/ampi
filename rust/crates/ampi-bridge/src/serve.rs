@@ -7,9 +7,9 @@
 //! questions); (3) the brokers are told to stop and awaited (they close what is still open, with the channel still
 //! working); (4) only then do the channels and the store go.
 //!
-//! **What is not here yet** (2d, 2e): the watcher engines and their control socket, the approvals relay, the tools
-//! socket's uses by the bot (topics, `/info`, device-quiet), the migration of old watchers. [`MISSING_PARTS`] lists
-//! them; the binary built with the `switchable` feature refuses to start while it is not empty.
+//! **What is not here yet** (2e): the watcher engines and their control socket, the migration of old watchers, and
+//! what hangs on them (`/watchers`, `/watcher`, the `wt:` buttons). [`MISSING_PARTS`] lists them;
+//! the binary built with the `switchable` feature refuses to start while it is not empty.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;

@@ -6,10 +6,12 @@
 //! `/model`, `/react`, `/protect`, `/status`, the `pm:` buttons (the permission broker), and the restart message
 //! for the messages that wait in a batch when the bridge stops.
 //!
-//! **What it stubs** (each answers with a plain "not ported yet" and never crashes the bridge): `/persona`, `/topic`,
-//! `/info`, `/dashboard`, `/watchers`, `/watcher`, `/social`; a conversation that is in social mode (set by the
-//! Python bridge); attachments (a message that has nothing else says so; the file is not saved); the `pi:`, `wt:`
-//! and `ap:` buttons; topics' roles and limits; device-quiet; the approvals relay. All of it is stage 2d or 2e.
+//! **What stage 2d adds**: attachments (`attach`), the tools socket's uses (`tools`: topics' roles and limits, `/info`,
+//! `/dashboard`, `/persona`, `/topic`, the `pi:` buttons), the approvals relay and its `ap:` buttons (`approvals`),
+//! social mode (`/social`, social runs) and device-quiet (`quiet`).
+//!
+//! **What it still stubs** (each answers with a plain "not ported yet" and never crashes the bridge): `/watchers`,
+//! `/watcher` and the `wt:` buttons, which belong to the watchers (stage 2e).
 //!
 //! **Concurrency.** Python spawns a task per update and serialises a conversation with an `asyncio.Lock`. Here the
 //! synchronous part of each event (routing, queueing, the commands' decisions) runs inside [`Inbox::on_event`] on the
@@ -44,8 +46,8 @@ use crate::registry::Tag;
 use crate::runner::{CancelToken, RunError, RunResult, Runner, Turn};
 use crate::store::{Conversation, RunRecord, Store};
 
-mod attach;
 mod approvals;
+mod attach;
 mod quiet;
 mod tools;
 
@@ -468,7 +470,11 @@ impl Bot {
         };
         let kept = Self::for_ampi(&batch);
         if !kept.is_empty() {
-            let protected = kept.iter().filter(|p| p.protected).map(|p| p.msg.at.id).collect();
+            let protected = kept
+                .iter()
+                .filter(|p| p.protected)
+                .map(|p| p.msg.at.id)
+                .collect();
             let msgs = kept.into_iter().map(|p| p.msg).collect();
             self.submit(
                 key,
@@ -1012,10 +1018,10 @@ impl Bot {
     /// the deployment names (`AMPI_PYTHON`), as `sys.executable` is for Python.
     fn social_setup(&self) -> crate::claude_setup::SocialSetup {
         let extras = self.extras();
-        let python = extras
-            .python
-            .as_deref()
-            .map_or_else(|| "/usr/bin/python3".to_owned(), |p| p.to_string_lossy().into_owned());
+        let python = extras.python.as_deref().map_or_else(
+            || "/usr/bin/python3".to_owned(),
+            |p| p.to_string_lossy().into_owned(),
+        );
         let watchers = extras.watchers_socket.as_deref();
         crate::claude_setup::social_setup(
             &self.profile.allowed_tools,
@@ -1291,7 +1297,7 @@ impl Bot {
         if result.ok || !result.text.is_empty() {
             // Claude Code created the session; later turns resume it.
             self.store.mark_started(name, &key, &conv.session_id)?;
-            if !social && !(command && conv.started) {
+            if !(social || command && conv.started) {
                 self.store.set_skills(&conv, &abilities::to_dict(&skills))?;
             }
         }

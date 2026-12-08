@@ -6,13 +6,7 @@ const ARGV: &str = "printf '%s\\n' \"$@\" > \"$PWD/argv.txt\"; cat > /dev/null; 
 
 fn social_rig(script: &str, tools: &[&str]) -> Rig {
     let tools: Vec<String> = tools.iter().map(|t| (*t).to_owned()).collect();
-    rig_with(
-        script,
-        true,
-        0.0,
-        move |p| p.allowed_tools = tools,
-        |f| f,
-    )
+    rig_with(script, true, 0.0, move |p| p.allowed_tools = tools, |f| f)
 }
 
 fn argv(r: &Rig) -> String {
@@ -40,7 +34,9 @@ async fn social_mode_is_set_by_the_owner_in_the_private_chat_only() {
     say(&r, OWNER, 0, 3, "/reset").await;
     let g = ConvKey::from_native(GROUP, 0);
     r.bot
-        .on_event(Inbound::Message(Box::new(message(GROUP, 0, 4, "/social", true))))
+        .on_event(Inbound::Message(Box::new(message(
+            GROUP, 0, 4, "/social", true,
+        ))))
         .await;
     assert_eq!(
         texts(&r, &g, 1, 5).await,
@@ -68,9 +64,14 @@ async fn a_social_run_has_only_the_social_server_and_leaves_no_trace() {
     ] {
         assert!(argv.contains(want), "{want} missing: {argv}");
     }
-    assert!(argv.contains("--allowedTools
+    assert!(
+        argv.contains(
+            "--allowedTools
 mcp__social__instagram,mcp__social__threads
-"), "{argv}");
+"
+        ),
+        "{argv}"
+    );
     // nothing of it is in the chat logs, and what was sent is known as social
     let log = std::fs::read_dir(r.dir.join("workspace").join("chats"))
         .map(|d| d.count())

@@ -1,6 +1,6 @@
 [package]
 name = "ampi-bridge"
-description = "Ampi's Telegram bridge in Rust (stage 2v: the bot, runs, permissions and --check; commands, attachments, social mode and watchers are stubs or missing, see serve::MISSING_PARTS). Python parity: src/assistant_bridge/ (bot.py, config.py, store.py, watch/db.py, main.py)."
+description = "Ampi's Telegram bridge in Rust (stages 2v and 2d: the bot, its commands, runs, permissions, attachments, the tools socket, the approvals relay, social mode, device-quiet and --check; the watchers are missing, see serve::MISSING_PARTS). Python parity: src/assistant_bridge/ (bot.py, config.py, store.py, watch/db.py, main.py)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

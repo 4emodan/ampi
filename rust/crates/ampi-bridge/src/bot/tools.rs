@@ -252,9 +252,7 @@ impl Topics {
             }
             let clear = ["clear", "off", "none"].contains(&strs::lower(&rest).as_str());
             pairs.push(("role", Value::str(if clear { "" } else { &rest })));
-        } else if word == "changes"
-            && ["ask", "off", "on"].contains(&strs::lower(&rest).as_str())
-        {
+        } else if word == "changes" && ["ask", "off", "on"].contains(&strs::lower(&rest).as_str()) {
             let r = strs::lower(&rest);
             pairs.push((
                 "changes",
@@ -355,7 +353,10 @@ impl Topics {
         {
             lines.push(format!(
                 "Watchers that write here: {}",
-                w.iter().map(|v| shown(Some(v))).collect::<Vec<_>>().join(", ")
+                w.iter()
+                    .map(|v| shown(Some(v)))
+                    .collect::<Vec<_>>()
+                    .join(", ")
             ));
         }
         if word.is_empty() {
@@ -459,7 +460,12 @@ impl Bot {
     }
 
     /// `_topic_title`.
-    pub(super) fn topic_title(&self, key: &ConvKey, conv_title: Option<&str>, chat_title: &str) -> String {
+    pub(super) fn topic_title(
+        &self,
+        key: &ConvKey,
+        conv_title: Option<&str>,
+        chat_title: &str,
+    ) -> String {
         let (chat, thread) = key.native();
         let saved = self
             .store
@@ -494,7 +500,12 @@ impl Bot {
     /// `_cmd_info`.
     pub(super) async fn cmd_info(&self, key: ConvKey) -> Res {
         let (chat, _) = key.native();
-        let Some(tools) = self.extras().tools.as_ref().filter(|_| chat == self.owner_chat()) else {
+        let Some(tools) = self
+            .extras()
+            .tools
+            .as_ref()
+            .filter(|_| chat == self.owner_chat())
+        else {
             self.say(&key, "Personal info is shown only in the private chat.")
                 .await?;
             return Ok(());
@@ -543,7 +554,8 @@ impl Bot {
             let Value::Dict(g) = g else {
                 return Err(BotError("grant is not a dict".to_owned()));
             };
-            let expires = get(g, "expires").ok_or_else(|| BotError("KeyError: 'expires'".to_owned()))?;
+            let expires =
+                get(g, "expires").ok_or_else(|| BotError("KeyError: 'expires'".to_owned()))?;
             let origin = shown(get(g, "origin"));
             let fields = shown(get(g, "fields"));
             lines.push(format!(
@@ -591,7 +603,12 @@ impl Bot {
     /// `_cmd_dashboard`: the link goes straight to Telegram, never into the chat logs Ampi reads.
     pub(super) async fn cmd_dashboard(&self, key: ConvKey, args: &str) -> Res {
         let (chat, _) = key.native();
-        let Some(tools) = self.extras().tools.as_ref().filter(|_| chat == self.owner_chat()) else {
+        let Some(tools) = self
+            .extras()
+            .tools
+            .as_ref()
+            .filter(|_| chat == self.owner_chat())
+        else {
             self.say(&key, "The dashboard is only for the private chat.")
                 .await?;
             return Ok(());
@@ -643,10 +660,7 @@ impl Bot {
     pub(super) async fn on_info_press(&self, press: &channel::ButtonPress) -> Res {
         let mut reply: Option<String> = None;
         let result = self.info_press(press, &mut reply).await;
-        let _ = self
-            .channel
-            .answer_press(&press.id, reply.as_deref())
-            .await;
+        let _ = self.channel.answer_press(&press.id, reply.as_deref()).await;
         result
     }
 
@@ -654,12 +668,16 @@ impl Bot {
         let Some(tools) = self.extras().tools.as_ref() else {
             return Ok(());
         };
-        let Some(on) = press.on.filter(|_| press.from_owner && press.conv_kind == channel::ConvKind::Direct) else {
+        let Some(on) = press
+            .on
+            .filter(|_| press.from_owner && press.conv_kind == channel::ConvKind::Direct)
+        else {
             return Ok(());
         };
         let nonce = press.choice.0.get(3..).unwrap_or("");
         let entry = lock(&tools.info.buttons).remove(nonce);
-        let Some((origin, fields, msg, at)) = entry.filter(|e| now_secs() - e.3 <= BUTTON_TTL && e.2 == Some(on.id))
+        let Some((origin, fields, msg, at)) =
+            entry.filter(|e| now_secs() - e.3 <= BUTTON_TTL && e.2 == Some(on.id))
         else {
             *reply = Some("These buttons expired; send /info again.".to_owned());
             return Ok(());
@@ -694,7 +712,14 @@ impl Bot {
         let _ = msg;
         let _ = self
             .channel
-            .edit(&channel::MessageRef { conv: owner, id: on.id }, &text, None)
+            .edit(
+                &channel::MessageRef {
+                    conv: owner,
+                    id: on.id,
+                },
+                &text,
+                None,
+            )
             .await;
         Ok(())
     }

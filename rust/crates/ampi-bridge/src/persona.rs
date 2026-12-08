@@ -1,5 +1,5 @@
 //! `/persona` (`persona.py`), the reading half: the tone the owner set, added to the system prompt of every run whose
-//! reply the owner reads. Setting it is the command's job (not ported yet).
+//! reply the owner reads. Setting it is the command's job (`bot::tools`).
 
 use std::sync::OnceLock;
 

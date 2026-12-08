@@ -11,8 +11,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use channel::{
-    ButtonPress, Card, Choice, ChannelError, Content, ConvKey, ConvKind, ErrorKind, MessageRef, RiskLevel,
-    SendFailed, fallback_main, fit, utf16_len,
+    ButtonPress, Card, ChannelError, Choice, Content, ConvKey, ConvKind, ErrorKind, MessageRef,
+    RiskLevel, SendFailed, fallback_main, fit, utf16_len,
 };
 use permission_mcp::pytypes::{dict_of, get, py_str, truthy};
 use pyjson::{Dict, PyStr, Value};
@@ -119,10 +119,7 @@ fn id_of(item: &Dict) -> Result<(Value, i64), TickError> {
             .to_i64()
             .map(|i| (v.clone(), i))
             .ok_or_else(|| TickError::Crash("OverflowError: a request id too large".to_owned())),
-        Some(v) => Err(TickError::Crash(format!(
-            "TypeError: request id {}",
-            s(v)
-        ))),
+        Some(v) => Err(TickError::Crash(format!("TypeError: request id {}", s(v)))),
     }
 }
 
@@ -141,7 +138,10 @@ fn request_text(item: &Dict, id: &Value) -> Result<String, TickError> {
         text.push_str(&format!("\n\nThe assistant says why: {}", s(reason)));
     }
     if let Some(label) = get(item, "grant_label").filter(|v| truthy(v)) {
-        text.push_str(&format!("\n\n“✅ + always here” also allows: {}.", s(label)));
+        text.push_str(&format!(
+            "\n\n“✅ + always here” also allows: {}.",
+            s(label)
+        ));
     }
     Ok(text)
 }
@@ -341,7 +341,10 @@ impl Relay {
         let (ids, complete) = protected();
         let mut pairs = vec![
             ("cmd", Value::str("telegram.protect")),
-            ("ids", Value::List(ids.into_iter().map(Value::int).collect())),
+            (
+                "ids",
+                Value::List(ids.into_iter().map(Value::int).collect()),
+            ),
             ("complete", Value::Bool(complete)),
         ];
         if !self.own_bots.is_empty() {
@@ -471,7 +474,11 @@ impl Relay {
                 let _ = bot.store.add_social_message(
                     &ConvKey::from_native(bot.owner_chat(), 0),
                     Some(&sent.at.id),
-                    Some(if sent.text.is_empty() { &text } else { &sent.text }),
+                    Some(if sent.text.is_empty() {
+                        &text
+                    } else {
+                        &sent.text
+                    }),
                 );
             }
             if let Some(Value::List(keys)) = get(item, "confirm_keys") {
@@ -631,7 +638,11 @@ impl Relay {
         Self::answer_quietly(
             bot,
             press,
-            Some(if approve { "Working on it…" } else { "Rejected" }),
+            Some(if approve {
+                "Working on it…"
+            } else {
+                "Rejected"
+            }),
         )
         .await;
         let mut pairs = vec![
@@ -727,7 +738,10 @@ impl Relay {
             .map_or(("", None), |sh| (sh.text.as_str(), Some(&sh.token)));
         let text = format!(
             "{}\n\n{outcome}",
-            fit(original, MAX_MESSAGE.saturating_sub(utf16_len(&outcome) + 4))
+            fit(
+                original,
+                MAX_MESSAGE.saturating_sub(utf16_len(&outcome) + 4)
+            )
         );
         let owner_key = ConvKey::from_native(owner_chat, 0);
         // A request from social mode quotes strangers (captions, names, comments): not in the logs later runs read.
@@ -787,7 +801,7 @@ impl Bot {
             return false;
         };
         let data = press.choice.0.as_str();
-        if !approval_data().is_some_and(|re| re.fullmatch(data).ok().flatten().is_some()) {
+        if approval_data().is_none_or(|re| re.fullmatch(data).ok().flatten().is_none()) {
             return false;
         }
         let digits = data.split(':').nth(1).unwrap_or("");
@@ -899,7 +913,9 @@ mod tests {
         let id = Value::int(7);
         assert_eq!(
             request_text(&it, &id).ok().as_deref(),
-            Some("🔐 Approve? (request #7)\n\nSend it\n\nThe assistant says why: asked\n\n“✅ + always here” also allows: mail.")
+            Some(
+                "🔐 Approve? (request #7)\n\nSend it\n\nThe assistant says why: asked\n\n“✅ + always here” also allows: mail."
+            )
         );
         let ids: Vec<Vec<String>> = buttons_for(&it, &id)
             .iter()

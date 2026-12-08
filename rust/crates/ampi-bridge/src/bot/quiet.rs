@@ -77,8 +77,10 @@ impl DeviceQuiet {
         if !get(&r, "ok").is_some_and(permission_mcp::pytypes::truthy) {
             return None;
         }
-        self.configured
-            .store(matches!(get(&r, "configured"), Some(Value::Bool(true))), Ordering::SeqCst);
+        self.configured.store(
+            matches!(get(&r, "configured"), Some(Value::Bool(true))),
+            Ordering::SeqCst,
+        );
         Some(Got {
             since: num(get(&r, "since")),
             last: num(get(&r, "last")),
