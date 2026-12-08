@@ -6,7 +6,7 @@
 
 use std::io::{Read, Write};
 use std::process::{Command, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use channel_telegram::api::{Api, Clock, DEFAULT_ATTEMPTS, DEFAULT_TIMEOUT, Http, Params};
@@ -31,29 +31,29 @@ pub enum Version {
 
 /// `text=True`: the bytes decoded as UTF-8 with universal newlines.
 fn decode(bytes: Vec<u8>) -> Result<String, Crash> {
-    let text = String::from_utf8(bytes).map_err(|e| {
-        let at = e.utf8_error().valid_up_to();
-        let byte = e.as_bytes().get(at).copied().unwrap_or(0);
-        Crash {
-            error_type: "UnicodeDecodeError",
-            message: format!(
-                "'utf-8' codec can't decode byte 0x{byte:02x} in position {at}: invalid start byte"
-            ),
-        }
-    })?;
-    Ok(text.replace("\r\n", "\n").replace('\r', "\n"))
+    Ok(pathlib::decode_utf8(bytes)?
+        .replace("\r\n", "\n")
+        .replace('\r', "\n"))
 }
 
-fn drain<R: Read + Send + 'static>(mut r: R) -> std::thread::JoinHandle<Vec<u8>> {
+/// Reads a pipe to its end on a thread of its own and sends what it got.
+fn drain<R: Read + Send + 'static>(mut r: R) -> mpsc::Receiver<Vec<u8>> {
+    let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         let mut buf = Vec::new();
         let _ = r.read_to_end(&mut buf);
-        buf
-    })
+        let _ = tx.send(buf);
+    });
+    rx
 }
 
 /// `subprocess.run([*command, "--version"], capture_output=True, text=True, timeout=timeout)` and the three lines
 /// `check` makes of it.
+///
+/// The deadline covers `communicate()` as a whole, as in Python: the direct child must have exited and both pipes
+/// reached their end (a grandchild that keeps a pipe open counts against it). On a timeout Python kills the direct
+/// child, waits for it and raises `TimeoutExpired`, without reading the pipes again; the pipes are closed and a
+/// grandchild is left running.
 ///
 /// # Errors
 /// What `check` does not catch: output that is not UTF-8, an argument with a NUL byte.
@@ -85,44 +85,55 @@ pub fn claude_version(command: &[String], timeout: Duration) -> Result<Version, 
     let out = child.stdout.take().map(drain);
     let err = child.stderr.take().map(drain);
     let deadline = Instant::now() + timeout;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(s)) => break Some(s),
-            Ok(None) => {}
-            Err(e) => {
-                let c = pathlib::crash_os("OSError", &e, Some(program));
-                return Ok(Version::NotRunnable(c.message));
+    let mut status = None;
+    let mut stdout: Option<Vec<u8>> = None;
+    let mut stderr: Option<Vec<u8>> = None;
+    loop {
+        if status.is_none() {
+            match child.try_wait() {
+                Ok(s) => status = s,
+                Err(e) => {
+                    let c = pathlib::crash_os("OSError", &e, Some(program));
+                    return Ok(Version::NotRunnable(c.message));
+                }
             }
         }
+        for (rx, slot) in [(&out, &mut stdout), (&err, &mut stderr)] {
+            if slot.is_none() {
+                *slot = match rx {
+                    Some(rx) => match rx.try_recv() {
+                        Ok(b) => Some(b),
+                        Err(mpsc::TryRecvError::Empty) => None,
+                        Err(mpsc::TryRecvError::Disconnected) => Some(Vec::new()),
+                    },
+                    None => Some(Vec::new()),
+                };
+            }
+        }
+        if status.is_some() && stdout.is_some() && stderr.is_some() {
+            break;
+        }
         if Instant::now() >= deadline {
-            break None;
+            let _ = child.kill();
+            let _ = child.wait();
+            let argv: Vec<String> = command
+                .iter()
+                .map(String::as_str)
+                .chain(["--version"])
+                .map(watch_spec::py::repr)
+                .collect();
+            return Ok(Version::NotRunnable(format!(
+                "Command '[{}]' timed out after {} seconds",
+                argv.join(", "),
+                timeout.as_secs()
+            )));
         }
         std::thread::sleep(Duration::from_millis(10));
-    };
-    let Some(status) = status else {
-        let _ = child.kill();
-        let _ = child.wait();
-        let argv: Vec<String> = command
-            .iter()
-            .map(String::as_str)
-            .chain(["--version"])
-            .map(watch_spec::py::repr)
-            .collect();
-        return Ok(Version::NotRunnable(format!(
-            "Command '[{}]' timed out after {} seconds",
-            argv.join(", "),
-            timeout.as_secs()
-        )));
-    };
-    let stdout = decode(
-        out.map(|h| h.join().unwrap_or_default())
-            .unwrap_or_default(),
-    )?;
-    let stderr = decode(
-        err.map(|h| h.join().unwrap_or_default())
-            .unwrap_or_default(),
-    )?;
-    if status.success() {
+    }
+    let success = status.is_some_and(|s| s.success());
+    let stdout = decode(stdout.unwrap_or_default())?;
+    let stderr = decode(stderr.unwrap_or_default())?;
+    if success {
         Ok(Version::Ok(strs::strip(&stdout).to_owned()))
     } else {
         Ok(Version::Failed(strs::strip(&stderr).to_owned()))
@@ -188,7 +199,7 @@ pub async fn run(
                 ok = false;
             }
         }
-        if !pathlib::is_file(&p.workspace.join("CLAUDE.md")) {
+        if !pathlib::is_file(&p.workspace.join("CLAUDE.md"))? {
             let _ = writeln!(
                 out,
                 "profile {}: note: no CLAUDE.md in workspace (persona/instructions)",

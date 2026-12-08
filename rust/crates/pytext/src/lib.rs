@@ -15,6 +15,7 @@ pub mod chars;
 pub mod pyre;
 pub mod strs;
 pub mod tables;
+pub mod utf8;
 
 pub use chars::Category;
 pub use pyre::{ErrorKind, Flags, PyMatch, PyReError, PyRegex};

@@ -609,6 +609,16 @@ fn resolve(value: &Value, base: &[u8], host: &Host) -> Result<PathBuf, ConfigErr
     Ok(PathBuf::from(std::ffi::OsStr::from_bytes(&real)))
 }
 
+/// Whether `zone(name)` works: `ZoneInfo(name)` raising `ZoneInfoNotFoundError` or `ValueError` is `false` (an unknown time
+/// zone), any other exception (an unreadable file: `PermissionError`) is not caught.
+fn zone_ok(name: &str) -> Result<bool, Crash> {
+    match zone::zone(name) {
+        Ok(_) => Ok(true),
+        Err(zone::ZoneError::Crash(c)) => Err(c),
+        Err(_) => Ok(false),
+    }
+}
+
 /// `load_config(path, environ)`.
 ///
 /// # Errors
@@ -619,34 +629,11 @@ pub fn load_config(path: &str, env: &LoadEnv) -> Result<Config, ConfigError> {
     let expanded = pathlib::expanduser(path, host)?;
     let real = pathlib::resolve(expanded.as_bytes(), host)?;
     let path = PathBuf::from(std::ffi::OsStr::from_bytes(&real));
-    if !pathlib::is_file(&path) {
+    if !pathlib::is_file(&path)? {
         return invalid(format!("config file not found: {}", path.display()));
     }
-    let bytes = std::fs::read(&path).map_err(|e| Crash {
-        error_type: if e.kind() == std::io::ErrorKind::PermissionDenied {
-            "PermissionError"
-        } else {
-            "OSError"
-        },
-        message: {
-            let (n, text) = pathlib::os_error_parts(&e);
-            format!(
-                "[Errno {n}] {text}: {}",
-                watch_spec::py::repr(&path.to_string_lossy())
-            )
-        },
-    })?;
-    let text = String::from_utf8(bytes).map_err(|e| {
-        let u = e.utf8_error();
-        let at = u.valid_up_to();
-        let byte = e.as_bytes().get(at).copied().unwrap_or(0);
-        Crash {
-            error_type: "UnicodeDecodeError",
-            message: format!(
-                "'utf-8' codec can't decode byte 0x{byte:02x} in position {at}: invalid start byte"
-            ),
-        }
-    })?;
+    let bytes = std::fs::read(&path).map_err(|e| pathlib::crash_io(&e, &path.to_string_lossy()))?;
+    let text = pathlib::decode_utf8(bytes)?;
     // main -> load_config -> tomllib.load -> tomllib.loads, under the interpreter's first frame
     let raw = match pytoml::loads_at(&text, 4) {
         Ok(t) => t,
@@ -771,7 +758,7 @@ fn build(raw: &Table, base: &[u8], env: &LoadEnv) -> Result<Config, ConfigError>
         let watchers = parse_watchers(p.get("watchers").unwrap_or(&empty), &place)?;
         let timezone = match p.get("timezone") {
             None => "UTC".to_owned(),
-            Some(Value::Str(s)) if zone::zone(s).is_ok() => s.clone(),
+            Some(Value::Str(s)) if zone_ok(s)? => s.clone(),
             Some(v) => {
                 return invalid(format!(
                     "{place}: unknown timezone {} (e.g. \"Europe/Athens\")",
@@ -835,7 +822,7 @@ fn build(raw: &Table, base: &[u8], env: &LoadEnv) -> Result<Config, ConfigError>
         None => None,
         Some(Value::Str(s)) if !s.is_empty() => {
             let path = resolve(&Value::Str(s.clone()), base, host)?;
-            if !pathlib::is_file(&path) {
+            if !pathlib::is_file(&path)? {
                 return invalid(format!("claude_settings: {} not found", path.display()));
             }
             Some(path)

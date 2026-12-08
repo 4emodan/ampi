@@ -13,7 +13,7 @@ use std::path::PathBuf;
 
 use jiff::tz::TimeZone;
 
-use crate::pathlib::normpath;
+use crate::pathlib::{Crash, crash_io, normpath};
 
 /// Python's default `TZPATH` on Linux (`sysconfig.get_config_var("TZPATH")`).
 pub const DEFAULT_TZPATH: [&str; 4] = [
@@ -23,19 +23,22 @@ pub const DEFAULT_TZPATH: [&str; 4] = [
     "/etc/zoneinfo",
 ];
 
-/// Why `zone(name)` raised. The config turns every one of these into `unknown timezone ...`.
+/// Why `zone(name)` raised. The config turns all of these but [`ZoneError::Crash`] into `unknown timezone ...`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ZoneError {
     /// `ValueError`: the key is not a normalised relative path inside the search path, or the file is not TZif.
     Invalid(String),
     /// `ZoneInfoNotFoundError`.
     NotFound(String),
+    /// An exception that `config` does not catch: the file is there but cannot be opened (`PermissionError`).
+    Crash(Crash),
 }
 
 impl std::fmt::Display for ZoneError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Invalid(m) | Self::NotFound(m) => f.write_str(m),
+            Self::Crash(c) => write!(f, "{c}"),
         }
     }
 }
@@ -98,7 +101,8 @@ pub fn zone_in(name: &str, path: &[PathBuf]) -> Result<TimeZone, ZoneError> {
     for dir in path {
         let file = dir.join(OsStr::from_bytes(name.as_bytes()));
         if std::fs::metadata(&file).is_ok_and(|m| m.is_file()) {
-            let bytes = std::fs::read(&file).map_err(|e| ZoneError::Invalid(e.to_string()))?;
+            let bytes = std::fs::read(&file)
+                .map_err(|e| ZoneError::Crash(crash_io(&e, &file.to_string_lossy())))?;
             return TimeZone::tzif(name, &bytes)
                 .map_err(|e| ZoneError::Invalid(format!("Invalid TZif file: {e}")));
         }
@@ -119,6 +123,7 @@ pub fn zone(name: &str) -> Result<TimeZone, ZoneError> {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
     use super::*;
 
     #[test]
@@ -142,5 +147,27 @@ mod tests {
         ] {
             assert!(zone(bad).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn an_unreadable_file_is_a_permission_error_not_an_unknown_zone() {
+        use std::os::unix::fs::PermissionsExt;
+        if rustix::process::getuid().as_raw() == 0 {
+            return; // root reads everything
+        }
+        let dir = std::env::temp_dir().join(format!("ampi-zone-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("Locked");
+        std::fs::write(&file, "TZif").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let got = zone_in("Locked", std::slice::from_ref(&dir));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(
+            got.unwrap_err(),
+            ZoneError::Crash(Crash {
+                error_type: "PermissionError",
+                message: format!("[Errno 13] Permission denied: '{}'", file.display()),
+            })
+        );
     }
 }

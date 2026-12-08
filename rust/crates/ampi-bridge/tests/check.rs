@@ -198,3 +198,135 @@ fn a_telegram_error_and_a_network_error_name_themselves_and_never_the_token() {
     );
     assert!(!out.contains("SECRET") && !out.contains("111:"), "{out}");
 }
+
+fn timed_out(claude: &str, secs: u64) -> Version {
+    check::claude_version(&[claude.to_owned()], Duration::from_secs(secs)).unwrap()
+}
+
+/// Python: `subprocess.run(["sh", "-c", "sleep 5 & echo v"], capture_output=True, timeout=1)` raises
+/// `TimeoutExpired` after 1 s, because the grandchild holds the pipe; the direct child has long exited.
+#[test]
+fn a_grandchild_holding_the_pipe_counts_against_the_timeout() {
+    let root = dir();
+    let claude = script(&root, "claude", "sleep 5 &\necho v");
+    let started = std::time::Instant::now();
+    match timed_out(&claude, 1) {
+        Version::NotRunnable(m) => assert_eq!(
+            m,
+            format!("Command '['{claude}', '--version']' timed out after 1 seconds")
+        ),
+        other => panic!("{other:?}"),
+    }
+    let took = started.elapsed();
+    assert!(
+        took >= Duration::from_millis(900) && took < Duration::from_secs(3),
+        "{took:?}"
+    );
+}
+
+/// Both pipes closed but the child itself still running: `communicate` waits for the child inside the deadline.
+#[test]
+fn a_child_that_closed_its_pipes_and_runs_on_times_out() {
+    let root = dir();
+    let claude = script(&root, "claude", "exec >&- 2>&-\nsleep 30");
+    let started = std::time::Instant::now();
+    assert!(
+        matches!(timed_out(&claude, 1), Version::NotRunnable(m) if m.contains("timed out after 1 seconds"))
+    );
+    assert!(started.elapsed() < Duration::from_secs(5));
+}
+
+#[test]
+fn undecodable_output_is_a_unicode_decode_error_with_pythons_reason() {
+    let root = dir();
+    for (printf, want) in [
+        (
+            r"ok\344\270",
+            "'utf-8' codec can't decode bytes in position 2-3: unexpected end of data",
+        ),
+        (
+            r"\344A",
+            "'utf-8' codec can't decode byte 0xe4 in position 0: invalid continuation byte",
+        ),
+        (
+            r"\344\270A",
+            "'utf-8' codec can't decode bytes in position 0-1: invalid continuation byte",
+        ),
+        (
+            r"\355\240A",
+            "'utf-8' codec can't decode byte 0xed in position 0: invalid continuation byte",
+        ),
+        (
+            r"\377",
+            "'utf-8' codec can't decode byte 0xff in position 0: invalid start byte",
+        ),
+    ] {
+        let claude = script(&root, "claude", &format!("printf '{printf}'"));
+        let e = check::claude_version(&[claude], Duration::from_secs(60)).unwrap_err();
+        assert_eq!(e.error_type, "UnicodeDecodeError");
+        assert_eq!(e.message, want);
+    }
+}
+
+#[test]
+fn a_config_file_that_is_not_utf8_names_pythons_reason() {
+    let root = dir();
+    let path = root.join("bad.toml");
+    std::fs::write(&path, b"x = \"\xe4\xb8\"\n").unwrap();
+    let env = LoadEnv {
+        vars: HashMap::new(),
+        host: Host {
+            home: None,
+            cwd: root.clone(),
+            passwd: "/etc/passwd".into(),
+            uid: 0,
+        },
+    };
+    match load_config(&path.to_string_lossy(), &env) {
+        Err(ampi_bridge::config::ConfigError::Crash(c)) => {
+            assert_eq!(c.error_type, "UnicodeDecodeError");
+            assert_eq!(
+                c.message,
+                "'utf-8' codec can't decode bytes in position 5-6: invalid continuation byte"
+            );
+        }
+        _ => panic!("expected a crash"),
+    }
+}
+
+/// Python: `Path("<ws>/CLAUDE.md").is_file()` raises `PermissionError` when the workspace cannot be searched.
+#[test]
+fn an_unsearchable_workspace_crashes_like_python() {
+    if rustix::process::getuid().as_raw() == 0 {
+        return;
+    }
+    let root = dir();
+    let claude = script(&root, "claude", "echo v");
+    let cfg = config(&root, &claude, true);
+    let ws = root.join("ws");
+    std::fs::set_permissions(&ws, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let http = Arc::new(ScriptedHttp::new());
+    http.ok(json!({"username": "b"}));
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    let mut out = Vec::new();
+    let res = rt.block_on(check::run(
+        &cfg,
+        &mut out,
+        http,
+        Arc::new(ManualClock::new()),
+        Duration::from_secs(60),
+    ));
+    std::fs::set_permissions(&ws, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let c = res.unwrap_err();
+    assert_eq!(c.error_type, "PermissionError");
+    assert_eq!(
+        c.message,
+        format!(
+            "[Errno 13] Permission denied: '{}'",
+            ws.join("CLAUDE.md").display()
+        )
+    );
+}
