@@ -394,3 +394,32 @@ async fn info_and_dashboard_only_in_the_private_chat() {
     assert!(requests(&seen).is_empty());
     r.bot.shutdown().await;
 }
+
+#[tokio::test]
+async fn between_the_prompt_and_the_run_nothing_is_running_as_python_has_it() {
+    // (Python pops `_running` after the prompt is built and sets it again before the run; the topic is asked in between)
+    let r = rig(OK_REPLY, false, 0.0);
+    let sock = r.dir.join("hang.sock");
+    let listener = UnixListener::bind(&sock).unwrap_or_else(|e| panic!("{e}"));
+    let held = tokio::spawn(async move {
+        let mut open = Vec::new();
+        while let Ok((s, _)) = listener.accept().await {
+            open.push(s); // never answered: `topic.get` times out after 5 s
+        }
+    });
+    r.bot.wire(Extras {
+        tools: Some(ToolsUse::new(&sock)),
+        ..Extras::default()
+    });
+    say(&r, OWNER, 0, 1, "hello").await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    say(&r, OWNER, 0, 2, "/cancel").await;
+    let got = texts(&r, &owner(), 1, 3).await;
+    assert_eq!(got[0], "Nothing is running here.");
+    // (and /reset goes through)
+    say(&r, OWNER, 0, 3, "/reset").await;
+    let got = texts(&r, &owner(), 2, 3).await;
+    assert_eq!(got[1], "Context cleared. The next message starts fresh.");
+    held.abort();
+    r.bot.shutdown().await;
+}

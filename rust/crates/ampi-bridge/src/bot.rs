@@ -1110,6 +1110,9 @@ impl Bot {
             }
             Some(Err(e)) => return Err(e),
         };
+        // (Python pops `_running` here, `bot.py:491`, and sets it again before the run, `bot.py:540`: in between, /cancel says
+        // "Nothing is running here." and /reset goes through)
+        lock(&self.state).running.remove(&key);
         let bodies: Vec<(&Message, String)> =
             indexed.into_iter().map(|(i, b)| (&msgs[i], b)).collect();
         if bodies.is_empty() {
@@ -1230,6 +1233,7 @@ impl Bot {
         let outside = bodies.iter().any(|(m, _)| {
             m.forward.is_some() || m.reply.as_ref().is_some_and(|r| r.forward.is_some())
         });
+        lock(&self.state).running.insert(key, token.clone());
         let typing = self.keep_typing(key);
         let started_at = clock::iso(jiff::Timestamp::now());
         let status_ids: Vec<MessageId> = if group.is_none() {
