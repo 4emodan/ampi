@@ -129,7 +129,8 @@ pub fn expanduser(s: &str, host: &Host) -> Result<String, Crash> {
         return Ok(p);
     }
     let (first, rest) = p.split_once('/').map_or((p.as_str(), ""), |(a, b)| (a, b));
-    let Some(home) = posix_expanduser(first, host) else {
+    // pathlib: `if homedir[:1] == "~": raise RuntimeError(...)`, which also catches a HOME that itself starts with `~`
+    let Some(home) = posix_expanduser(first, host).filter(|h| !h.starts_with('~')) else {
         return Err(Crash {
             error_type: "RuntimeError",
             message: "Could not determine home directory.".to_owned(),
@@ -365,14 +366,71 @@ fn join_real(
     (path, true)
 }
 
-/// `Path(p).is_file()`: follows symlinks; false for anything that cannot be examined.
+/// The class Python gives an `OSError` with this errno (`OSError.__new__` maps errno to a subclass).
 #[must_use]
-pub fn is_file(p: &Path) -> bool {
-    std::fs::metadata(p).is_ok_and(|m| m.is_file())
+pub fn os_error_type(errno: i32) -> &'static str {
+    match errno {
+        1 | 13 => "PermissionError",
+        2 => "FileNotFoundError",
+        3 => "ProcessLookupError",
+        4 => "InterruptedError",
+        10 => "ChildProcessError",
+        11 | 114 | 115 => "BlockingIOError",
+        17 => "FileExistsError",
+        20 => "NotADirectoryError",
+        21 => "IsADirectoryError",
+        32 | 108 => "BrokenPipeError",
+        103 => "ConnectionAbortedError",
+        104 => "ConnectionResetError",
+        110 => "TimeoutError",
+        111 => "ConnectionRefusedError",
+        _ => "OSError",
+    }
+}
+
+/// An `OSError` with a file name, of the class Python picks for its errno.
+pub(crate) fn crash_io(e: &std::io::Error, file: &str) -> Crash {
+    crash_os(os_error_type(e.raw_os_error().unwrap_or(0)), e, Some(file))
+}
+
+/// `bytes.decode()` (UTF-8, strict).
+///
+/// # Errors
+/// `UnicodeDecodeError` with Python's text.
+pub fn decode_utf8(bytes: Vec<u8>) -> Result<String, Crash> {
+    match String::from_utf8(bytes) {
+        Ok(s) => Ok(s),
+        Err(e) => {
+            let err = pytext::utf8::validate(e.as_bytes(), false)
+                .err()
+                .map_or_else(String::new, |d| d.to_string());
+            Err(Crash {
+                error_type: "UnicodeDecodeError",
+                message: err,
+            })
+        }
+    }
+}
+
+/// `Path(p).is_file()` (3.12): follows symlinks. Only `ENOENT`, `ENOTDIR`, `EBADF` and `ELOOP`
+/// (`pathlib._ignore_error`) and a path with a NUL byte (`ValueError`) make it `false`; any other error of `stat`
+/// is raised.
+///
+/// # Errors
+/// `PermissionError` and the other `OSError`s that Python lets out of `Path.is_file`.
+pub fn is_file(p: &Path) -> Result<bool, Crash> {
+    match std::fs::metadata(p) {
+        Ok(m) => Ok(m.is_file()),
+        Err(e) => match e.raw_os_error() {
+            Some(2 | 20 | 9 | 40) | None => Ok(false),
+            Some(_) => Err(crash_io(&e, &p.to_string_lossy())),
+        },
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
 
     fn host() -> Host {
@@ -414,6 +472,80 @@ mod tests {
         assert_eq!(expanduser("~", &h).unwrap_or_default(), "/home/al");
         assert_eq!(expanduser("a/~", &h).unwrap_or_default(), "a/~");
         assert!(expanduser("~nobody-here/x", &h).is_err());
+    }
+
+    #[test]
+    fn a_home_that_starts_with_a_tilde_cannot_be_expanded() {
+        for home in ["~", "~/", "~x", "~~/y"] {
+            let h = Host {
+                home: Some(home.to_owned()),
+                ..host()
+            };
+            for arg in ["~", "~/a"] {
+                let e = expanduser(arg, &h).unwrap_err();
+                assert_eq!(e.error_type, "RuntimeError", "{home:?} {arg:?}");
+                assert_eq!(e.message, "Could not determine home directory.");
+            }
+        }
+        // an empty HOME is "/"
+        let h = Host {
+            home: Some(String::new()),
+            ..host()
+        };
+        assert_eq!(expanduser("~/a", &h).unwrap(), "/a");
+        assert_eq!(expanduser("~", &h).unwrap(), "/");
+    }
+
+    #[test]
+    fn is_file_raises_what_python_raises() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("ampi-isfile-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("f");
+        std::fs::write(&file, "x").unwrap();
+        assert_eq!(is_file(&file), Ok(true));
+        assert_eq!(is_file(&dir), Ok(false));
+        assert_eq!(is_file(&dir.join("missing")), Ok(false));
+        // ENOTDIR
+        assert_eq!(is_file(&file.join("x")), Ok(false));
+        // a path with a NUL byte: ValueError, swallowed
+        assert_eq!(
+            is_file(Path::new(OsStr::from_bytes(b"/tmp/a\0b"))),
+            Ok(false)
+        );
+        // ELOOP
+        let a = dir.join("loop");
+        std::os::unix::fs::symlink(&a, &a).unwrap();
+        assert_eq!(is_file(&a), Ok(false));
+        // ENAMETOOLONG is not swallowed
+        let long = dir.join("a".repeat(300));
+        let e = is_file(&long).unwrap_err();
+        assert_eq!(e.error_type, "OSError");
+        assert_eq!(
+            e.message,
+            format!(
+                "[Errno 36] File name too long: {}",
+                watch_spec::py::repr(&long.to_string_lossy())
+            )
+        );
+        // EACCES (not as root, which can search everything)
+        if rustix::process::getuid().as_raw() != 0 {
+            let closed = dir.join("closed");
+            std::fs::create_dir_all(&closed).unwrap();
+            std::fs::write(closed.join("x"), "x").unwrap();
+            std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o000)).unwrap();
+            let e = is_file(&closed.join("x")).unwrap_err();
+            std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o755)).unwrap();
+            assert_eq!(e.error_type, "PermissionError");
+            assert_eq!(
+                e.message,
+                format!(
+                    "[Errno 13] Permission denied: {}",
+                    watch_spec::py::repr(&closed.join("x").to_string_lossy())
+                )
+            );
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

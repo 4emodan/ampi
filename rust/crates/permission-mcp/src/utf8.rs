@@ -52,18 +52,6 @@ pub fn decode_json_bytes(data: &[u8]) -> Result<PyStr, String> {
     }
 }
 
-fn unicode_error(bytes: &[u8], start: usize, end: usize, reason: &str) -> String {
-    if end == start + 1 {
-        let byte = bytes.get(start).copied().unwrap_or(0);
-        format!("'utf-8' codec can't decode byte 0x{byte:02x} in position {start}: {reason}")
-    } else {
-        format!(
-            "'utf-8' codec can't decode bytes in position {start}-{}: {reason}",
-            end - 1
-        )
-    }
-}
-
 /// `bytes.decode("utf-8", "surrogatepass")`.
 ///
 /// # Errors
@@ -72,43 +60,9 @@ pub fn decode_utf8_surrogatepass(b: &[u8]) -> Result<PyStr, String> {
     let mut out = PyStr::new();
     let mut i = 0;
     while i < b.len() {
-        let c = b[i];
-        if c < 0x80 {
-            let _ = out.push_code_point(u32::from(c));
-            i += 1;
-            continue;
-        }
-        // (bytes after the first, the allowed range of the second byte)
-        let (need, lo, hi) = match c {
-            0xC2..=0xDF => (1, 0x80, 0xBF),
-            0xE0 => (2, 0xA0, 0xBF),
-            0xE1..=0xEF => (2, 0x80, 0xBF),
-            0xF0 => (3, 0x90, 0xBF),
-            0xF1..=0xF3 => (3, 0x80, 0xBF),
-            0xF4 => (3, 0x80, 0x8F),
-            _ => return Err(unicode_error(b, i, i + 1, "invalid start byte")),
-        };
-        let mut cp = match need {
-            1 => u32::from(c & 0x1F),
-            2 => u32::from(c & 0x0F),
-            _ => u32::from(c & 0x07),
-        };
-        for k in 1..=need {
-            let Some(&n) = b.get(i + k) else {
-                return Err(unicode_error(b, i, i + k, "unexpected end of data"));
-            };
-            let ok = if k == 1 {
-                (lo..=hi).contains(&n)
-            } else {
-                n & 0xC0 == 0x80
-            };
-            if !ok {
-                return Err(unicode_error(b, i, i + k, "invalid continuation byte"));
-            }
-            cp = (cp << 6) | u32::from(n & 0x3F);
-        }
+        let (cp, n) = pytext::utf8::decode_at(b, i, true).map_err(|e| e.to_string())?;
         let _ = out.push_code_point(cp);
-        i += need + 1;
+        i += n;
     }
     Ok(out)
 }
@@ -155,6 +109,13 @@ mod tests {
             err(b"\xf4\x90\x80\x80"),
             "'utf-8' codec can't decode byte 0xf4 in position 0: invalid continuation byte"
         );
+    }
+
+    #[test]
+    fn after_ed_only_80_to_9f_is_a_continuation() {
+        let want = "'utf-8' codec can't decode byte 0xed in position 13: invalid continuation byte";
+        assert_eq!(err(b"0123456789abc\xed\xa0\x41"), want);
+        assert_eq!(err(b"0123456789abc\xed\xa0"), want);
     }
 
     #[test]
