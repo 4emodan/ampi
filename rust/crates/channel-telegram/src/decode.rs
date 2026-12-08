@@ -708,6 +708,7 @@ impl Dec<'_> {
         Inbound::Press(ButtonPress {
             id: PressId::from_native(self.or_empty(cq, "id")),
             from_owner: member(cq.sub("from").raw("id"), &self.ctx.owner_ids),
+            from_id: cq.sub("from").raw("id").map(|v| self.py_str(v)),
             conv_kind: if private {
                 ConvKind::Direct
             } else {

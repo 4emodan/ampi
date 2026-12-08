@@ -60,37 +60,67 @@ pub fn py_str(v: &Value) -> PyStr {
 }
 
 /// `repr(v)` appended to `out`.
+///
+/// Written without recursion: a value as deep as `pyjson::loads` accepts (9,997 levels) is also one Python's `repr`
+/// accepts (measured on 3.12.3: `str()` of a list or dict nested 9,997 deep works, 9,998 fails), and it must not
+/// overflow the stack of a small thread in a debug build.
 pub fn repr_into(v: &Value, out: &mut PyStr) {
-    match v {
-        Value::Null => out.push_str("None"),
-        Value::Bool(true) => out.push_str("True"),
-        Value::Bool(false) => out.push_str("False"),
-        Value::Int(n) => out.push_str(&n.to_string()),
-        Value::Float(f) => out.push_str(&float::repr(*f)),
-        Value::Str(s) => str_repr(s, out),
-        Value::List(items) => {
-            out.push_str("[");
-            for (i, item) in items.iter().enumerate() {
-                if i > 0 {
-                    out.push_str(", ");
+    enum Frame<'a> {
+        List(std::slice::Iter<'a, Value>, bool),
+        Dict(std::vec::IntoIter<(&'a PyStr, &'a Value)>, bool),
+    }
+    let mut stack: Vec<Frame<'_>> = Vec::new();
+    let mut next = Some(v);
+    loop {
+        if let Some(v) = next.take() {
+            match v {
+                Value::Null => out.push_str("None"),
+                Value::Bool(true) => out.push_str("True"),
+                Value::Bool(false) => out.push_str("False"),
+                Value::Int(n) => out.push_str(&n.to_string()),
+                Value::Float(f) => out.push_str(&float::repr(*f)),
+                Value::Str(s) => str_repr(s, out),
+                Value::List(items) => {
+                    out.push_str("[");
+                    stack.push(Frame::List(items.iter(), true));
                 }
-                repr_into(item, out);
-            }
-            out.push_str("]");
-        }
-        Value::Dict(d) => {
-            out.push_str("{");
-            for (i, (k, item)) in d.iter().enumerate() {
-                if i > 0 {
-                    out.push_str(", ");
+                Value::Dict(d) => {
+                    out.push_str("{");
+                    stack.push(Frame::Dict(d.iter().collect::<Vec<_>>().into_iter(), true));
                 }
-                str_repr(k, out);
-                out.push_str(": ");
-                repr_into(item, out);
+                Value::Foreign(_) => out.push_str("<object>"),
             }
-            out.push_str("}");
+            continue;
         }
-        Value::Foreign(_) => out.push_str("<object>"),
+        let Some(top) = stack.last_mut() else {
+            return;
+        };
+        match top {
+            Frame::List(items, first) => {
+                if let Some(item) = items.next() {
+                    if !std::mem::replace(first, false) {
+                        out.push_str(", ");
+                    }
+                    next = Some(item);
+                } else {
+                    out.push_str("]");
+                    stack.pop();
+                }
+            }
+            Frame::Dict(items, first) => {
+                if let Some((k, item)) = items.next() {
+                    if !std::mem::replace(first, false) {
+                        out.push_str(", ");
+                    }
+                    str_repr(k, out);
+                    out.push_str(": ");
+                    next = Some(item);
+                } else {
+                    out.push_str("}");
+                    stack.pop();
+                }
+            }
+        }
     }
 }
 
@@ -282,5 +312,25 @@ mod tests {
             "{\"a\\udcffb\\udce4\\udcb8\": [\"a\\udcffb\\udce4\\udcb8\"]}"
         );
         assert_eq!(decode_escape("é".as_bytes()).as_str(), Some("é"));
+    }
+
+    /// Python's `str()` takes a list or dict nested as deep as `json.loads` allows (9,997); `repr_into` must not use
+    /// the stack for it, in a debug build on a small thread either.
+    #[test]
+    fn the_deepest_value_json_accepts_has_a_repr_without_recursion() {
+        let n = pyjson::MAX_DEPTH;
+        let text = format!("{}{}", "[".repeat(n), "]".repeat(n));
+        let mixed = format!("{}1{}", "{\"a\": [".repeat(n / 2), "]}".repeat(n / 2));
+        let small_stack = std::thread::Builder::new()
+            .stack_size(128 * 1024)
+            .spawn(move || {
+                let list = pyjson::loads(&text).unwrap();
+                assert_eq!(py_str(&list).to_string_lossy(), text);
+                let d = pyjson::loads(&mixed).unwrap();
+                let want = format!("{}1{}", "{'a': [".repeat(n / 2), "]}".repeat(n / 2));
+                assert_eq!(py_str(&d).to_string_lossy(), want);
+            })
+            .unwrap();
+        small_stack.join().unwrap();
     }
 }

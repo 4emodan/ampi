@@ -216,6 +216,7 @@ impl FakeChannel {
         self.feed(Inbound::Press(ButtonPress {
             id: PressId::from_native(format!("press-{}", on.id)),
             from_owner,
+            from_id: None,
             conv_kind: ConvKind::Direct,
             choice: crate::ids::ChoiceId(choice.to_owned()),
             on: Some(*on),

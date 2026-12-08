@@ -15,11 +15,21 @@ use std::time::Duration;
 
 use ampi_bridge::registry::{Registry, Tag, WhoKind};
 use ampi_bridge::runner::{HookError, RunHooks, Topic};
-use ampi_bridge::service_client::{ServiceError, ToolsHooks, ask, oserror_class};
+use ampi_bridge::service_client::ToolsHooks;
+use ampi_bridge::services::ServiceError;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixListener;
 
+/// `services::ask` with the request given as `serde_json` (the cases below are written that way).
+async fn ask(
+    path: impl AsRef<std::path::Path>,
+    payload: &serde_json::Value,
+    timeout: Duration,
+) -> Result<pyjson::Dict, ServiceError> {
+    let payload = pyjson::loads(&payload.to_string()).unwrap();
+    ampi_bridge::services::ask(path.as_ref(), &payload, timeout).await
+}
 fn scratch() -> PathBuf {
     static N: AtomicUsize = AtomicUsize::new(0);
     let p = std::env::temp_dir().join(format!(
@@ -339,18 +349,4 @@ async fn ask_maps_errors_to_the_python_texts() {
             sock.display()
         ))
     );
-}
-
-#[test]
-fn the_class_names_are_pythons() {
-    use std::io::ErrorKind as K;
-    for (k, name) in [
-        (K::NotFound, "FileNotFoundError"),
-        (K::ConnectionRefused, "ConnectionRefusedError"),
-        (K::PermissionDenied, "PermissionError"),
-        (K::TimedOut, "TimeoutError"),
-        (K::OutOfMemory, "OSError"),
-    ] {
-        assert_eq!(oserror_class(k), name);
-    }
 }

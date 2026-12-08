@@ -259,6 +259,7 @@ fn press_of(owner: &FakeOwner, n: usize, which: usize) -> ButtonPress {
     ButtonPress {
         id: PressId::from_native(format!("p{n}{which}")),
         from_owner: true,
+        from_id: Some("1".to_owned()),
         conv_kind: ConvKind::Direct,
         choice: s.rows[0][which].id.clone(),
         on: Some(s.at),
@@ -268,7 +269,7 @@ fn press_of(owner: &FakeOwner, n: usize, which: usize) -> ButtonPress {
 }
 
 async fn tap(rig: &Rig, press: &ButtonPress) -> Option<String> {
-    rig.broker.handle_press(press).await;
+    let _ = rig.broker.handle_press(press).await;
     let want = press.id.native().to_owned();
     rig.owner
         .answers()

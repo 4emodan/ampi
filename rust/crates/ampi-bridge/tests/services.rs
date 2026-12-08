@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use ampi_bridge::services::{ServiceError, ask};
+use ampi_bridge::services::ServiceError;
 use pyjson::PyStr;
 use serde_json::json;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -24,6 +24,16 @@ fn dir() -> PathBuf {
 }
 
 const T: Duration = Duration::from_secs(5);
+
+/// `services::ask` with the request given as `serde_json` (the cases below are written that way).
+async fn ask(
+    path: impl AsRef<std::path::Path>,
+    payload: &serde_json::Value,
+    timeout: Duration,
+) -> Result<pyjson::Dict, ServiceError> {
+    let payload = pyjson::loads(&payload.to_string()).unwrap();
+    ampi_bridge::services::ask(path.as_ref(), &payload, timeout).await
+}
 
 fn text(e: ServiceError) -> (bool, String) {
     (e.is_unavailable(), e.to_string())
@@ -155,9 +165,7 @@ async fn a_reply_that_does_not_come_is_a_timeout() {
 async fn a_good_reply_is_a_dict_in_order() {
     let p = dir().join("x.sock");
     serve_once(&p, b"{\"ok\": true, \"new\": [\"a\", \"b\"], \"n\": 1.0}\n").await;
-    let d = ask(&p.to_string_lossy(), &json!({"cmd": "plan"}), T)
-        .await
-        .unwrap();
+    let d = ask(&p, &json!({"cmd": "plan"}), T).await.unwrap();
     let keys: Vec<String> = d.keys().map(|k| k.to_string_lossy().into_owned()).collect();
     assert_eq!(keys, ["ok", "new", "n"]);
     assert!(d.contains_key(&PyStr::from("ok")));

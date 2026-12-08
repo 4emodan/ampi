@@ -19,8 +19,8 @@ use std::time::Duration;
 
 use ampi_bridge::registry::Tag;
 use ampi_bridge::runner::{
-    BoxFuture, CancelToken, Exit, HookError, Process, RunError, RunHooks, Runner, SpawnSpec,
-    Spawner, Topic, Turn, clean_env, stop, Env,
+    BoxFuture, CancelToken, Env, Exit, HookError, Process, RunError, RunHooks, Runner, SpawnSpec,
+    Spawner, Topic, Turn, clean_env, stop,
 };
 use tokio::sync::Notify;
 use tokio::time::Instant;
@@ -175,17 +175,12 @@ impl RunHooks for Hooks {
 }
 
 fn runner(counts: &Arc<Counts>, stubborn: bool, hooks: Option<Arc<Hooks>>, timeout: f64) -> Runner {
-    let r = Runner::new(
-        &["claude".to_owned()],
-        timeout,
-        2,
-        Some(Env::new()),
-        None,
-    )
-    .with_spawner(Arc::new(OneProcess {
-        counts: counts.clone(),
-        stubborn,
-    }));
+    let r = Runner::new(&["claude".to_owned()], timeout, 2, Some(Env::new()), None).with_spawner(
+        Arc::new(OneProcess {
+            counts: counts.clone(),
+            stubborn,
+        }),
+    );
     match hooks {
         Some(h) => r.with_hooks(h),
         None => r,
@@ -763,7 +758,8 @@ async fn the_child_gets_its_environment_in_dict_order() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_program_that_is_not_there_is_the_spawn_error_python_raises_also_with_an_unsorted_environment() {
+async fn a_program_that_is_not_there_is_the_spawn_error_python_raises_also_with_an_unsorted_environment()
+ {
     let mut env = Env::new();
     env.insert("ZED", "1");
     env.insert("PATH", "/nonexistent-dir");

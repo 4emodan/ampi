@@ -256,6 +256,9 @@ pub struct ButtonPress {
     pub id: PressId,
     /// The presser is an owner account (`approvals.py:273`).
     pub from_owner: bool,
+    /// The presser's id as the platform names it, as text (`str(cq["from"]["id"])`); `None` when it gave none. Only
+    /// for the log line about a stranger's tap (`permissions.py:320`).
+    pub from_id: Option<String>,
     /// The kind of conversation the message with the buttons is in (anything but private is `Group`).
     pub conv_kind: ConvKind,
     /// The id of the button, as bot logic gave it (`callback_query.data`, `""` if none).

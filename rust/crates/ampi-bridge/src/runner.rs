@@ -681,11 +681,7 @@ fn ignorable(e: &io::Error) -> bool {
 fn start_pipes(child: &mut tokio::process::Child, input: Vec<u8>) -> Pipes {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let abandoned = Arc::new(AtomicBool::new(false));
-    let (stdin, stdout, stderr) = (
-        child.stdin.take(),
-        child.stdout.take(),
-        child.stderr.take(),
-    );
+    let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
     let flag = Arc::clone(&abandoned);
     let stdin = tokio::spawn(async move {
         let Some(mut stdin) = stdin else {
@@ -1064,8 +1060,7 @@ impl Runner {
                     Ok(()) => {}
                     Err(HookError::NotRegistered) => return Ended::NotRegistered,
                     Err(HookError::Failed(e)) => {
-                        log::warn!(target: LOG, "could not register run {pid} with the tools service
-{e}");
+                        log::warn!(target: LOG, "could not register run {pid} with the tools service\n{e}");
                     }
                 },
                 () = cancel.cancelled() => return Ended::Cancelled,

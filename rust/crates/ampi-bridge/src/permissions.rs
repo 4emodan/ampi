@@ -54,16 +54,21 @@ use channel::{
     ButtonPress, Channel, ChannelError, Choice, ChoiceId, Content, ConvKey, ConvKind, ErrorKind,
     Fut, MessageRef, PressId, fallback_main,
 };
-use permission_mcp::pytypes::{get, py_str, to_mapped, truthy, unmap};
+use permission_mcp::pytypes::{dict_of, get, py_str, to_mapped, truthy, unmap};
 use permission_mcp::utf8::decode_json_bytes;
 use pyjson::{Dict, DumpOptions, PyStr, Value};
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 use unix_rpc::Limits;
 use unix_rpc::server::{DisconnectMode, Reply, Request, Server};
 
+use crate::choice_id::{self, IntKey};
 use crate::clock::random16;
 use crate::error::StoreError;
+use crate::runner::CancelToken;
 use crate::services::{self, ServiceError};
+
+/// Python's logger name (`logging.getLogger(__name__)` of `assistant_bridge/permissions.py`).
+const LOG: &str = "assistant_bridge.permissions";
 
 /// Seconds the owner has to answer; then the request is denied.
 pub const PERMISSION_TIMEOUT: f64 = 600.0;
@@ -430,7 +435,8 @@ fn wire(v: &Value) -> Reply {
             Reply::Raw(text.into_bytes())
         }
         Err(e) => {
-            log::error!("permission request failed: {e}");
+            // (`log.exception`: the message, then the traceback; here the error)
+            log::error!(target: LOG, "permission request failed\n{e}");
             Reply::Close
         }
     }
@@ -460,7 +466,25 @@ pub struct PermissionBroker {
     pkg_socket: Option<String>,
     timeout: f64,
     state: Mutex<State>,
+    /// Set when the socket is told to stop: every open question is withdrawn (see [`PermissionBroker::serve`]).
+    stopping: CancelToken,
+    /// How many request jobs are running, clean-up included.
+    jobs: Arc<watch::Sender<usize>>,
 }
+
+/// One running request job; counted until its clean-up is done.
+struct JobGuard(Arc<watch::Sender<usize>>);
+
+impl Drop for JobGuard {
+    fn drop(&mut self) {
+        self.0.send_modify(|n| *n = n.saturating_sub(1));
+    }
+}
+
+/// How long [`PermissionBroker::serve`] waits at its end for the clean-up of the questions it withdraws (an edit of a
+/// message, a line of the chat log). Python has no such wait: nothing is awaited at teardown but what the event loop
+/// still runs. The same time is allowed to each connection and to all of them together.
+pub const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 
 impl PermissionBroker {
     /// `path` is the socket to listen at; `pkg_socket` the package installer's (`None` or empty: installs are not
@@ -482,6 +506,8 @@ impl PermissionBroker {
                 pending: HashMap::new(),
                 next: 1,
             }),
+            stopping: CancelToken::new(),
+            jobs: Arc::new(watch::channel(0).0),
         })
     }
 
@@ -510,8 +536,19 @@ impl PermissionBroker {
         Server::bind(&self.path, 0o700, limits).map(Server::raw_requests)
     }
 
-    /// `start`, the second half, and `close`: serves the socket until `stop` completes. Requests already being
-    /// handled finish first.
+    /// `start`, the second half, and the end of the bridge: serves the socket until `stop` completes.
+    ///
+    /// **What stop does** (Python: nothing in `close()`, which `main.py` never calls; the event loop's teardown
+    /// cancels the connection handlers, and each cancelled `_ask_owner` withdraws its question). Here, when `stop`
+    /// completes: no new connection is taken; every connection that waits for the owner is closed **without a reply**
+    /// (a cancelled handler writes nothing), and its question is withdrawn: the chat log gets the `Approvals` line
+    /// `... ⏹ Withdrawn (the task ended).` and the message is edited to say so. `serve` returns after that clean-up
+    /// (at most [`SHUTDOWN_GRACE`] for it), so the owner's channel must still be open when `stop` fires. The questions
+    /// of runs that were ended before (their [`RunGuard`] dropped) are already withdrawn and their callers were told
+    /// "No answer from the owner ... or the task ended" (when still connected), as Python does at `/cancel`.
+    ///
+    /// The order for the bridge's shutdown: stop the pollers; cancel and await the runs (children stopped, run guards
+    /// dropped); complete `stop` and await `serve`; only then close the channels and the store.
     ///
     /// # Errors
     /// The listener could not be used.
@@ -521,7 +558,12 @@ impl PermissionBroker {
         stop: impl Future<Output = ()>,
     ) -> io::Result<()> {
         let me = Arc::clone(self);
-        server
+        let signal = Arc::clone(self);
+        let stop = async move {
+            stop.await;
+            signal.stopping.cancel();
+        };
+        let result = server
             .serve(
                 DisconnectMode::EofOnly,
                 move |req, gone| {
@@ -530,7 +572,16 @@ impl PermissionBroker {
                 },
                 stop,
             )
-            .await
+            .await;
+        // The questions of connections that had gone already are cleaned up by tasks of their own.
+        self.drain(SHUTDOWN_GRACE).await;
+        result
+    }
+
+    /// Waits until no request job is running any more (their clean-up is done), at most `grace`.
+    pub async fn drain(&self, grace: Duration) {
+        let mut rx = self.jobs.subscribe();
+        let _ = tokio::time::timeout(grace, rx.wait_for(|n| *n == 0)).await;
     }
 
     /// `run`: registers one Claude run. `label` is where the request comes from (`private chat`, `group "Clipboard"`),
@@ -640,23 +691,34 @@ impl PermissionBroker {
         // request then. The job is a task of its own so that its clean-up outlives this connection.
         let (handle, cancel) = channel::cancel_pair();
         let me = Arc::clone(&self);
-        let mut task = tokio::spawn(async move { me.run_job(job, cancel).await });
+        self.jobs.send_modify(|n| *n += 1);
+        let live = JobGuard(Arc::clone(&self.jobs));
+        let mut task = tokio::spawn(async move {
+            let _live = live;
+            me.run_job(job, cancel).await
+        });
         tokio::select! {
             biased;
             done = &mut task => match done {
                 Ok(Ok(v)) => wire(&v),
                 Ok(Err(JobEnd::Cancelled)) => Reply::Close,
                 Ok(Err(JobEnd::Failed(e))) => {
-                    log::error!("permission request failed: {e}");
+                    log::error!(target: LOG, "permission request failed\n{e}");
                     Reply::Close
                 }
                 Err(e) => {
-                    log::error!("permission request failed: {e}");
+                    log::error!(target: LOG, "permission request failed\n{e}");
                     Reply::Close
                 }
             },
             () = gone.gone() => {
                 handle.cancel();
+                Reply::Close
+            }
+            () = self.stopping.cancelled() => {
+                // the cancelled handler: its question is withdrawn, nothing is written
+                handle.cancel();
+                let _ = tokio::time::timeout(SHUTDOWN_GRACE, &mut task).await;
                 Reply::Close
             }
         }
@@ -696,7 +758,7 @@ impl PermissionBroker {
                          instead.",
                     )),
                     Err(e) => {
-                        log::error!("permission request failed: {e}");
+                        log::error!(target: LOG, "permission request failed\n{e}");
                         Prepared::Close
                     }
                 }
@@ -789,7 +851,13 @@ impl PermissionBroker {
                 "System package installs aren't set up on this server; ask the owner.",
             ));
         };
-        let plan_request = serde_json::json!({"cmd": "plan", "packages": packages});
+        // `{"cmd": "plan", "packages": packages}`: the names as the owner's tool sent them (a final `\n` included)
+        let package_list = Value::List(packages.iter().map(|p| Value::str(p)).collect());
+        let plan_request = dict_of(vec![
+            ("cmd", Value::str("plan")),
+            ("packages", package_list.clone()),
+        ]);
+        let sock = Path::new(sock);
         let plan = match cancellable(cancel, services::ask(sock, &plan_request, PLAN_TIMEOUT))
             .await?
         {
@@ -822,7 +890,10 @@ impl PermissionBroker {
             }));
         }
         self.finish(pid, "\u{23f3} Installing\u{2026}", true).await;
-        let install_request = serde_json::json!({"cmd": "install", "packages": packages});
+        let install_request = dict_of(vec![
+            ("cmd", Value::str("install")),
+            ("packages", package_list),
+        ]);
         let install = cancellable(
             cancel,
             services::ask(
@@ -904,13 +975,13 @@ impl PermissionBroker {
         }
         let nonce = token_hex(8).map_err(|e| JobEnd::Failed(e.to_string()))?;
         let rows = [vec![
-            Choice::new(format!("pm:{pid}:{nonce}:y"), "\u{2705} Approve"),
-            Choice::new(format!("pm:{pid}:{nonce}:n"), "\u{274c} Reject"),
+            Choice::new(choice_id::build(pid, &nonce, true), "\u{2705} Approve"),
+            Choice::new(choice_id::build(pid, &nonce, false), "\u{274c} Reject"),
         ]];
         let sent = match cancellable(cancel, self.send(run, &text, &rows)).await? {
             Ok(at) => at,
             Err(e) => {
-                log::warn!("could not show permission request #{pid}: {e}");
+                log::warn!(target: LOG, "could not show permission request #{pid}: {e}");
                 return Ok((None, pid));
             }
         };
@@ -973,7 +1044,9 @@ impl PermissionBroker {
                 && !to.is_main()
             {
                 log::info!(
-                    "permission request: topic {to} refused ({}), main chat instead",
+                    target: LOG,
+                    "permission request: topic {} refused ({}), main chat instead",
+                    to.native().1,
                     e.description
                 );
             }
@@ -1001,7 +1074,7 @@ impl PermissionBroker {
             self.owner.record(&text).await;
         }
         if let Err(e) = self.owner.edit(&at, &text).await {
-            log::info!("could not update permission request #{pid}: {e}");
+            log::info!(target: LOG, "could not update permission request #{pid}: {e}");
         }
     }
 
@@ -1009,57 +1082,90 @@ impl PermissionBroker {
 
     /// `handle_callback`: a tap on a `pm:{pid}:{nonce}:{y|n}` button. Always answers the tap (with a notice when
     /// there is one).
-    pub async fn handle_press(&self, press: &ButtonPress) {
-        let notice = self.press_notice(press);
+    ///
+    /// # Errors
+    /// [`PressFailed`] where Python's `handle_callback` raises: a nonce with a non-ASCII character reaches
+    /// `secrets.compare_digest`, which raises `TypeError`. The tap is answered first, without a notice (the `finally`
+    /// of the Python function), and nothing is resolved; the bridge's handler logs the failure
+    /// (`[profile] message handler failed`, `assistant_bridge.bot`).
+    pub async fn handle_press(&self, press: &ButtonPress) -> Result<(), PressFailed> {
+        let (notice, failure) = match self.press_notice(press) {
+            Ok(notice) => (notice, None),
+            Err(failed) => (None, Some(failed)),
+        };
         self.owner.answer_press(&press.id, notice).await;
+        failure.map_or(Ok(()), Err)
     }
 
-    fn press_notice(&self, press: &ButtonPress) -> Option<&'static str> {
+    fn press_notice(&self, press: &ButtonPress) -> Result<Option<&'static str>, PressFailed> {
         if !press.from_owner {
-            log::warn!("permission button pressed by a stranger; ignored");
-            return None;
+            log::warn!(
+                target: LOG,
+                "permission button pressed by a stranger (id={}); ignored",
+                press.from_id.as_deref().unwrap_or("None")
+            );
+            return Ok(None);
         }
         let owner = self.owner.owner();
-        let on = press.on.as_ref()?;
+        let Some(on) = press.on.as_ref() else {
+            return Ok(None);
+        };
         if press.conv_kind != ConvKind::Direct || !self.owner.same_chat(&on.conv, &owner) {
-            return None;
+            return Ok(None);
         }
         if press.edited {
-            return Some("This request is closed.");
+            return Ok(Some("This request is closed."));
         }
         let ChoiceId(data) = &press.choice;
-        let parts: Vec<&str> = data.split(':').collect();
-        let [_, raw_id, nonce, answer] = parts[..] else {
-            return None;
+        // `_, raw_id, nonce, answer = data.split(":")` and `pid = int(raw_id)`: a `ValueError` is a silent return
+        let Some(parts) = choice_id::split(data) else {
+            return Ok(None);
         };
-        let pid: u64 = raw_id.trim().parse().ok()?;
+        let Some(key) = choice_id::python_int(parts.raw_id) else {
+            return Ok(None);
+        };
         let mut st = lock(&self.state);
-        let open = st
-            .pending
-            .get_mut(&pid)
-            .filter(|p| p.tx.is_some() && p.message.id == on.id && compare_digest(&p.nonce, nonce));
-        let Some(p) = open else {
-            return Some("This request is closed.");
+        // `p is None or p.future.done() or p.message_id != ... or not secrets.compare_digest(p.nonce, nonce)`, in
+        // that order: the `TypeError` of a non-ASCII nonce is only reached for a request that is open and is under
+        // this message
+        let open = match key {
+            IntKey::Id(pid) => st
+                .pending
+                .get_mut(&pid)
+                .filter(|p| p.tx.is_some() && p.message.id == on.id),
+            IntKey::Other => None,
         };
-        let approved = answer == "y";
+        let Some(p) = open else {
+            return Ok(Some("This request is closed."));
+        };
+        match choice_id::compare_digest(&p.nonce, parts.nonce) {
+            None => return Err(PressFailed(NON_ASCII_NONCE)),
+            Some(false) => return Ok(Some("This request is closed.")),
+            Some(true) => {}
+        }
+        let approved = parts.answer == "y";
         if let Some(tx) = p.tx.take() {
             let _ = tx.send(Some(approved));
         }
-        Some(if approved { "Allowed" } else { "Rejected" })
+        Ok(Some(if approved { "Allowed" } else { "Rejected" }))
     }
 }
 
-/// `secrets.compare_digest(a, b)` for text: the same length and bytes, without stopping at the first difference.
-/// (Python raises `TypeError` for non-ASCII text; the nonce is hexadecimal, so such a tap is "closed" here.)
-fn compare_digest(a: &str, b: &str) -> bool {
-    if !a.is_ascii() || !b.is_ascii() || a.len() != b.len() {
-        return false;
+/// The text of the `TypeError` `secrets.compare_digest` raises for a non-ASCII `str`.
+const NON_ASCII_NONCE: &str =
+    "TypeError: comparing strings with non-ASCII characters is not supported";
+
+/// A tap on which Python's `handle_callback` raised (see [`PermissionBroker::handle_press`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PressFailed(pub &'static str);
+
+impl std::fmt::Display for PressFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
     }
-    a.bytes()
-        .zip(b.bytes())
-        .fold(0u8, |acc, (x, y)| acc | (x ^ y))
-        == 0
 }
+
+impl std::error::Error for PressFailed {}
 
 #[cfg(test)]
 mod tests {
@@ -1209,13 +1315,5 @@ mod tests {
         assert_eq!(n(r#"{"new": {"k": 1}}"#), Ok(vec!["k".into()]));
         assert!(n(r#"{"new": null}"#).is_err());
         assert!(n(r#"{"new": 5}"#).is_err());
-    }
-
-    #[test]
-    fn digests_compare_whole_strings() {
-        assert!(compare_digest("0123abcd", "0123abcd"));
-        assert!(!compare_digest("0123abcd", "0123abce"));
-        assert!(!compare_digest("0123abcd", "0123abc"));
-        assert!(!compare_digest("é", "é"));
     }
 }
