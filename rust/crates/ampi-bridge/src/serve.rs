@@ -1,4 +1,4 @@
-﻿//! The bridge itself (`main.serve`, `main.py:131-267`): the store, the runner, a channel and a bot per profile, the
+//! The bridge itself (`main.serve`, `main.py:131-267`): the store, the runner, a channel and a bot per profile, the
 //! permission brokers, the supervision of the pollers and the shutdown (design S2, S10, 12, S17, 19.6).
 //!
 //! **The shutdown order** (S17): the signal (or a poller that ended) sets the stop; (1) the pollers are cancelled and
@@ -119,7 +119,7 @@ async fn serve(config: Config, env: &LoadEnv) -> Result<(), String> {
         .vars
         .get("RUNTIME_DIRECTORY")
         .filter(|d| !d.is_empty())
-        .map_or_else(std::env::temp_dir, PathBuf::from);
+        .map_or_else(gettempdir, PathBuf::from);
     let watchers_socket = run_dir.join("watchers.sock");
     // `os.environ["AMPI_WATCHERS_SOCKET"] = ...` (the `watchers` command in claude runs finds the bridge), then clean_env
     let secrets: Vec<&str> = config
@@ -309,9 +309,55 @@ fn warn_dot_claude(name: &str, workspace: &std::path::Path) {
     }
 }
 
+/// `tempfile.gettempdir()`: the first of `$TMPDIR`, `$TEMP`, `$TMP`, `/tmp`, `/var/tmp`, `/usr/tmp` and the current
+/// directory in which a file can be created (Python tries it with a file of its own and removes it).
+fn gettempdir() -> PathBuf {
+    let mut candidates: Vec<PathBuf> = ["TMPDIR", "TEMP", "TMP"]
+        .iter()
+        .filter_map(std::env::var_os)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .collect();
+    candidates.extend(["/tmp", "/var/tmp", "/usr/tmp"].map(PathBuf::from));
+    candidates.extend(std::env::current_dir());
+    first_writable(&candidates).unwrap_or_else(std::env::temp_dir)
+}
+
+fn first_writable(candidates: &[PathBuf]) -> Option<PathBuf> {
+    use std::io::Write;
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos());
+    candidates.iter().find_map(|dir| {
+        let dir = std::path::absolute(dir).ok()?;
+        let probe = dir.join(format!("tmp{}_{nanos:x}", std::process::id()));
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&probe)
+            .ok()?;
+        let ok = f.write_all(b"blat").is_ok();
+        drop(f);
+        let _ = std::fs::remove_file(&probe);
+        ok.then_some(dir)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_temporary_directory_is_the_first_one_that_can_be_written() {
+        let base = std::env::temp_dir().join(format!("ampi-gettemp-{}", std::process::id()));
+        std::fs::create_dir_all(&base).unwrap_or_default();
+        let good = base.join("good");
+        std::fs::create_dir_all(&good).unwrap_or_default();
+        let got = first_writable(&[base.join("missing"), good.clone(), base.clone()]);
+        assert_eq!(got, Some(good));
+        assert_eq!(first_writable(&[base.join("missing")]), None);
+        let _ = std::fs::remove_dir_all(&base);
+    }
 
     #[test]
     #[allow(clippy::const_is_empty)] // (true until 2d/2e port the last parts; then this test goes)
