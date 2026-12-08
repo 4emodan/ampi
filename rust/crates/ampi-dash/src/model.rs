@@ -38,6 +38,16 @@ where
     }
     d.deserialize_seq(Capped(std::marker::PhantomData))
 }
+/// A field the daemon sends as `null` when its database column is empty (`audit.items`, `watchers.risk`,
+/// `watchers.description`): null reads as the default. Any other wrong type is still an error.
+fn nullable<'de, D, T>(d: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de> + Default,
+{
+    Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
+}
+
 /// A JSON scalar (a route value, a limit, a revoke key part).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
@@ -90,6 +100,7 @@ pub struct Action {
     pub op: String,
     pub status: String,
     pub at: Option<f64>,
+    #[serde(deserialize_with = "nullable")]
     pub items: i64,
     pub label: String,
     pub args_summary: String,
@@ -133,12 +144,14 @@ pub struct Watcher {
     pub scope: String,
     pub name: String,
     pub status: String,
+    #[serde(deserialize_with = "nullable")]
     pub risk: String,
     pub last: Option<f64>,
     pub deliver_waiting: Scalar,
     pub resume_waiting: bool,
     pub deliver: String,
     pub limits: Limits,
+    #[serde(deserialize_with = "nullable")]
     pub description: String,
     pub actions_today: i64,
     #[serde(deserialize_with = "list")]

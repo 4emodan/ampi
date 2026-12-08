@@ -371,6 +371,38 @@ async fn pulse_asks_exactly_hub_home() {
     );
 }
 
+/// The real daemon sends `null` for empty database columns: an action's `items` (only email actions count
+/// them), a watcher's `risk` and `description`. Pulse, the log and the watchers page must still render.
+#[tokio::test]
+async fn pages_read_the_nulls_the_daemon_sends() {
+    let action = json!({"id": 9, "name": "w", "op": "gmail.label", "status": "done", "at": 1_765_115_000.0,
+                        "items": null, "approval_id": null, "label": "Label", "args_summary": "", "result": "", "detail": []});
+    let a = action.clone();
+    let site = Site::new(
+        move |req: &serde_json::Value| match req["cmd"].as_str().unwrap_or("") {
+            "hub.home" => ok(
+                json!({"pending": [], "stopped": false, "changes": "default", "watchers": [],
+                               "today": {}, "recent": [a.clone()]}),
+            ),
+            "hub.activity" => {
+                ok(json!({"watchers": [a.clone()], "chat": [], "changes": [], "pending": []}))
+            }
+            "hub.watchers" => ok(
+                json!({"watchers": [{"scope": "watcher:p/w", "name": "w", "status": "active", "risk": null,
+                                   "description": null, "last": null, "actions_today": 0}]}),
+            ),
+            _ => ok(json!({})),
+        },
+    );
+    for path in ["/", "/log", "/flows"] {
+        let r = site.get(path).await;
+        assert_eq!(r.status, StatusCode::OK, "{path}: {}", r.body);
+        assert!(!r.body.contains("didn't read right"), "{path}");
+    }
+    let r = site.get("/").await;
+    assert!(r.body.contains("Label") && !r.body.contains("Label ×"));
+}
+
 #[tokio::test]
 async fn pulse_has_ampis_verdict() {
     for (home, said) in [
