@@ -28,6 +28,7 @@ pub mod services;
 pub mod store;
 pub mod tg_reader;
 pub mod urlcheck;
+pub mod watch;
 pub mod watchdb;
 pub mod zone;
 
