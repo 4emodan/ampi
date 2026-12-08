@@ -21,8 +21,6 @@
 use std::ffi::{OsStr, OsString};
 use std::future::Future;
 use std::io;
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -539,36 +537,19 @@ fn returncode(status: std::process::ExitStatus) -> i32 {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct TokioSpawner;
 
-/// Where `env(1)` is (see [`TokioSpawner`]).
-const ENV_BINARY: &str = "/usr/bin/env";
-
+/// `tokio::process` starts the child directly. **Deliberate deviation:** `std::process::Command` keeps the environment
+/// in a sorted map, so the child's `environ` is in sorted order, where Python's is in `dict` order (`os.environ`, then
+/// `extra_env`, then `AMPI_ORIGIN`). The set of variables, their values and the precedence are Python's (see [`Env`]);
+/// only `/proc/<pid>/environ` shows the order, and claude does not read it. A shim (`env -i NAME=VALUE... prog`) would
+/// have kept the order, at the cost of a second program in the launch path and a moment when the registered pid is
+/// `env`; it was tried and dropped.
 impl Spawner for TokioSpawner {
     fn spawn(&self, spec: &SpawnSpec) -> io::Result<Box<dyn Process>> {
         let Some((program, rest)) = spec.argv.split_first() else {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "empty command"));
         };
-        let mut cmd = if spec.env.is_sorted() || program.contains('=') {
-            let mut cmd = tokio::process::Command::new(program);
-            cmd.env_clear().args(rest).envs(spec.env.iter());
-            cmd
-        } else {
-            // `std::process::Command` keeps the environment in a sorted map, so the order a Python `dict` has would
-            // be lost. `env -i -- NAME=VALUE... program args...` puts the variables in the child's `environ` in the
-            // order given, and execs the program under the same name (argv[0], and the PATH search in the new
-            // environment, are Python's). A program that cannot be started is reported here, as the `OSError` Python
-            // raises: `env` itself would only exit with 126 or 127.
-            check_program(program, &spec.env, &spec.cwd)?;
-            let mut cmd = tokio::process::Command::new(ENV_BINARY);
-            cmd.env_clear().arg("-i").arg("--");
-            for (k, v) in spec.env.iter() {
-                let mut assignment = k.clone().into_vec();
-                assignment.push(b'=');
-                assignment.extend_from_slice(v.as_bytes());
-                cmd.arg(OsString::from_vec(assignment));
-            }
-            cmd.arg(program).args(rest);
-            cmd
-        };
+        let mut cmd = tokio::process::Command::new(program);
+        cmd.env_clear().args(rest).envs(spec.env.iter());
         let mut child = cmd
             .current_dir(&spec.cwd)
             .stdin(Stdio::piped())
@@ -586,43 +567,6 @@ impl Spawner for TokioSpawner {
             pipes: Some(pipes),
         }))
     }
-}
-
-impl Env {
-    /// Whether the order is the one `std::process::Command` sends anyway (its environment is a sorted map).
-    fn is_sorted(&self) -> bool {
-        self.0.windows(2).all(|w| w[0].0 < w[1].0)
-    }
-}
-
-/// What Python's `_posixsubprocess` would find when it runs `program` (a name searched in the new environment's
-/// `PATH`, or a path relative to the new working directory): `Ok` if something executable is there, else the `OSError`
-/// it raises (`FileNotFoundError`, or `PermissionError` for a file that is not executable).
-fn check_program(program: &str, env: &Env, cwd: &std::path::Path) -> io::Result<()> {
-    let try_path = |p: &std::path::Path| -> io::Result<()> {
-        let m = std::fs::metadata(p)?;
-        if m.is_file() && m.permissions().mode() & 0o111 != 0 {
-            Ok(())
-        } else {
-            Err(io::Error::from_raw_os_error(13))
-        }
-    };
-    if program.contains('/') {
-        return try_path(&cwd.join(program));
-    }
-    let path = env
-        .get("PATH")
-        .map_or_else(|| OsString::from("/bin:/usr/bin"), Clone::clone);
-    let mut denied = None;
-    for dir in path.as_bytes().split(|b| *b == b':') {
-        let dir = std::path::Path::new(OsStr::from_bytes(dir));
-        match try_path(&cwd.join(dir).join(program)) {
-            Ok(()) => return Ok(()),
-            Err(e) if e.raw_os_error() == Some(13) => denied = Some(e),
-            Err(_) => {}
-        }
-    }
-    Err(denied.unwrap_or_else(|| io::Error::from_raw_os_error(2)))
 }
 
 /// The three pipes of a running child. stdout and stderr are read from the moment of the spawn, each by a task of its

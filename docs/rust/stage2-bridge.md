@@ -679,6 +679,13 @@ cancelled by `asyncio.run`'s teardown, after the `httpx` client is closed. A can
 which races the closing client (so the edit may be lost); the MCP side sees end of stream, or the "No answer ..." reply
 when the run ended first. Rust makes the log line and the edit deterministic and keeps the rest.
 
+**Deliberate deviation: the order of the child's environment.** The runner's `Env` keeps Python's `dict` order and
+precedence (`os.environ`, then `extra_env`, then `AMPI_ORIGIN`, which keeps its place if already set), so the set of
+variables and their values are exactly Python's. But `std::process::Command` holds the environment in a sorted map, so
+the child's `environ` (`/proc/<pid>/environ`) is in sorted order. Nothing reads that order (claude does not). Spawning
+through `env -i NAME=VALUE... prog` would keep it, but adds a second program to the launch path, a moment when the
+registered pid is `env`, and failure modes of its own; it is not done.
+
 Sockets: permission socket and watchers socket bound under `RUNTIME_DIRECTORY` with umask 0o077 (mode 0700,
 pinned at `test_bridge_watchers.py:47`), removed at start if stale, removed at stop. Umask is set with
 `rustix::process::umask` inside a guard held only across `bind`, in a single-threaded moment at start (the

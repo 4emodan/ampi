@@ -714,7 +714,7 @@ with open(os.environ["DUMP"], "w") as f:
 "#;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_child_gets_its_environment_in_dict_order() {
+async fn the_child_gets_the_variables_and_values_python_would_give() {
     let Some(py) = python() else {
         eprintln!("SKIPPED: no python3 (3.9 or newer)");
         return;
@@ -741,25 +741,30 @@ async fn the_child_gets_its_environment_in_dict_order() {
     turn.origin = Some("group:clip".to_owned());
     let res = runner.run_turn(&turn, &CancelToken::new()).await.unwrap();
     let _ = res; // the output is not claude's JSON; only the dump matters
-    let got = std::fs::read_to_string(&dump).unwrap();
-    let want = [
+    // the set with values; the order is std's (sorted), a documented deviation
+    let mut got: Vec<String> = std::fs::read_to_string(&dump)
+        .unwrap()
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    got.sort();
+    let mut want: Vec<String> = vec![
         "ZED=1".to_owned(),
         format!("PATH={}", path.to_str().unwrap()),
         "ALPHA=two".to_owned(),
-        // an existing AMPI_ORIGIN keeps its place and takes the run's value
+        // an existing AMPI_ORIGIN takes the run's value
         "AMPI_ORIGIN=group:clip".to_owned(),
         "MID=3".to_owned(),
         "NEW_B=b".to_owned(),
         format!("DUMP={}", dump.to_str().unwrap()),
         "A_LAST=z".to_owned(),
-    ]
-    .join("\n");
+    ];
+    want.sort();
     assert_eq!(got, want);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_program_that_is_not_there_is_the_spawn_error_python_raises_also_with_an_unsorted_environment()
- {
+async fn a_program_that_is_not_there_is_the_spawn_error_python_raises() {
     let mut env = Env::new();
     env.insert("ZED", "1");
     env.insert("PATH", "/nonexistent-dir");
