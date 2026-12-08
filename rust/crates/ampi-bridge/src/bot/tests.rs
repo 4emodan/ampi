@@ -495,19 +495,43 @@ async fn a_queued_message_starts_no_run_during_shutdown() {
     );
 }
 
-/// B1, the second path: a batch that is flushed around the shutdown starts nothing either.
+/// B1, the second path (SF1): while the restart message of one batch is sent (slowly), the timer of another one
+/// fires. That batch is not flushed into a run, and it is not lost either: it gets its restart message too.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_batch_flushed_during_shutdown_starts_no_run() {
-    let r = rig(SLOW_RUN, false, 0.1);
+async fn a_batch_whose_timer_fires_during_shutdown_starts_no_run_and_is_announced() {
+    let r = rig_on(SLOW_RUN, false, 0.2, |f| {
+        Slow::lagging(f, vec![("being restarted", Duration::from_millis(1200))])
+    });
+    let (a, b) = (
+        ConvKey::from_native(GROUP, 0),
+        ConvKey::from_native(GROUP, 9),
+    );
     say(&r, GROUP, 0, 1, "a note").await;
-    r.bot.shutdown().await;
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    let mut m = message(GROUP, 9, 2, "another note", true);
+    m.at.conv = b;
+    r.bot.on_event(Inbound::Message(Box::new(m))).await;
+    r.bot.shutdown().await; // (the first announcement takes 1.2 s: the other timer would fire in that time)
+    for key in [a, b] {
+        let got: Vec<String> = r.fake.delivered(&key).into_iter().map(|d| d.text).collect();
+        assert_eq!(got, vec![RESTARTED.to_owned()], "{key:?}");
+    }
     assert_eq!(runs_started(&r), 0);
-    assert!(!r.bot.running(&ConvKey::from_native(GROUP, 0)));
+    assert!(!r.bot.running(&a) && !r.bot.running(&b));
 }
 
-/// FakeChannel, but `send_file` takes 2 s (an upload).
-struct Slow(Arc<FakeChannel>);
+/// FakeChannel with delays: `send_file` takes the second field (an upload), and a text that contains one of the
+/// third field's words waits for its time before it is sent.
+struct Slow(Arc<FakeChannel>, Duration, Vec<(&'static str, Duration)>);
+
+impl Slow {
+    fn upload(f: Arc<FakeChannel>, took: Duration) -> Arc<dyn Channel> {
+        Arc::new(Slow(f, took, Vec::new()))
+    }
+
+    fn lagging(f: Arc<FakeChannel>, lag: Vec<(&'static str, Duration)>) -> Arc<dyn Channel> {
+        Arc::new(Slow(f, Duration::ZERO, lag))
+    }
+}
 
 impl Channel for Slow {
     fn id(&self) -> ChannelId {
@@ -534,7 +558,21 @@ impl Channel for Slow {
         to: &'a ConvKey,
         c: Content,
     ) -> Fut<'a, Result<Vec<Sent>, SendFailed>> {
-        self.0.send_chunked(to, c)
+        let text = match &c {
+            Content::Plain(t) | Content::Markdown { text: t, .. } => t.clone(),
+            _ => String::new(),
+        };
+        let wait = self
+            .2
+            .iter()
+            .find(|(word, _)| text.contains(word))
+            .map(|(_, d)| *d);
+        Box::pin(async move {
+            if let Some(d) = wait {
+                tokio::time::sleep(d).await;
+            }
+            self.0.send_chunked(to, c).await
+        })
     }
     fn send_exact<'a>(
         &'a self,
@@ -582,7 +620,7 @@ impl Channel for Slow {
         as_photo: bool,
     ) -> Fut<'a, Result<(), ChannelError>> {
         Box::pin(async move {
-            tokio::time::sleep(Duration::from_secs(2)).await;
+            tokio::time::sleep(self.1).await;
             self.0.send_file(to, path, as_photo).await
         })
     }
@@ -610,7 +648,7 @@ async fn cancel_while_a_file_is_uploaded_gets_an_answer() {
         r#"cat >/dev/null; printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"here\nSEND_FILE: a.txt"}'"#,
         false,
         0.0,
-        |f| Arc::new(Slow(f)),
+        |f| Slow::upload(f, Duration::from_secs(2)),
     );
     std::fs::write(r.dir.join("workspace").join("a.txt"), "x").unwrap_or_default();
     say(&r, OWNER, 0, 1, "send me a.txt").await;
@@ -716,7 +754,10 @@ async fn a_captioned_file_is_announced_as_not_seen_and_the_caption_runs() {
 /// N2: "Dropped" is said first, then the run is stopped, so "Stopped." comes after it (`bot.py:1063-1068`).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cancel_says_dropped_before_stopped() {
-    let r = rig(SLOW_RUN, false, 0.5);
+    // ("Dropped" takes a second to send: a cancel that does not wait for it would be stopped first)
+    let r = rig_on(SLOW_RUN, false, 0.5, |f| {
+        Slow::lagging(f, vec![("Dropped", Duration::from_millis(1000))])
+    });
     let g = ConvKey::from_native(GROUP, 0);
     say(&r, GROUP, 0, 1, "first").await;
     wait_for_run(&r).await;
@@ -730,4 +771,56 @@ async fn cancel_says_dropped_before_stopped() {
         ]
     );
     r.bot.shutdown().await;
+}
+
+/// N-g(1): shutdown does not wait for a reply that is being delivered (Python cancels the whole task), but a run that
+/// is stopped says "Stopped." as before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shutdown_ends_a_delivery_but_a_stopped_run_still_says_so() {
+    let r = rig_on(
+        r#"cat >/dev/null; printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"here\nSEND_FILE: a.txt"}'"#,
+        false,
+        0.0,
+        |f| Slow::upload(f, Duration::from_secs(60)),
+    );
+    std::fs::write(r.dir.join("workspace").join("a.txt"), "x").unwrap_or_default();
+    say(&r, OWNER, 0, 1, "send me a.txt").await;
+    assert_eq!(texts(&r, &owner(), 1, 10).await, vec!["here".to_owned()]);
+    let done = tokio::time::timeout(Duration::from_secs(10), r.bot.shutdown()).await;
+    assert!(done.is_ok(), "shutdown waited for the upload");
+
+    let r = rig(SLOW_RUN, false, 0.0);
+    say(&r, OWNER, 0, 1, "a long task").await;
+    wait_for_run(&r).await;
+    r.bot.shutdown().await;
+    assert_eq!(
+        r.fake
+            .delivered(&owner())
+            .into_iter()
+            .map(|d| d.text)
+            .collect::<Vec<_>>(),
+        vec!["⏹ Stopped.".to_owned()]
+    );
+}
+
+/// N-b: a stopped run counts as running until "Stopped." is sent (Python's `finally` comes after its handlers).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stopped_run_is_running_until_it_has_said_so() {
+    let r = rig_on(SLOW_RUN, false, 0.0, |f| {
+        Slow::lagging(f, vec![("Stopped", Duration::from_millis(1500))])
+    });
+    say(&r, OWNER, 0, 1, "a long task").await;
+    wait_for_run(&r).await;
+    say(&r, OWNER, 0, 2, "/cancel").await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(
+        r.bot.running(&owner()),
+        "not running while it says Stopped."
+    );
+    assert_eq!(
+        texts(&r, &owner(), 1, 10).await,
+        vec!["⏹ Stopped.".to_owned()]
+    );
+    r.bot.shutdown().await;
+    assert!(!r.bot.running(&owner()));
 }

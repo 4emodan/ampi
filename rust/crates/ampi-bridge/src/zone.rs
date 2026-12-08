@@ -121,33 +121,45 @@ pub fn zone(name: &str) -> Result<TimeZone, ZoneError> {
     zone_in(name, &tzpath(env.as_deref()))
 }
 
-/// The zone `datetime.now()` (glibc `localtime`) uses: `TZ` (a zone file name, under the zoneinfo directory or by its
-/// path; empty means UTC), else `/etc/localtime`. Anything unreadable is UTC, as in libc.
+/// The zone `datetime.now()` (glibc `localtime`) uses. `TZ` unset, or just ":", is `/etc/localtime`. Otherwise the
+/// name (a leading ":" dropped) is a file under `TZDIR` (default `/usr/share/zoneinfo`) or an absolute path; a name
+/// without a ":" that is no file may be a POSIX rule such as `CET-1CEST,M3.5.0,M10.5.0/3`. Empty is UTC, and so is
+/// anything that cannot be read, as in libc.
 #[must_use]
 pub fn local() -> TimeZone {
+    let tzdir = std::env::var_os("TZDIR")
+        .filter(|d| !d.is_empty())
+        .map_or_else(|| PathBuf::from("/usr/share/zoneinfo"), PathBuf::from);
     local_in(
         std::env::var("TZ").ok().as_deref(),
-        Path::new("/usr/share/zoneinfo"),
+        &tzdir,
+        Path::new("/etc/localtime"),
     )
 }
 
-fn local_in(tz: Option<&str>, zoneinfo: &Path) -> TimeZone {
+fn local_in(tz: Option<&str>, tzdir: &Path, localtime: &Path) -> TimeZone {
     let load = |file: &Path, name: &str| -> Option<TimeZone> {
         let bytes = std::fs::read(file).ok()?;
         TimeZone::tzif(name, &bytes).ok()
     };
     let found = match tz {
+        None | Some(":") => load(localtime, "localtime"),
+        Some("") => None,
         Some(t) => {
-            let t = t.strip_prefix(':').unwrap_or(t);
-            if t.is_empty() {
-                None
-            } else if t.starts_with('/') {
-                load(Path::new(t), t)
+            let (name, colon) = t.strip_prefix(':').map_or((t, false), |n| (n, true));
+            let file = if name.starts_with('/') {
+                load(Path::new(name), name)
             } else {
-                load(&zoneinfo.join(t), t)
-            }
+                load(&tzdir.join(name), name)
+            };
+            file.or_else(|| {
+                if colon {
+                    None
+                } else {
+                    TimeZone::posix(name).ok()
+                }
+            })
         }
-        None => load(Path::new("/etc/localtime"), "localtime"),
     };
     found.unwrap_or(TimeZone::UTC)
 }
@@ -159,24 +171,37 @@ mod tests {
 
     #[test]
     fn the_local_zone_is_tz_then_etc_localtime_then_utc() {
-        let athens = zone("Europe/Athens").unwrap();
+        let athens_file = tzpath(None)
+            .iter()
+            .map(|d| d.join("Europe/Athens"))
+            .find(|f| f.is_file())
+            .unwrap();
         let dir = std::env::temp_dir().join(format!("ampi-localzone-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("Europe")).unwrap();
-        let bytes = std::fs::read(
-            tzpath(None)
-                .iter()
-                .map(|d| d.join("Europe/Athens"))
-                .find(|f| f.is_file())
-                .unwrap(),
-        )
-        .unwrap();
-        std::fs::write(dir.join("Europe/Athens"), bytes).unwrap();
+        std::fs::copy(&athens_file, dir.join("Europe/Athens")).unwrap();
+        std::fs::copy(&athens_file, dir.join("localtime")).unwrap();
+        let (tzdir, lt) = (dir.clone(), dir.join("localtime"));
+        let none = dir.join("no-localtime");
         let t = jiff::Timestamp::from_second(1_700_000_000).unwrap(); // 2023-11-14 22:13:20 UTC
-        let hour = |z: &TimeZone| t.to_zoned(z.clone()).hour();
-        assert_eq!(hour(&local_in(Some("Europe/Athens"), &dir)), hour(&athens));
-        assert_eq!(hour(&local_in(Some(":Europe/Athens"), &dir)), 0);
-        assert_eq!(hour(&local_in(Some(""), &dir)), 22);
-        assert_eq!(hour(&local_in(Some("No/Such"), &dir)), 22);
+        let hour = |z: TimeZone| t.to_zoned(z).hour();
+        // a name under TZDIR, with and without ":", and an absolute path
+        assert_eq!(hour(local_in(Some("Europe/Athens"), &tzdir, &none)), 0);
+        assert_eq!(hour(local_in(Some(":Europe/Athens"), &tzdir, &none)), 0);
+        let abs = athens_file.to_string_lossy().into_owned();
+        assert_eq!(hour(local_in(Some(&abs), &tzdir, &none)), 0);
+        // unset, and ":": /etc/localtime
+        assert_eq!(hour(local_in(None, &tzdir, &lt)), 0);
+        assert_eq!(hour(local_in(Some(":"), &tzdir, &lt)), 0);
+        assert_eq!(hour(local_in(None, &tzdir, &none)), 22);
+        // empty, unknown, or unreadable: UTC
+        assert_eq!(hour(local_in(Some(""), &tzdir, &lt)), 22);
+        assert_eq!(hour(local_in(Some("No/Such"), &tzdir, &lt)), 22);
+        assert_eq!(hour(local_in(Some(":No/Such"), &tzdir, &lt)), 22);
+        // a POSIX rule when there is no such file (November: standard time, UTC+1)
+        assert_eq!(
+            hour(local_in(Some("CET-1CEST,M3.5.0,M10.5.0/3"), &tzdir, &none)),
+            23
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

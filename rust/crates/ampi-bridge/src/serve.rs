@@ -11,7 +11,7 @@
 //! socket's uses by the bot (topics, `/info`, device-quiet), the migration of old watchers. [`MISSING_PARTS`] lists
 //! them; the binary built with the `switchable` feature refuses to start while it is not empty.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -115,11 +115,10 @@ async fn serve(config: Config, env: &LoadEnv) -> Result<(), String> {
     let _wdb =
         WatchDb::open(&config.db_path, Arc::new(TelegramColumns)).map_err(|e| e.to_string())?;
     // systemd: /run/claude-assistant
-    let run_dir: PathBuf = env
-        .vars
-        .get("RUNTIME_DIRECTORY")
-        .filter(|d| !d.is_empty())
-        .map_or_else(gettempdir, PathBuf::from);
+    let run_dir: PathBuf = match env.vars.get("RUNTIME_DIRECTORY").filter(|d| !d.is_empty()) {
+        Some(d) => PathBuf::from(d),
+        None => gettempdir()?,
+    };
     let watchers_socket = run_dir.join("watchers.sock");
     // `os.environ["AMPI_WATCHERS_SOCKET"] = ...` (the `watchers` command in claude runs finds the bridge), then clean_env
     let secrets: Vec<&str> = config
@@ -311,7 +310,10 @@ fn warn_dot_claude(name: &str, workspace: &std::path::Path) {
 
 /// `tempfile.gettempdir()`: the first of `$TMPDIR`, `$TEMP`, `$TMP`, `/tmp`, `/var/tmp`, `/usr/tmp` and the current
 /// directory in which a file can be created (Python tries it with a file of its own and removes it).
-fn gettempdir() -> PathBuf {
+///
+/// # Errors
+/// What Python's uncaught `FileNotFoundError` says, as the last line of its traceback.
+fn gettempdir() -> Result<PathBuf, String> {
     let mut candidates: Vec<PathBuf> = ["TMPDIR", "TEMP", "TMP"]
         .iter()
         .filter_map(std::env::var_os)
@@ -320,7 +322,32 @@ fn gettempdir() -> PathBuf {
         .collect();
     candidates.extend(["/tmp", "/var/tmp", "/usr/tmp"].map(PathBuf::from));
     candidates.extend(std::env::current_dir());
-    first_writable(&candidates).unwrap_or_else(std::env::temp_dir)
+    first_writable(&candidates).ok_or_else(|| {
+        let shown: Vec<String> = candidates
+            .iter()
+            .map(|c| format!("'{}'", c.display()))
+            .collect();
+        format!(
+            "FileNotFoundError: [Errno 2] No usable temporary directory found in [{}]",
+            shown.join(", ")
+        )
+    })
+}
+
+/// `os.path.abspath`: the working directory in front of a relative path, `.`, `..` and repeated or trailing slashes
+/// gone (lexically).
+fn abspath(dir: &Path) -> Option<PathBuf> {
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
+    let mut bytes = dir.as_os_str().as_bytes().to_vec();
+    if bytes.first() != Some(&b'/') {
+        let mut cwd = std::env::current_dir().ok()?.into_os_string().into_vec();
+        cwd.push(b'/');
+        cwd.extend(bytes);
+        bytes = cwd;
+    }
+    Some(PathBuf::from(std::ffi::OsString::from_vec(
+        crate::pathlib::normpath(&bytes),
+    )))
 }
 
 fn first_writable(candidates: &[PathBuf]) -> Option<PathBuf> {
@@ -329,7 +356,7 @@ fn first_writable(candidates: &[PathBuf]) -> Option<PathBuf> {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.subsec_nanos());
     candidates.iter().find_map(|dir| {
-        let dir = std::path::absolute(dir).ok()?;
+        let dir = abspath(dir)?;
         let probe = dir.join(format!("tmp{}_{nanos:x}", std::process::id()));
         let mut f = std::fs::OpenOptions::new()
             .write(true)
@@ -356,6 +383,9 @@ mod tests {
         let got = first_writable(&[base.join("missing"), good.clone(), base.clone()]);
         assert_eq!(got, Some(good));
         assert_eq!(first_writable(&[base.join("missing")]), None);
+        // spelled with `..`, a trailing slash and a doubled one: as `os.path.abspath` has it
+        let odd = PathBuf::from(format!("{}//good/../good/", base.display()));
+        assert_eq!(first_writable(&[odd]), Some(base.join("good")));
         let _ = std::fs::remove_dir_all(&base);
     }
 

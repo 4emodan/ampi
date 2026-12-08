@@ -129,8 +129,19 @@ struct State {
     next_timer: u64,
     /// The queue of each conversation's worker.
     queues: HashMap<ConvKey, mpsc::UnboundedSender<Job>>,
+    /// The task of the job that each worker runs now (shutdown aborts the ones that deliver).
+    jobs: HashMap<ConvKey, AbortHandle>,
     /// Set once the bridge shuts down: nothing new is queued.
     closed: bool,
+}
+
+/// The task of `_keep_typing`: it ends with its owner, whichever way that ends (a panic, an early return).
+struct Typing(JoinHandle<()>);
+
+impl Drop for Typing {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 /// What a command's synchronous part decided.
@@ -461,23 +472,28 @@ impl Bot {
                 }
                 st.running.insert(key, token.clone());
             }
-            // (its own task: a panic inside a job is only that job's failure)
+            // (its own task: a panic inside a job is only that job's failure, and shutdown can abort it)
             let me = Arc::clone(&self);
             let t = token.clone();
-            let done = tokio::spawn(async move { me.process(key, job, &t).await }).await;
-            lock(&self.state).running.remove(&key);
+            let task = tokio::spawn(async move { me.process(key, job, &t).await });
+            lock(&self.state).jobs.insert(key, task.abort_handle());
+            let done = task.await;
+            {
+                let mut st = lock(&self.state);
+                st.running.remove(&key);
+                st.jobs.remove(&key);
+            }
             match done {
-                Ok(Err(e)) => {
-                    log::error!(target: LOG, "[{}] message handler failed
-{e}", self.profile.name);
-                }
-                Err(e) => {
-                    log::error!(target: LOG, "[{}] message handler failed
-{e}", self.profile.name);
-                }
                 Ok(Ok(())) => {}
+                Err(e) if e.is_cancelled() => {} // (shutdown: Python cancels the task)
+                Ok(Err(e)) => self.handler_failed(&e),
+                Err(e) => self.handler_failed(&e),
             }
         }
+    }
+
+    fn handler_failed(&self, e: &dyn std::fmt::Display) {
+        log::error!(target: LOG, "[{}] message handler failed\n{e}", self.profile.name);
     }
 
     // --- commands (the synchronous part runs in `on_event`) ----------------------------------------------------
@@ -870,9 +886,16 @@ impl Bot {
     /// `ProfileBot.shutdown`: tells the owner (or the group) about each batch that waits, then cancels the runs and
     /// waits for every job and task. Called after the pollers have stopped, with the channel still open.
     pub async fn shutdown(&self) {
-        // (from here on no job starts: a message that waits behind a running one ends with it, like Python's)
-        lock(&self.state).closed = true;
-        let keys: Vec<ConvKey> = lock(&self.state).pending.keys().copied().collect();
+        // From here on no job starts: a message that waits behind a running one ends with it, like Python's. No timer
+        // fires either, so that every batch that waits still gets its restart message (each send can take a while).
+        let keys: Vec<ConvKey> = {
+            let mut st = lock(&self.state);
+            st.closed = true;
+            for (_, (_, handle)) in st.timers.drain() {
+                handle.abort();
+            }
+            st.pending.keys().copied().collect()
+        };
         for key in keys {
             if self.drop_waiting(&key) > 0 {
                 // (a failure, or no answer in time, changes nothing: the bridge is going down)
@@ -884,8 +907,12 @@ impl Bot {
             for token in st.running.values() {
                 token.cancel();
             }
-            for (_, (_, handle)) in st.timers.drain() {
-                handle.abort();
+            // Python cancels the whole task: a run that was stopped says "Stopped." (its entry is still there), but a
+            // job that already delivers its reply or its files ends here.
+            for (key, job) in &st.jobs {
+                if !st.running.contains_key(key) {
+                    job.abort();
+                }
             }
             std::mem::take(&mut st.queues)
         };
@@ -916,7 +943,10 @@ impl Bot {
         }
         // (until attachments are ported: a file that came with words is not seen either, and the owner is told once)
         if msgs.iter().any(|m| !m.attachments.is_empty()) {
-            self.say(&key, ATTACHMENTS_STUB).await?;
+            let told = self.say(&key, ATTACHMENTS_STUB).await;
+            if bodies.is_empty() {
+                told?; // (with words to run, a failed notice does not stop them)
+            }
         }
         if bodies.is_empty() {
             return Ok(());
@@ -1022,10 +1052,13 @@ impl Bot {
                 token,
             )
             .await;
-        typing.abort();
-        lock(&self.state).running.remove(&key); // (Python: right after `run_turn`; delivery is no longer a run)
+        drop(typing);
+        // (Python's `finally` runs after the handlers of a stopped or failed run: they still count as running)
         let result = match outcome {
-            Ok(Ran::Done(r)) => r,
+            Ok(Ran::Done(r)) => {
+                lock(&self.state).running.remove(&key); // delivery is no longer a run
+                r
+            }
             Ok(Ran::Cancelled) => {
                 self.record(
                     &conv,
@@ -1041,10 +1074,12 @@ impl Bot {
                 self.react_all(key, &status_ids, "").await;
                 chatlog::append(&log_dir, "Assistant", "(stopped by /cancel)", None);
                 let _ = self.say(&key, "⏹ Stopped.").await;
+                lock(&self.state).running.remove(&key);
                 return Ok(());
             }
             Err(e) => {
                 self.react_all(key, &status_ids, reactions::FAILED).await;
+                lock(&self.state).running.remove(&key);
                 return Err(e);
             }
         };
@@ -1244,14 +1279,14 @@ impl Bot {
     }
 
     /// `_keep_typing`: a "typing" signal every 4.5 s, until aborted.
-    fn keep_typing(&self, key: ConvKey) -> JoinHandle<()> {
+    fn keep_typing(&self, key: ConvKey) -> Typing {
         let channel = Arc::clone(&self.channel);
-        tokio::spawn(async move {
+        Typing(tokio::spawn(async move {
             loop {
                 let _ = channel.typing(&key).await;
                 tokio::time::sleep(TYPING_EVERY).await;
             }
-        })
+        }))
     }
 
     // --- reactions -----------------------------------------------------------------------------------------
