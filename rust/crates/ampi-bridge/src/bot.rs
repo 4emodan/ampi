@@ -18,7 +18,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
 use channel::{
@@ -43,6 +43,8 @@ use crate::reactions;
 use crate::registry::Tag;
 use crate::runner::{CancelToken, RunError, RunResult, Runner, Turn};
 use crate::store::{Conversation, RunRecord, Store};
+
+mod attach;
 
 const LOG: &str = "assistant_bridge.bot";
 
@@ -114,6 +116,8 @@ struct Pending {
 /// One job of a conversation's worker.
 struct Job {
     msgs: Vec<Message>,
+    /// The ids of the messages that came while the chat was protected (`msg["_protected"]`).
+    protected: Vec<MessageId>,
     group: Option<Group>,
     title: String,
 }
@@ -154,6 +158,13 @@ enum Cmd {
     Cancel(Vec<String>, Option<CancelToken>),
 }
 
+/// What `main.py` sets on a `ProfileBot` after it is made (`tg_socket`, and the parts of the tools socket).
+#[derive(Default)]
+pub struct Extras {
+    /// `tg_socket`: tg-reader's socket, for voice transcripts (`config.tools.tg_reader_socket or None`).
+    pub tg_socket: Option<PathBuf>,
+}
+
 /// The bot of one profile.
 pub struct Bot {
     me: Weak<Bot>,
@@ -163,6 +174,7 @@ pub struct Bot {
     runner: Arc<Runner>,
     permissions: Option<Arc<PermissionBroker>>,
     system_prompt: String,
+    extras: OnceLock<Extras>,
     state: Mutex<State>,
     tasks: Mutex<JoinSet<()>>,
     workers: Mutex<Vec<JoinHandle<()>>>,
@@ -187,10 +199,23 @@ impl Bot {
             runner,
             permissions,
             system_prompt,
+            extras: OnceLock::new(),
             state: Mutex::new(State::default()),
             tasks: Mutex::new(JoinSet::new()),
             workers: Mutex::new(Vec::new()),
         })
+    }
+
+    /// What `main` sets after the bot is made; once.
+    pub fn wire(&self, extras: Extras) {
+        let _ = self.extras.set(extras);
+    }
+
+    fn extras(&self) -> &Extras {
+        static NONE: OnceLock<Extras> = OnceLock::new();
+        self.extras
+            .get()
+            .unwrap_or_else(|| NONE.get_or_init(Extras::default))
     }
 
     /// The profile's name.
@@ -332,6 +357,7 @@ impl Bot {
                 key,
                 Job {
                     msgs: vec![msg],
+                    protected: Vec::new(),
                     group: None,
                     title: String::new(),
                 },
@@ -355,7 +381,7 @@ impl Bot {
 
     /// `_for_ampi`: what came unprotected, what is tagged, and what plainly goes with a tag (the rest of its album and
     /// posts forwarded together with it). Not the owner's other words.
-    fn for_ampi(batch: &[Pending]) -> Vec<Message> {
+    fn for_ampi(batch: &[Pending]) -> Vec<Pending> {
         let tags: Vec<&Pending> = batch.iter().filter(|p| p.protected && p.tagged).collect();
         let albums: Vec<&str> = tags
             .iter()
@@ -373,7 +399,7 @@ impl Bot {
                                 .as_deref()
                                 .is_some_and(|k| albums.contains(&k))))
             })
-            .map(|p| p.msg.clone())
+            .cloned()
             .collect()
     }
 
@@ -419,9 +445,19 @@ impl Bot {
             }
             st.pending.remove(&key).unwrap_or_default()
         };
-        let msgs = Self::for_ampi(&batch);
-        if !msgs.is_empty() {
-            self.submit(key, Job { msgs, group, title });
+        let kept = Self::for_ampi(&batch);
+        if !kept.is_empty() {
+            let protected = kept.iter().filter(|p| p.protected).map(|p| p.msg.at.id).collect();
+            let msgs = kept.into_iter().map(|p| p.msg).collect();
+            self.submit(
+                key,
+                Job {
+                    msgs,
+                    protected,
+                    group,
+                    title,
+                },
+            );
         }
     }
 
@@ -932,22 +968,36 @@ impl Bot {
     #[allow(clippy::too_many_lines)]
     async fn process(&self, key: ConvKey, job: Job, token: &CancelToken) -> Res {
         let name = self.profile.name.as_str();
-        let Job { msgs, group, title } = job;
+        let Job {
+            msgs,
+            protected,
+            group,
+            title,
+        } = job;
 
-        let mut bodies: Vec<(&Message, String)> = Vec::new();
-        for m in &msgs {
-            let body = self.build_prompt(m, false)?;
-            if !body.is_empty() {
-                bodies.push((m, body));
+        // Running from the first moment (attachments may take a while): /reset, /new and /social wait for it.
+        let built = tokio::select! {
+            r = self.build_bodies(&key, &msgs, &protected, group.is_none()) => Some(r),
+            () = token.cancelled() => None,
+        };
+        let indexed = match built {
+            None => {
+                let _ = self.say(&key, "⏹ Stopped.").await;
+                return Ok(());
             }
-        }
-        // (until attachments are ported: a file that came with words is not seen either, and the owner is told once)
-        if msgs.iter().any(|m| !m.attachments.is_empty()) {
-            let told = self.say(&key, ATTACHMENTS_STUB).await;
-            if bodies.is_empty() {
-                told?; // (with words to run, a failed notice does not stop them)
+            Some(Ok(Some(b))) => b,
+            Some(Ok(None)) => {
+                self.say(
+                    &key,
+                    "This conversation changed while I was reading your message; please send it again.",
+                )
+                .await?;
+                return Ok(());
             }
-        }
+            Some(Err(e)) => return Err(e),
+        };
+        let bodies: Vec<(&Message, String)> =
+            indexed.into_iter().map(|(i, b)| (&msgs[i], b)).collect();
         if bodies.is_empty() {
             return Ok(());
         }
@@ -1373,8 +1423,8 @@ impl Bot {
         }
     }
 
-    /// `_build_prompt` for a text message (attachments are not saved yet: 2d).
-    fn build_prompt(&self, msg: &Message, social: bool) -> Res<String> {
+    /// `_build_prompt`.
+    async fn build_prompt(&self, msg: &Message, social: bool, protected: bool) -> Res<String> {
         let text = strs::strip(&msg.text);
         if !social && self.withheld_forward(msg.forward.as_ref(), &msg.text) {
             return Ok("[A message of Ampi's own chat was forwarded here. It may carry Instagram/Threads text, so it isn't shown outside social mode.]".to_owned());
@@ -1414,8 +1464,21 @@ impl Bot {
             parts.push(format!("[Links in the message:]\n{}", list.join("\n")));
         }
         parts.extend(msg.notes.iter().cloned());
-        if !msg.attachments.is_empty() {
-            log::warn!(target: LOG, "[{}] {} attachment(s) not saved: attachments are not ported yet", self.profile.name, msg.attachments.len());
+        let mut saved = self.save_attachments(&msg.attachments).await?;
+        if !social
+            && let Some(reply) = &msg.reply
+            && protected
+            && !self.withheld_forward(reply.forward.as_ref(), &reply.text)
+            && !reply.from_own_bot
+        {
+            // (its own files are in the workspace already; this one was not fetched when it came: it wasn't for Ampi then)
+            saved.extend(self.save_attachments(&reply.attachments).await?);
+        }
+        if !saved.is_empty() {
+            parts.push(format!(
+                "[Attachments saved in your working directory:]\n{}",
+                saved.join("\n")
+            ));
         }
         if forwarded.is_some() && parts.len() == 1 {
             return Ok(String::new()); // a forward with nothing we can read (e.g. a sticker)
@@ -1530,8 +1593,6 @@ enum Ran {
 }
 
 const BUSY: &str = "A task is still running here. Use /cancel first.";
-const ATTACHMENTS_STUB: &str =
-    "Attachments are not ported yet in this build: the file was not saved.";
 const SOCIAL_STUB: &str = "Social mode is not ported yet in this build. /reset leaves social mode.";
 
 impl Inbox for Bot {

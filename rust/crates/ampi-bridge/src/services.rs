@@ -200,7 +200,7 @@ async fn read_reply(stream: &mut UnixStream) -> io::Result<Option<Vec<u8>>> {
 }
 
 /// `json.loads(data)`; `None` is a `ValueError` (or what is taken for one, see the module text).
-fn parse_reply(data: &[u8]) -> Option<Value> {
+pub(crate) fn parse_reply(data: &[u8]) -> Option<Value> {
     let text = decode_json_bytes(data).ok()?;
     let (mapped, had_surrogate) = to_mapped(&text);
     let mut value = pyjson::loads(&mapped).ok()?;

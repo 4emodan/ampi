@@ -38,7 +38,6 @@ const LOG: &str = "assistant_bridge";
 /// What the Rust bridge does not do yet. A build with the `switchable` feature refuses to run while this is not empty,
 /// so that a half binary cannot be installed by mistake (design 3).
 pub const MISSING_PARTS: &[&str] = &[
-    "attachments (2d)",
     "the commands /persona, /topic, /info, /dashboard, /watchers, /watcher and /social (2d, 2e)",
     "topics' roles and limits, /info and the dashboard link (the tools socket, 2d)",
     "the approvals relay, the ap:, pi: and wt: buttons (2d)",

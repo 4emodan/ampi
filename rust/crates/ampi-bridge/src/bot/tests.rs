@@ -722,9 +722,9 @@ fn the_default_title_is_in_the_given_zone() {
     assert_eq!(default_title_at(at, &zone), "Chat 15 Nov 00:13");
 }
 
-/// N1: a file that came with words is not seen: the owner is told once, and the words still run.
+/// A captioned photo is saved under `inbox/<date>/<time>_<name>` and the prompt lists it after the caption.
 #[tokio::test]
-async fn a_captioned_file_is_announced_as_not_seen_and_the_caption_runs() {
+async fn a_captioned_file_is_saved_and_listed_after_the_caption() {
     let r = rig(
         &format!("cat > \"$PWD/prompt.txt\"; {OK_REPLY}"),
         false,
@@ -742,15 +742,35 @@ async fn a_captioned_file_is_announced_as_not_seen_and_the_caption_runs() {
     }];
     r.bot.on_event(Inbound::Message(Box::new(m))).await;
     assert_eq!(
-        texts(&r, &owner(), 2, 10).await,
-        vec![ATTACHMENTS_STUB.to_owned(), "hello **there**".to_owned()]
+        texts(&r, &owner(), 1, 10).await,
+        vec!["hello **there**".to_owned()]
     );
-    let prompt =
-        std::fs::read_to_string(r.dir.join("workspace").join("prompt.txt")).unwrap_or_default();
-    assert_eq!(prompt, "what is this?");
+    let ws = r.dir.join("workspace");
+    let prompt = std::fs::read_to_string(ws.join("prompt.txt")).unwrap_or_default();
+    let (head, rest) = prompt.split_once("\n\n").unwrap_or_default();
+    assert_eq!(head, "what is this?");
+    let line = rest
+        .strip_prefix("[Attachments saved in your working directory:]\n- ")
+        .and_then(|l| l.strip_suffix("_photo_x.jpg (image)"))
+        .unwrap_or_default();
+    assert!(line.starts_with("inbox/20"), "{prompt}");
+    let saved = ws.join(format!("{line}_photo_x.jpg"));
+    assert_eq!(std::fs::read(saved).unwrap_or_default(), b"fake file");
     r.bot.shutdown().await;
 }
 
+#[test]
+fn file_names_are_made_safe_as_python_does() {
+    use super::attach::safe_name;
+    assert_eq!(safe_name("a b/../c d.txt"), "c_d.txt");
+    assert_eq!(safe_name("..."), "file");
+    assert_eq!(safe_name(""), "file");
+    assert_eq!(safe_name("dir/"), "dir");
+    assert_eq!(safe_name("__x__"), "x");
+    assert_eq!(safe_name("отчёт 1.pdf"), "отчёт_1.pdf");
+    assert_eq!(safe_name(&"a".repeat(150)).len(), 100);
+    assert_eq!(safe_name("x-y.tar.gz"), "x-y.tar.gz");
+}
 /// N2: "Dropped" is said first, then the run is stopped, so "Stopped." comes after it (`bot.py:1063-1068`).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cancel_says_dropped_before_stopped() {
