@@ -1016,14 +1016,11 @@ impl Bot {
 
     /// `social_setup(allowed_tools)`: the MCP server is the Python one (design S7, option B), run by the interpreter
     /// the deployment names (`AMPI_PYTHON`), as `sys.executable` is for Python.
-    fn social_setup(&self) -> crate::claude_setup::SocialSetup {
+    fn social_setup(&self) -> Option<crate::claude_setup::SocialSetup> {
         let extras = self.extras();
-        let python = extras.python.as_deref().map_or_else(
-            || "/usr/bin/python3".to_owned(),
-            |p| p.to_string_lossy().into_owned(),
-        );
+        let python = extras.python.as_deref()?.to_string_lossy().into_owned();
         let watchers = extras.watchers_socket.as_deref();
-        crate::claude_setup::social_setup(
+        Some(crate::claude_setup::social_setup(
             &self.profile.allowed_tools,
             &python,
             &["-I", "-m", "assistant_bridge.social_mcp"],
@@ -1031,7 +1028,7 @@ impl Bot {
                 "AMPI_WATCHERS_SOCKET" => watchers.map(|p| p.to_string_lossy().into_owned()),
                 other => std::env::var(other).ok(),
             },
-        )
+        ))
     }
 
     // --- shutdown --------------------------------------------------------------------------------------------
@@ -1134,6 +1131,10 @@ impl Bot {
         let social = group.is_none() && conv.social;
         if social && self.social_commands().is_empty() {
             self.say(&key, SOCIAL_NO_TOOLS).await?;
+            return Ok(());
+        }
+        if social && self.extras().python.is_none() {
+            self.say(&key, SOCIAL_NO_PYTHON).await?;
             return Ok(());
         }
         let words = prompt.clone();
@@ -1385,7 +1386,9 @@ impl Bot {
             // No built-in tools at all (nothing to read other chats or reach the web with), none of the profile's rules
             // or extra arguments, no user/project settings, no permission tool: only the two commands, as MCP tools
             // without a shell (see social_mcp.py).
-            let setup = self.social_setup();
+            let setup = self
+                .social_setup()
+                .ok_or_else(|| BotError(SOCIAL_NO_PYTHON.to_owned()))?;
             allowed = setup.allowed;
             extra_args = setup.extra_args;
             extra_env = setup.env.into_iter().collect();
@@ -1808,6 +1811,9 @@ const SOCIAL_PROMPT: &str = concat!(
 
 /// What `/social` answers when it is on.
 const SOCIAL_ON: &str = "Social mode is on for this conversation: I can read Instagram and Threads here (feeds, profiles, posts, comments), but no web pages, and whatever I ask to do from here comes to you as a ⚠ request. It stays on until /new (or /reset).";
+
+/// What a social run says when the bridge was started without the interpreter of the social tools (`AMPI_PYTHON`).
+const SOCIAL_NO_PYTHON: &str = "Social mode is not available in this build: the bridge has no interpreter for the social tools (AMPI_PYTHON is not set). Nothing was run; /reset leaves social mode.";
 
 /// What a social run has no tools to say.
 const SOCIAL_NO_TOOLS: &str = "Social mode has no tools here: allowed_tools in config.toml needs the rule \"Bash(instagram:*)\" and/or \"Bash(threads:*)\", written exactly like that. Nothing was run; /reset leaves social mode.";

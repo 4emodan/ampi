@@ -10,6 +10,7 @@ import json
 import os
 import re
 import sqlite3
+import sys
 import time
 import uuid
 from pathlib import Path
@@ -113,6 +114,8 @@ def bridge_env(ct: ContractEnv, script: bool = False, **extra: str | None) -> di
     env: dict[str, str | None] = {
         TOKEN_ENV: TOKEN, "ANTHROPIC_API_KEY": FAKE_API_KEY, "ANTHROPIC_AUTH_TOKEN": FAKE_AUTH_TOKEN,
         "AMPI_TOOLS_SOCKET": str(tools_socket_path(ct)),
+        # what runs the social MCP server in the Rust bridge (a deployment input; the Python bridge uses sys.executable)
+        "AMPI_PYTHON": sys.executable,
     }
     if script:
         env["FAKE_CLAUDE_SCRIPT"] = str(script_path(ct))

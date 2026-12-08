@@ -4,7 +4,18 @@ use super::*;
 
 const ARGV: &str = "printf '%s\\n' \"$@\" > \"$PWD/argv.txt\"; cat > /dev/null; ";
 
+const PYTHON: &str = "/opt/venv/bin/python";
+
 fn social_rig(script: &str, tools: &[&str]) -> Rig {
+    let r = social_rig_without_python(script, tools);
+    r.bot.wire(Extras {
+        python: Some(PYTHON.into()),
+        ..Extras::default()
+    });
+    r
+}
+
+fn social_rig_without_python(script: &str, tools: &[&str]) -> Rig {
     let tools: Vec<String> = tools.iter().map(|t| (*t).to_owned()).collect();
     rig_with(script, true, 0.0, move |p| p.allowed_tools = tools, |f| f)
 }
@@ -72,6 +83,8 @@ mcp__social__instagram,mcp__social__threads
         ),
         "{argv}"
     );
+    // the server runs with exactly the interpreter the deployment named, nothing searched for
+    assert!(argv.contains(&format!("\"command\": \"{PYTHON}\"")), "{argv}");
     // nothing of it is in the chat logs, and what was sent is known as social
     let log = std::fs::read_dir(r.dir.join("workspace").join("chats"))
         .map(|d| d.count())
@@ -98,6 +111,18 @@ async fn social_mode_without_a_tool_rule_runs_nothing_and_says_why() {
     say(&r, OWNER, 0, 2, "show my feed").await;
     let got = texts(&r, &owner(), 2, 10).await;
     assert_eq!(got[1], SOCIAL_NO_TOOLS);
+    assert_eq!(argv(&r), "");
+    r.bot.shutdown().await;
+}
+
+#[tokio::test]
+async fn without_an_interpreter_a_social_run_says_so_and_runs_nothing() {
+    let script = format!("{ARGV}{OK_REPLY}");
+    let r = social_rig_without_python(&script, &["Bash(instagram:*)"]);
+    say(&r, OWNER, 0, 1, "/social").await;
+    say(&r, OWNER, 0, 2, "show my feed").await;
+    let got = texts(&r, &owner(), 2, 10).await;
+    assert_eq!(got[1], SOCIAL_NO_PYTHON);
     assert_eq!(argv(&r), "");
     r.bot.shutdown().await;
 }

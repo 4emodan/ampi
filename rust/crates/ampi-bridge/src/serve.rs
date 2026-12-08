@@ -153,6 +153,13 @@ async fn serve(config: Config, env: &LoadEnv) -> Result<(), String> {
         .collect();
     let (poller_stop_handle, poller_stop) = cancel_pair();
     let python = social_python(env);
+    if python.is_none() {
+        let why = "AMPI_PYTHON is not set to an existing absolute path: the social tools have no interpreter (set Environment=AMPI_PYTHON=/home/assistant/app/.venv/bin/python in rust.conf)";
+        if cfg!(feature = "switchable") {
+            return Err(format!("ampi-bridge: this build cannot replace the Python bridge: {why}"));
+        }
+        log::warn!(target: LOG, "{why}; social mode will answer that it cannot run");
+    }
     let mut parts: Vec<Profiled> = Vec::new();
     // `own_bots = sorted({...})`
     let mut own_bots = own_bot_ids.clone();
@@ -331,24 +338,16 @@ async fn serve(config: Config, env: &LoadEnv) -> Result<(), String> {
     Ok(())
 }
 
-/// What runs the social MCP server, which stays Python (design S7 option B): `AMPI_PYTHON` (a deployment input, not a
-/// config key), else the first `python3` or `python` on `PATH`. The path is absolute: Claude Code starts the server from
-/// its own working directory.
+/// What runs the social MCP server, which stays Python (design S7 option B): `AMPI_PYTHON`, a deployment input (not a
+/// config key), which must be an absolute path to a file that exists. There is no search of `PATH` and no default: the
+/// unit's `PATH` starts with a directory that runs can write to, so a planted `python3` would become the server. Python
+/// uses `sys.executable`, the root-owned venv.
 fn social_python(env: &LoadEnv) -> Option<PathBuf> {
-    let given = env
-        .vars
+    env.vars
         .get("AMPI_PYTHON")
         .filter(|p| p.starts_with('/'))
-        .map(PathBuf::from);
-    given.or_else(|| {
-        let path = env.vars.get("PATH")?;
-        ["python3", "python"].iter().find_map(|name| {
-            path.split(':')
-                .filter(|dir| dir.starts_with('/'))
-                .map(|dir| Path::new(dir).join(name))
-                .find(|candidate| candidate.is_file())
-        })
-    })
+        .map(PathBuf::from)
+        .filter(|p| p.is_file())
 }
 
 /// `main.protected_chats`: chats the assistant reads itself, where a message from the owner's account would count as
