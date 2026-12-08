@@ -15,3 +15,4 @@ device/out/
 hands/out/
 .worktrees/
 rust/dist/ampi-dash
+rust/target/
