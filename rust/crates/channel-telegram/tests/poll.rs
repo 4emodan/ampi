@@ -296,3 +296,42 @@ async fn get_me_failing_is_the_error_of_run() {
         "getMe retries as any call does"
     );
 }
+
+/// A handler that never finishes (a long `/cancel` wait, a slow send) must not keep the poller alive past a stop, and
+/// the updates after it in the same batch are neither handled nor acknowledged (Python cancels the poller task).
+struct Stuck {
+    seen: Mutex<usize>,
+    stop: CancelHandle,
+}
+
+impl Inbox for Stuck {
+    fn on_event<'a>(&'a self, _ev: Inbound) -> Fut<'a, ()> {
+        Box::pin(async move {
+            *self.seen.lock().unwrap() += 1;
+            self.stop.cancel();
+            std::future::pending::<()>().await;
+        })
+    }
+
+    fn commands(&self) -> Vec<BotCommand> {
+        vec![]
+    }
+}
+
+#[tokio::test]
+async fn a_stop_ends_the_poller_in_the_middle_of_a_batch() {
+    let (http, _clock, offsets, ch) = rig();
+    start(&http);
+    http.ok(json!([msg(10, "a"), msg(11, "b"), msg(12, "c")]));
+    let (stop, cancel) = cancel_pair();
+    let inbox = Arc::new(Stuck {
+        seen: Mutex::new(0),
+        stop,
+    });
+    tokio::time::timeout(Duration::from_secs(5), ch.run(inbox.clone(), cancel))
+        .await
+        .expect("the poller ends at the stop")
+        .unwrap();
+    assert_eq!(*inbox.seen.lock().unwrap(), 1, "the later updates are not handled");
+    assert_eq!(offsets.get(), Some(11), "the handled one was saved first, the others not");
+}

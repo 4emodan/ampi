@@ -141,16 +141,24 @@ impl TelegramChannel {
     /// Python's `update["update_id"]` and `store.set_offset` raise when they fail, which ends the poller and so the
     /// bridge (`main.py:253-257`); so do these, as an error from `run`: carrying on without advancing would ask
     /// Telegram for the same updates again at once.
+    ///
+    /// A stop ends the batch at once: the event being handled is dropped (its offset is already saved, as when
+    /// Python's poller task is cancelled in the middle of a handler) and the rest of the batch is neither handled
+    /// nor acknowledged.
     async fn deliver(
         &self,
         updates: &Py,
         inbox: &Arc<dyn Inbox>,
+        stop: &Cancel,
         mut offset: Option<i64>,
     ) -> Result<Option<i64>, ChannelError> {
         let Py::List(list) = updates else {
             return Ok(offset);
         };
         for update in list {
+            if stop.is_cancelled() {
+                return Ok(offset);
+            }
             let Some(id) = update_id(update) else {
                 return Err(ChannelError::new(
                     ErrorKind::Other,
@@ -168,7 +176,10 @@ impl TelegramChannel {
                 )
             })?;
             for ev in decode_update(&self.ctx(), update) {
-                inbox.on_event(ev).await;
+                tokio::select! {
+                    () = inbox.on_event(ev) => {}
+                    () = stop.cancelled() => return Ok(offset),
+                }
             }
         }
         Ok(offset)
@@ -210,7 +221,7 @@ impl TelegramChannel {
                         () = stop.cancelled() => return Ok(()),
                     }
                 }
-                Ok(updates) => offset = self.deliver(&updates, &inbox, offset).await?,
+                Ok(updates) => offset = self.deliver(&updates, &inbox, &stop, offset).await?,
             }
         }
     }
