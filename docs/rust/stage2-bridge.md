@@ -1663,3 +1663,28 @@ Questions; **none blocks 2b**:
 - The watcher engines, their `watchers.sock` control socket (the bridge exports its path to every run already) and the migration of old watchers; then `/watchers`, `/watcher` and the `wt:` buttons (`Bot::on_press` answers "Not ported yet in this build." now), and `cmd_cancel`'s extra: from the main chat `/cancel` also stops a running watcher (`bot.py:1055`).
 - The two hooks above (6, 7), and the topic delivery of watchers (`/topic watcher NAME` only asks `topic.deliver` today; the engine must honour it).
 - Empty `MISSING_PARTS` and, with it, remove the test that it is not empty (`a_switchable_build_refuses_while_parts_are_missing` needs its own list then).
+
+## 23. S20: the plan of 2e (8 December 2026; overrides earlier sections where it says so)
+
+Owner answers that set the scope: Q3' yes, so `migrate.py` and the
+20 s `migrate_later` task are cut; the old `[[profiles.watchers]]` blocks still parse and are ignored. Q4: no user
+regex exists today; `scripts/regex-preflight.py` is rerun before 2f.
+
+Order (tests first, Python is the oracle; one Rust worker at a time, because C: has room for one build folder):
+
+1. **2e-A1, vectors (Python only).** Groups E1-E3 of section 9 as vector files under `tests/vectors/`, generated
+   from the Python modules and asserted against them: every trigger kind's `poll` with scripted answers,
+   `_fresh`, `_every`, `_at` around both DST changes of Europe/Nicosia, Europe/Athens, Europe/Berlin,
+   America/New_York, Asia/Kolkata (no DST, half-hour offset) and Australia/Adelaide (half-hour offset with DST),
+   leap day and midnight; `_filter_lines`; `describe_item`; the pipeline helpers (`_clip`, `untrusted`,
+   `_json_from_text`, `json_schema_for`, `_unlink`, `_defang`, the two system prompts); `_failure`,
+   `_kept_error`, `TRANSIENT`, `REFUSED`.
+2. **2e-A2, contract tests (Python only).** Groups E4-E5 as bridge contract tests: the engine paths (sync,
+   caps, retry delays, parked and resumed items, recover at start, `test`, `propose`, the builder, run and
+   status files, topic delivery), the control socket matrix by caller class, `/watchers`, `/watcher`, the `wt:`
+   buttons, `/cancel` stopping a watcher, the approvals hook (`watcher` in a decide answer) and the protect list
+   with the `telegram.new` peers. All pass against the Python bridge.
+3. **2e-B1 (Rust).** Triggers, pipeline helpers and failure classification as pure functions on the A1 vectors.
+4. **2e-B2 (Rust).** The engine, the pipeline runtime, the control socket, the Telegram UI and the hooks; empty
+   `MISSING_PARTS`. Gate: every bridge contract file passes against the Rust bridge.
+5. Two skeptic reviews, fixes, report.
