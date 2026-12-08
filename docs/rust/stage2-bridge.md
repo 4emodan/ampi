@@ -1546,3 +1546,44 @@ Questions; **none blocks 2b**:
   on one designated channel (the primary), not on any channel the owner has. Recommend yes.
 - **Q-C8 device-quiet.** The hold after Ampi acts on its phone covers every channel whose owner account is signed
   in on that phone. Recommend yes; today's code covers Telegram only (`bot.py:262-303`).
+
+## 20. S17: what 2c built and decided (8 December 2026; overrides earlier sections where it says so)
+
+**Build (amends S15 and 13.2).** The glibc spike was built in WSL 20.04 for `x86_64-unknown-linux-gnu`. It contains rusqlite bundled, ring, rustls with the system roots, and tokio with a child process. It runs and prints `ok`.
+- **`NEEDED` entries:** libc, libm, libpthread and libdl (glibc), **and libgcc_s.so.1**. Rust's std links the GCC runtime on glibc. libgcc_s is in `libgcc-s1`, which Ubuntu marks as required, so the release script's check allows exactly these five.
+- **Highest symbol version:** `GLIBC_2.29`. The server has 2.39.
+- **Owner's step:** running the spike on the server. The binary and its notes are outside the repo, in `reports/glibc-spike/`.
+
+**unix-rpc Server (overrides 5 and S4 where they differ; Shared-crates `docs/unix-rpc.md` §3, draft 4).**
+- **Where:** built in Shared-crates, not in Ampi. Option A of section 5 is dropped, because Shared main was free.
+- **Async only** (tokio). Vigla agreed it needs no blocking Server.
+- **Disconnect modes:** `serve(mode, handler, stop)` takes a required `DisconnectMode { AnyByte, EofOnly, Ignore }`. In `Ignore` mode, `gone()` never resolves; Vigla asked for that mode.
+- **Raw lines:** `raw_requests()` hands the handler every complete line unparsed (`Request.raw`, `terminated`), and `Reply::Raw` writes bytes exactly as given. The reason is that serde_json refuses lines Python's `json.loads` accepts (lone surrogate escapes, NaN, a BOM, surrogatepass bytes) and cannot write `json.dumps` bytes. The bridge parses and writes with `pyjson`.
+- **Stop:** `stop_grace` bounds how long a stop waits.
+- **Stale socket:** `bind` replaces only a stale socket. The bridge first removes any file at the path, as Python's `os.unlink` does.
+- **Branch:** `unix-rpc-server`, rebased onto main cd2c58e as 9b45501. Merging it onto main and tagging the pin are the owner's steps.
+
+**permission-mcp.**
+- In Rust, std only, as 11.1.
+- It passes the D1 contract tests (`test_mcp_permission.py`, 167) against both Python and Rust.
+- The bridge writes the binary's absolute path as the MCP `command`, with `args = []`. The path is the sibling of the running bridge binary (`current_exe()`), so it is the same in the install directory (S8) and in a cargo target directory.
+- Proposal, not built: an `AMPI_PERMISSION_WAIT` override of the 1800 s wait, for tests. It would land in Python first.
+
+**ampi-bridge so far.**
+- Config, the store and the watch DB (two connections), and `--check`; dumpable is set first.
+- The claude runner (S2). Its pipes stay open and drained until the child is reaped. Every end of a run goes through one stop, then `on_exit`.
+- The run registry: `Control` without its socket.
+- The tools hooks of `main.py:214-237`.
+- One Unix-socket client, with CPython's mapping from errno to exception names.
+- The permission broker on the Server (`EofOnly`), and `choice_id` for `pm:`.
+- Shutdown order for 2v: pollers, then runs (cancel and await), then the broker's stop, then channels and store (section 12).
+- Without `--check` the binary refuses to run ("not ported yet").
+
+**Deliberate deviations recorded in the code.** Each is pinned by a test or vector where it can be.
+- **Integers beyond 64 bits** in `max_concurrent_runs` and `run_timeout_seconds` saturate. The runner caps the timeout at 100 years and the semaphore at its maximum. Python accepts any int; Rust would panic.
+- **Environment order:** the child's environment reaches it in sorted order (section 12).
+- **Lone surrogates:** one cannot be in a Rust prompt. `claude_run_turn` keeps the one Python-only vector.
+- **UTF-16/32 JSON** is refused where Python decodes it. No peer sends it.
+- **Large replies:** a Unix-socket reply over 64 MiB is "a broken reply". Python reads without a bound.
+- **Logs:** timestamps are UTC, and a Python crash prints its last line, not the traceback.
+- **`--check` network errors:** the tail of the text differs. Only the prefix is pinned, as decided in S10.
