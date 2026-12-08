@@ -779,6 +779,11 @@ impl Bot {
         let data = press.choice.0.as_str();
         for prefix in ["pi:", "wt:", "ap:"] {
             if data.starts_with(prefix) {
+                if press.on.is_none() && prefix != "ap:" {
+                    // (a press without a message: only stop the spinner, as Python does)
+                    let _ = self.channel.answer_press(&press.id, None).await;
+                    return Ok(());
+                }
                 // the components that own these buttons are not ported yet (2d, 2e)
                 let _ = self
                     .channel
