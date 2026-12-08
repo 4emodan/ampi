@@ -11,6 +11,8 @@ pub mod error;
 pub mod hardening;
 pub mod logging;
 pub mod pathlib;
+pub mod permissions;
+pub mod services;
 pub mod store;
 pub mod urlcheck;
 pub mod watchdb;

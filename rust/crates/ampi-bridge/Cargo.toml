@@ -22,6 +22,7 @@ channel = { path = "../channel" }
 channel-telegram = { path = "../channel-telegram" }
 jiff = { version = "0.2", default-features = false, features = ["std"] }
 log = "0.4"
+permission-mcp = { path = "../permission-mcp" }
 pyjson = { path = "../pyjson" }
 pytext = { path = "../pytext" }
 pytoml = { path = "../pytoml" }
@@ -30,10 +31,14 @@ pytoml = { path = "../pytoml" }
 rusqlite = { version = "0.37", features = ["bundled"] }
 rustix = { version = "1.1", default-features = false, features = ["process", "rand", "std"] }
 sha2 = "0.11"
-tokio = { version = "1", default-features = false, features = ["rt", "time", "net"] }
+# preserve_order: replies keep the order their keys were written in, as Python dicts do. float_roundtrip: the
+# request is parsed to the same float Python makes (the default parser can be one ulp off).
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+tokio = { version = "1", default-features = false, features = ["macros", "net", "rt", "sync", "time"] }
+unix-rpc = { git = "ssh://git@shared-crates.invalid/shared-crates.git", rev = "4b9fbe2546e43916bea1a6934e92205196b87a9b", features = ["tokio"] }
 watch-spec = { path = "../watch-spec" }
 
 [dev-dependencies]
 base64 = "0.22"
 channel-telegram = { path = "../channel-telegram", features = ["testing"] }
-serde_json = "1"
+tokio = { version = "1", default-features = false, features = ["io-util", "macros", "net", "process", "rt", "rt-multi-thread", "sync", "test-util", "time"] }
