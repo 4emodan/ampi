@@ -569,7 +569,7 @@ impl Spawner for TokioSpawner {
             cmd.arg(program).args(rest);
             cmd
         };
-        let child = cmd
+        let mut child = cmd
             .current_dir(&spec.cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -579,10 +579,11 @@ impl Spawner for TokioSpawner {
         let pid = child
             .id()
             .ok_or_else(|| io::Error::other("the process ended before it had a pid"))?;
+        let pipes = start_pipes(&mut child);
         Ok(Box::new(TokioProcess {
             child,
             pid,
-            pipes: None,
+            pipes: Some(pipes),
         }))
     }
 }
@@ -624,13 +625,16 @@ fn check_program(program: &str, env: &Env, cwd: &std::path::Path) -> io::Result<
     Err(denied.unwrap_or_else(|| io::Error::from_raw_os_error(2)))
 }
 
-/// The three pipes of a running child, each served by a task of its own. They are started by the first
-/// [`TokioProcess::communicate`] and outlive its future: Python's `communicate` is cancelled by the timeout or the
-/// cancel, but the pipe *transports* stay open and the child keeps writing into them while it handles SIGTERM (what it
-/// writes is read and thrown away). The tasks end when the pipes reach end of file, or when the process is reaped or
-/// dropped.
+/// The three pipes of a running child. stdout and stderr are read from the moment of the spawn, each by a task of its
+/// own (Python's stream readers are attached by `create_subprocess_exec`); stdin is written by a task that the first
+/// [`TokioProcess::communicate`] starts. They outlive that future: Python's `communicate` is cancelled by the timeout or
+/// the cancel, but the pipe *transports* stay open and the child keeps writing into them while it handles SIGTERM (what
+/// it writes is read and thrown away). The tasks end when the pipes reach end of file, or when the process is reaped
+/// or dropped.
 struct Pipes {
-    stdin: tokio::task::JoinHandle<io::Result<()>>,
+    /// Not written yet (until `communicate`).
+    stdin: Option<tokio::process::ChildStdin>,
+    writer: Option<tokio::task::JoinHandle<io::Result<()>>>,
     stdout: tokio::task::JoinHandle<io::Result<Vec<u8>>>,
     stderr: tokio::task::JoinHandle<io::Result<Vec<u8>>>,
     /// Set when the `communicate` future was dropped before it was done.
@@ -639,7 +643,9 @@ struct Pipes {
 
 impl Pipes {
     fn abort(&self) {
-        self.stdin.abort();
+        if let Some(w) = &self.writer {
+            w.abort();
+        }
         self.stdout.abort();
         self.stderr.abort();
     }
@@ -678,28 +684,10 @@ fn ignorable(e: &io::Error) -> bool {
     )
 }
 
-fn start_pipes(child: &mut tokio::process::Child, input: Vec<u8>) -> Pipes {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let abandoned = Arc::new(AtomicBool::new(false));
+/// Starts the readers of stdout and stderr; keeps stdin for [`write_stdin`].
+fn start_pipes(child: &mut tokio::process::Child) -> Pipes {
+    use tokio::io::AsyncReadExt;
     let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
-    let flag = Arc::clone(&abandoned);
-    let stdin = tokio::spawn(async move {
-        let Some(mut stdin) = stdin else {
-            return Ok(());
-        };
-        if let Err(e) = stdin.write_all(&input).await
-            && !ignorable(&e)
-        {
-            return Err(e);
-        }
-        if flag.load(Ordering::SeqCst) {
-            // `communicate` was cancelled while it was still writing: Python never gets to `close()`, the pipe stays
-            // open (this task is aborted when the child is reaped).
-            std::future::pending::<()>().await;
-        }
-        drop(stdin);
-        Ok(())
-    });
     let stdout = tokio::spawn(async move {
         let mut buf = Vec::new();
         if let Some(mut p) = stdout {
@@ -716,10 +704,37 @@ fn start_pipes(child: &mut tokio::process::Child, input: Vec<u8>) -> Pipes {
     });
     Pipes {
         stdin,
+        writer: None,
         stdout,
         stderr,
-        abandoned,
+        abandoned: Arc::new(AtomicBool::new(false)),
     }
+}
+
+/// Writes the prompt and closes stdin (`_feed_stdin`).
+fn write_stdin(
+    stdin: Option<tokio::process::ChildStdin>,
+    input: Vec<u8>,
+    abandoned: Arc<AtomicBool>,
+) -> tokio::task::JoinHandle<io::Result<()>> {
+    use tokio::io::AsyncWriteExt;
+    tokio::spawn(async move {
+        let Some(mut stdin) = stdin else {
+            return Ok(());
+        };
+        if let Err(e) = stdin.write_all(&input).await
+            && !ignorable(&e)
+        {
+            return Err(e);
+        }
+        if abandoned.load(Ordering::SeqCst) {
+            // `communicate` was cancelled while it was still writing: Python never gets to `close()`, the pipe stays
+            // open (this task is aborted when the child is reaped).
+            std::future::pending::<()>().await;
+        }
+        drop(stdin);
+        Ok(())
+    })
 }
 
 fn joined<T>(r: Result<io::Result<T>, tokio::task::JoinError>) -> io::Result<T> {
@@ -734,14 +749,21 @@ impl Process for TokioProcess {
     fn communicate<'a>(&'a mut self, input: &'a [u8]) -> BoxFuture<'a, io::Result<Exit>> {
         Box::pin(async move {
             let Self { child, pipes, .. } = self;
-            if pipes.is_none() {
-                *pipes = Some(start_pipes(child, input.to_vec()));
-            }
             let Some(p) = pipes.as_mut() else {
                 return Err(io::Error::other("no pipes"));
             };
+            if p.writer.is_none() {
+                p.writer = Some(write_stdin(
+                    p.stdin.take(),
+                    input.to_vec(),
+                    Arc::clone(&p.abandoned),
+                ));
+            }
+            let Some(writer) = p.writer.as_mut() else {
+                return Err(io::Error::other("no writer"));
+            };
             let mut guard = AbandonGuard(Some(Arc::clone(&p.abandoned)));
-            let (w, o, e) = tokio::join!(&mut p.stdin, &mut p.stdout, &mut p.stderr);
+            let (w, o, e) = tokio::join!(writer, &mut p.stdout, &mut p.stderr);
             guard.0 = None;
             *pipes = None;
             joined(w)?;

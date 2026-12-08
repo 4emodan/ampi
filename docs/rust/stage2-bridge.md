@@ -665,6 +665,20 @@ Shutdown: SIGTERM (tokio `signal`) sets a token; pollers stop at the next iterat
 get `_stop`; the bridge waits for them (the contract test requires `process_gone(run["pid"])` before the
 bridge exits, and exit code 0), with `TimeoutStopSec=30` as the outer bound. SIGINT the same.
 
+**The shutdown order 2v must use (2c-fixc; the permission broker with a question open).** (1) Stop the pollers (cancel
+and await them: no new messages, no new runs). (2) Cancel the runs' tokens and **await every run**: each child gets
+`stop` (SIGTERM, 10 s, SIGKILL, reap; its pipes stay open meanwhile), then `on_exit`, then its `RunGuard` drops, which
+withdraws the run's open questions (chat-log line, edit of the message) and answers a caller that is still connected
+with "No answer from the owner (they didn't reply in time, or the task ended)...". (3) Complete the broker's stop future
+and **await `PermissionBroker::serve`**: it closes whatever is still open without a reply, writes the same withdrawal
+for it, and returns only when that clean-up is done (at most 5 s). (4) Only then close the channels (the Telegram HTTP
+client) and the store: the withdrawal edits the owner's message and appends to the chat log. What Python does: `close()`
+is never called; the pollers and the bots' tasks are cancelled in `serve`, and the broker's connection handlers are
+cancelled by `asyncio.run`'s teardown, after the `httpx` client is closed. A cancelled `_ask_owner` writes the
+`Approvals` chat-log line `... ⏹ Withdrawn (the task ended).` first (synchronous), then tries to edit the message,
+which races the closing client (so the edit may be lost); the MCP side sees end of stream, or the "No answer ..." reply
+when the run ended first. Rust makes the log line and the edit deterministic and keeps the rest.
+
 Sockets: permission socket and watchers socket bound under `RUNTIME_DIRECTORY` with umask 0o077 (mode 0700,
 pinned at `test_bridge_watchers.py:47`), removed at start if stale, removed at stop. Umask is set with
 `rustix::process::umask` inside a guard held only across `bind`, in a single-threaded moment at start (the

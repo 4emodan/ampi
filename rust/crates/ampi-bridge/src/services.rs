@@ -174,12 +174,12 @@ pub async fn ask(path: &Path, payload: &Value, timeout: Duration) -> Result<Dict
     drop(stream);
 
     // (`Value` has a `Drop`, so the dict is taken out of it, not moved)
-    match parse_reply(&data) {
-        Some(mut value) => match &mut value {
-            Value::Dict(reply) => Ok(std::mem::take(reply)),
-            _ => Err(broken()),
-        },
-        None => Err(broken()),
+    if let Some(mut value) = parse_reply(&data)
+        && let Value::Dict(reply) = &mut value
+    {
+        Ok(std::mem::take(reply))
+    } else {
+        Err(broken())
     }
 }
 

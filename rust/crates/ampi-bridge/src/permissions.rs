@@ -11,10 +11,13 @@
 //! * [`AskOwner`] is the one interface to implement (or use [`ChannelOwner`], which implements it over a
 //!   [`channel::Channel`] and a closure that appends to the chat log's `Approvals` entry). It sends the prompt with
 //!   the `pm:` buttons, edits it, answers the tap and records the outcome.
-//! * Taps whose choice id starts with `pm:` go to [`PermissionBroker::handle_press`] (Python's `handle_callback`).
+//! * Taps whose choice id starts with [`choice_id::PREFIX`] go to [`PermissionBroker::handle_press`] (Python's
+//!   `handle_callback`); an `Err` from it is what Python's handler raises, to be logged as `message handler failed`.
 //! * A run is registered with [`PermissionBroker::run`]; dropping the [`RunGuard`] ends it, and the owner's open
 //!   questions of that run are withdrawn.
 //! * [`PermissionBroker::bind`] then [`PermissionBroker::serve`] run the socket (Python's `start`).
+//! * **Shutdown order** (see [`PermissionBroker::serve`]): stop the pollers; cancel and await the runs (their guards
+//!   drop); complete the stop future and await `serve`; then close the channels and the store.
 //!
 //! # The socket
 //!

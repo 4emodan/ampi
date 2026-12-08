@@ -52,6 +52,8 @@ struct FakeOwner {
     refuse_threads: bool,
     /// Every send fails.
     refuse_all: bool,
+    /// Milliseconds an edit of a message takes (a slow network).
+    edit_delay_ms: AtomicU64,
 }
 
 impl FakeOwner {
@@ -61,6 +63,7 @@ impl FakeOwner {
             next: AtomicU64::new(500),
             refuse_threads: false,
             refuse_all: false,
+            edit_delay_ms: AtomicU64::new(0),
         })
     }
     fn with(refuse_threads: bool, refuse_all: bool) -> Arc<Self> {
@@ -69,6 +72,7 @@ impl FakeOwner {
             next: AtomicU64::new(500),
             refuse_threads,
             refuse_all,
+            edit_delay_ms: AtomicU64::new(0),
         })
     }
     fn shown(&self) -> Vec<Shown> {
@@ -76,6 +80,9 @@ impl FakeOwner {
     }
     fn edits(&self) -> Vec<(MessageRef, String)> {
         self.seen.lock().unwrap().edits.clone()
+    }
+    fn recorded(&self) -> Vec<String> {
+        self.seen.lock().unwrap().recorded.clone()
     }
     fn answers(&self) -> Vec<(String, Option<String>)> {
         self.seen.lock().unwrap().answers.clone()
@@ -126,6 +133,10 @@ impl AskOwner for FakeOwner {
     }
     fn edit<'a>(&'a self, at: &'a MessageRef, text: &'a str) -> Fut<'a, Result<(), ChannelError>> {
         Box::pin(async move {
+            let delay = self.edit_delay_ms.load(Ordering::SeqCst);
+            if delay > 0 {
+                tokio::time::sleep(Duration::from_millis(delay)).await;
+            }
             self.seen.lock().unwrap().edits.push((*at, text.to_owned()));
             Ok(())
         })
@@ -924,6 +935,8 @@ async fn what_the_owner_sees_of_a_file_tool() {
 /// A fake `ampi-pkg`: one scripted answer per request; `None` hangs up. Records what it was sent.
 struct FakePkg {
     requests: Arc<Mutex<Vec<Value>>>,
+    /// The request lines as received, byte for byte.
+    raw: Arc<Mutex<Vec<String>>>,
 }
 
 impl FakePkg {
@@ -933,6 +946,8 @@ impl FakePkg {
     ) -> FakePkg {
         let listener = UnixListener::bind(path).unwrap();
         let requests = Arc::new(Mutex::new(Vec::new()));
+        let raw = Arc::new(Mutex::new(Vec::new()));
+        let seen_raw = Arc::clone(&raw);
         let seen = Arc::clone(&requests);
         tokio::spawn(async move {
             loop {
@@ -943,6 +958,7 @@ impl FakePkg {
                 let mut line = String::new();
                 r.read_line(&mut line).await.unwrap();
                 let req: Value = serde_json::from_str(&line).unwrap();
+                seen_raw.lock().unwrap().push(line.clone());
                 let answer = script(&req);
                 seen.lock().unwrap().push(req);
                 if let Some(a) = answer {
@@ -954,7 +970,7 @@ impl FakePkg {
                 // dropped: closed
             }
         });
-        FakePkg { requests }
+        FakePkg { requests, raw }
     }
 }
 
@@ -1276,4 +1292,304 @@ async fn the_wire_is_pythons_json() {
     );
     drop(run);
     rig.stop().await;
+}
+
+// --- review fixes (2c-fixc): shutdown, the press parse, logs, deep values, the installer's wire ----------------------------
+
+/// The `log` records of this test binary, so that logger names and texts can be checked.
+static LOGS: Mutex<Vec<(String, log::Level, String)>> = Mutex::new(Vec::new());
+
+struct Capture;
+
+impl log::Log for Capture {
+    fn enabled(&self, _: &log::Metadata<'_>) -> bool {
+        true
+    }
+    fn log(&self, r: &log::Record<'_>) {
+        LOGS.lock()
+            .unwrap()
+            .push((r.target().to_owned(), r.level(), r.args().to_string()));
+    }
+    fn flush(&self) {}
+}
+
+fn capture_logs() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        log::set_logger(&Capture).unwrap();
+        log::set_max_level(log::LevelFilter::Trace);
+    });
+}
+
+fn logged(text: &str) -> Vec<(String, log::Level, String)> {
+    LOGS.lock()
+        .unwrap()
+        .iter()
+        .filter(|(_, _, m)| m.contains(text))
+        .cloned()
+        .collect()
+}
+
+fn with_choice(mut press: ButtonPress, choice: &str) -> ButtonPress {
+    press.choice = ChoiceId(choice.to_owned());
+    press
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stranger_is_logged_with_the_id_under_the_pythons_logger_name() {
+    capture_logs();
+    let rig = Rig::new(600.0, None).await;
+    let stranger = |id: Option<&str>, n: u32| ButtonPress {
+        id: PressId::from_native(format!("s{n}")),
+        from_owner: false,
+        from_id: id.map(str::to_owned),
+        conv_kind: ConvKind::Direct,
+        choice: ChoiceId("pm:1:abc:y".to_owned()),
+        on: None,
+        shown: None,
+        edited: false,
+    };
+    assert_eq!(tap(&rig, &stranger(Some("424242"), 1)).await, None);
+    assert_eq!(tap(&rig, &stranger(None, 2)).await, None);
+    assert_eq!(
+        logged("(id=424242)"),
+        vec![(
+            "assistant_bridge.permissions".to_owned(),
+            log::Level::Warn,
+            "permission button pressed by a stranger (id=424242); ignored".to_owned()
+        )]
+    );
+    // a tap without a user id logs `None`, as Python's `%s` does
+    assert_eq!(logged("stranger (id=None); ignored").len(), 1);
+    rig.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_press_id_is_read_as_pythons_int_and_the_nonce_as_compare_digest() {
+    let rig = Rig::new(600.0, None).await;
+    let run = rig.run();
+    let mut s = rig.connect().await;
+    s.write_all(format!("{}\n", permission(run.token())).as_bytes())
+        .await
+        .unwrap();
+    let shown = until(|| rig.owner.shown().first().cloned()).await;
+    let nonce = nonce_of(&shown);
+    let base = press_of(&rig.owner, 0, 0);
+    let tap_as = |choice: String, n: usize| {
+        let mut p = with_choice(base.clone(), &choice);
+        p.id = PressId::from_native(format!("t{n}"));
+        p
+    };
+    let answer = |n: usize| {
+        let want = format!("t{n}");
+        rig.owner
+            .answers()
+            .into_iter()
+            .rev()
+            .find(|(id, _)| *id == want)
+            .map(|(_, t)| t)
+    };
+    let closed = Some(Some("This request is closed.".to_owned()));
+    // valid integers that name no open request: "closed", whatever the text
+    for (n, id) in ["-1", "99999999999999999999999999", "0", "-0", "7"]
+        .into_iter()
+        .enumerate()
+    {
+        let p = tap_as(format!("pm:{id}:{nonce}:y"), n);
+        assert!(rig.broker.handle_press(&p).await.is_ok());
+        assert_eq!(answer(n), closed, "{id}");
+    }
+    // not integers, or not four parts: no notice at all
+    for (n, data) in [
+        "pm:x:N:y",
+        "pm::N:y",
+        "pm:1_:N:y",
+        "pm:1__0:N:y",
+        "pm:1.0:N:y",
+        "pm:1:N",
+        "pm:1:N:y:z",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let n = n + 100;
+        let p = tap_as(data.replace('N', &nonce), n);
+        assert!(rig.broker.handle_press(&p).await.is_ok());
+        assert_eq!(answer(n), Some(None), "{data}");
+    }
+    // a wrong nonce (ASCII): closed
+    let p = tap_as(format!("pm:1:{}:y", "0".repeat(16)), 200);
+    assert!(rig.broker.handle_press(&p).await.is_ok());
+    assert_eq!(answer(200), closed);
+    // a nonce with a non-ASCII character reaches compare_digest, which raises TypeError: the tap is answered with no
+    // notice, the call fails, and the question stays open
+    let p = tap_as("pm:1:\u{e9}:y".to_owned(), 201);
+    let failed = rig.broker.handle_press(&p).await.unwrap_err();
+    assert_eq!(
+        failed.to_string(),
+        "TypeError: comparing strings with non-ASCII characters is not supported"
+    );
+    assert_eq!(answer(201), Some(None));
+    // the same text for a request that is not open: `p is None` short-circuits, so "closed" and no failure
+    let p = tap_as("pm:2:\u{e9}:y".to_owned(), 202);
+    assert!(rig.broker.handle_press(&p).await.is_ok());
+    assert_eq!(answer(202), closed);
+    assert!(rig.owner.edits().is_empty(), "the question is still open");
+    // Python's int() takes padding, a sign, underscores and any decimal digits: Arabic-Indic one is request 1
+    let p = tap_as(format!("pm: +\u{661} :{nonce}:y"), 203);
+    assert!(rig.broker.handle_press(&p).await.is_ok());
+    assert_eq!(answer(203), Some(Some("Allowed".to_owned())));
+    let reply = read_reply(&mut s).await.unwrap();
+    assert_eq!(reply, json!({"allow": true}));
+    drop(run);
+    rig.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stop_withdraws_what_is_open_closes_the_caller_without_a_reply_and_waits_for_the_clean_up()
+{
+    // The run is still registered when the socket is told to stop (the bridge did not end it first).
+    let rig = Rig::new(600.0, None).await;
+    let owner = rig.owner.clone();
+    let run = rig.run();
+    let mut s = rig.connect().await;
+    s.write_all(format!("{}\n", permission(run.token())).as_bytes())
+        .await
+        .unwrap();
+    let shown = until(|| owner.shown().first().cloned()).await;
+    let began = std::time::Instant::now();
+    rig.stop().await;
+    assert!(
+        began.elapsed() < Duration::from_secs(3),
+        "stop waited for the owner"
+    );
+    // everything Python's cancelled handler does, done by the time `serve` has returned
+    let want = format!("{}\n\n\u{23f9} Withdrawn (the task ended).", shown.text);
+    assert_eq!(owner.recorded(), vec![want.clone()]);
+    assert_eq!(
+        owner.edits().into_iter().map(|e| e.1).collect::<Vec<_>>(),
+        vec![want]
+    );
+    // the MCP side gets end of stream and nothing else
+    assert!(read_reply(&mut s).await.is_none());
+    drop(run);
+    // ending the run afterwards does not write it again
+    assert_eq!(owner.recorded().len(), 1);
+    assert_eq!(owner.edits().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stop_after_the_run_ended_adds_nothing_to_what_the_run_end_did() {
+    // The order the bridge uses: the runs first (their guards are dropped, the question is withdrawn and the caller is
+    // told), the socket after.
+    let rig = Rig::new(600.0, None).await;
+    let owner = rig.owner.clone();
+    let run = rig.run();
+    let mut s = rig.connect().await;
+    s.write_all(format!("{}\n", permission(run.token())).as_bytes())
+        .await
+        .unwrap();
+    let shown = until(|| owner.shown().first().cloned()).await;
+    drop(run);
+    let reply = read_reply(&mut s).await.unwrap();
+    assert_eq!(reply["allow"], false);
+    assert!(
+        reply["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("No answer from the owner")
+    );
+    rig.stop().await;
+    let want = format!("{}\n\n\u{23f9} Withdrawn (the task ended).", shown.text);
+    assert_eq!(owner.recorded(), vec![want]);
+    assert_eq!(owner.edits().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stop_waits_for_the_clean_up_of_a_caller_that_had_gone_already() {
+    let rig = Rig::new(600.0, None).await;
+    let owner = rig.owner.clone();
+    owner.edit_delay_ms.store(600, Ordering::SeqCst);
+    let run = rig.run();
+    let mut s = rig.connect().await;
+    s.write_all(format!("{}\n", permission(run.token())).as_bytes())
+        .await
+        .unwrap();
+    until(|| owner.shown().first().cloned()).await;
+    s.shutdown().await.unwrap();
+    // the log line is written first; the (slow) edit is still under way when stop comes
+    until(|| Some(owner.recorded()).filter(|r| !r.is_empty())).await;
+    assert!(owner.edits().is_empty());
+    rig.stop().await;
+    assert_eq!(owner.edits().len(), 1, "stop did not wait for the edit");
+    drop(run);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_command_nested_5000_deep_is_too_long_to_show_as_in_python() {
+    // Python: str() of the list is 10,000 characters, so "Too long"; a debug build must not overflow its stack
+    let rig = Rig::new(600.0, None).await;
+    let run = rig.run();
+    let deep = format!("{}{}", "[".repeat(5000), "]".repeat(5000));
+    let line = format!(
+        "{{\"cmd\": \"permission\", \"run\": \"{}\", \"tool\": \"Bash\", \"input\": {{\"command\": {deep}}}}}\n",
+        run.token()
+    );
+    let mut s = rig.connect().await;
+    s.write_all(line.as_bytes()).await.unwrap();
+    let reply = read_reply(&mut s).await.unwrap();
+    assert_eq!(reply["allow"], false);
+    assert!(
+        reply["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("Too long to show the owner.")
+    );
+    assert!(rig.owner.shown().is_empty());
+    drop(run);
+    rig.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_requests_to_the_installer_are_json_dumps_bytes() {
+    let d = dir();
+    let path = d.join("pkg.sock");
+    let pkg = FakePkg::start(&path, |req| {
+        if req["cmd"] == "plan" {
+            Some(json!({"ok": true, "new": ["vim", "vim-runtime"]}))
+        } else {
+            Some(json!({"ok": true}))
+        }
+    });
+    let rig = Rig::new(600.0, Some(&path)).await;
+    let owner = rig.owner.clone();
+    let run = rig.run();
+    let t = run.token().to_owned();
+    let call = {
+        let sock = rig.sock.clone();
+        let req = json!({"cmd": "packages", "run": t, "packages": ["vim\n", "g++"], "reason": "r"});
+        tokio::spawn(async move {
+            let mut s = UnixStream::connect(&sock).await.unwrap();
+            s.write_all(format!("{req}\n").as_bytes()).await.unwrap();
+            read_reply(&mut s).await
+        })
+    };
+    until(|| owner.shown().first().cloned()).await;
+    rig.broker
+        .handle_press(&press_of(&owner, 0, 0))
+        .await
+        .unwrap();
+    let reply = call.await.unwrap().unwrap();
+    assert_eq!(reply["ok"], true);
+    // a Python `json.dumps(...) + "\n"`: `", "` and `": "`, escapes, order
+    assert_eq!(
+        *pkg.raw.lock().unwrap(),
+        vec![
+            "{\"cmd\": \"plan\", \"packages\": [\"vim\\n\", \"g++\"]}\n".to_owned(),
+            "{\"cmd\": \"install\", \"packages\": [\"vim\\n\", \"g++\"]}\n".to_owned(),
+        ]
+    );
+    drop(run);
+    rig.stop().await;
+    let _ = std::fs::remove_dir_all(d);
 }

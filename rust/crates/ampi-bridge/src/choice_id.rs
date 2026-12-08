@@ -17,6 +17,9 @@ pub const NONCE_LEN: usize = 16;
 /// The longest id [`build`] can make: the prefix, 20 digits of a `u64`, the nonce, the answer and three colons...
 pub const MAX_LEN: usize = PREFIX.len() + 20 + 1 + NONCE_LEN + 1 + 1;
 
+// (a compile-time check: the longest id fits)
+const _: () = assert!(MAX_LEN <= LIMIT);
+
 /// `f"pm:{pid}:{nonce}:{'y' if approve else 'n'}"`.
 #[must_use]
 pub fn build(pid: u64, nonce: &str, approve: bool) -> String {
@@ -166,7 +169,6 @@ mod tests {
         let longest = build(u64::MAX, &"f".repeat(NONCE_LEN), true);
         assert_eq!(longest.len(), MAX_LEN);
         assert!(longest.len() <= LIMIT, "{} bytes", longest.len());
-        assert!(MAX_LEN <= LIMIT);
         // (a request number never gets near that: it counts requests)
         assert!(build(1, &"0".repeat(NONCE_LEN), false).len() <= MAX_LEN);
     }

@@ -771,3 +771,66 @@ async fn a_program_that_is_not_there_is_the_spawn_error_python_raises_also_with_
         other => panic!("{other:?}"),
     }
 }
+
+// --- the pipes are read from the spawn on (Python attaches its stream readers in create_subprocess_exec) ----------------
+
+/// An `on_spawn` that waits (up to 15 s) for a file the child writes, so that the child runs before `communicate`.
+struct WaitFor(PathBuf);
+
+impl RunHooks for WaitFor {
+    fn on_spawn<'a>(
+        &'a self,
+        _pid: u32,
+        _origin: &'a str,
+        _tag: &'a Tag,
+        _topic: Option<&'a Topic>,
+    ) -> BoxFuture<'a, Result<(), HookError>> {
+        Box::pin(async move {
+            for _ in 0..300 {
+                if self.0.exists() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            Ok(())
+        })
+    }
+    fn on_exit(&self, _pid: u32) -> BoxFuture<'_, Result<(), HookError>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_child_that_writes_before_communicate_starts_is_not_blocked() {
+    let Some(py) = python() else {
+        eprintln!("SKIPPED: no python3 (3.9 or newer)");
+        return;
+    };
+    let dir = scratch("early-reader");
+    let done = dir.join("done");
+    let script = format!(
+        "import sys, time\nsys.stdout.write('x' * 300000); sys.stdout.flush()\nsys.stderr.write('y' * 300000); sys.stderr.flush()\nopen({:?}, 'w').write('1')\nsys.stdin.read()\n",
+        done.to_str().unwrap()
+    );
+    let runner = Runner::new(
+        &[py, "-c".to_owned(), script],
+        60.0,
+        2,
+        Some(clean_env(std::env::vars_os(), &[] as &[&str])),
+        None,
+    )
+    .with_hooks(Arc::new(WaitFor(done.clone())));
+    let turn = Turn::new("p", &dir, "11111111-2222-3333-4444-555555555555");
+    let began = std::time::Instant::now();
+    let res = runner.run_turn(&turn, &CancelToken::new()).await.unwrap();
+    // the child finished writing (so it was read) before the 15 s wait ran out, and the run ended on its own
+    assert!(done.exists());
+    assert!(
+        began.elapsed() < Duration::from_secs(10),
+        "{:?}",
+        began.elapsed()
+    );
+    assert!(!res.timed_out);
+    // (what it wrote is not claude's JSON: the error is the tail of stderr)
+    assert!(res.error.unwrap().ends_with('y'));
+}
