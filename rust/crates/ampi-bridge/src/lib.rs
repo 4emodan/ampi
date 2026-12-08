@@ -3,6 +3,7 @@
 //! same file and a switch back to Python on it keeps working. Linux only (the bridge is a Linux service).
 
 pub mod check;
+pub mod claude_setup;
 pub mod cli;
 pub mod clock;
 pub mod config;
@@ -11,6 +12,9 @@ pub mod error;
 pub mod hardening;
 pub mod logging;
 pub mod pathlib;
+pub mod registry;
+pub mod runner;
+pub mod service_client;
 pub mod store;
 pub mod urlcheck;
 pub mod watchdb;
