@@ -30,11 +30,11 @@ pytoml = { path = "../pytoml" }
 # depend on it (design 8.2). The same file, the same DDL as Python's `sqlite3` module.
 rusqlite = { version = "0.37", features = ["bundled"] }
 rustix = { version = "1.1", default-features = false, features = ["process", "rand", "std"] }
-sha2 = "0.11"
 # preserve_order: replies keep the order their keys were written in, as Python dicts do. float_roundtrip: the
 # request is parsed to the same float Python makes (the default parser can be one ulp off).
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
-tokio = { version = "1", default-features = false, features = ["macros", "net", "rt", "sync", "time"] }
+sha2 = "0.11"
+tokio = { version = "1", default-features = false, features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
 unix-rpc = { git = "ssh://git@shared-crates.invalid/shared-crates.git", rev = "4b9fbe2546e43916bea1a6934e92205196b87a9b", features = ["tokio"] }
 watch-spec = { path = "../watch-spec" }
 
