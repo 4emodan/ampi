@@ -560,6 +560,8 @@ impl Api {
         let mut name = dest.file_name().unwrap_or_default().to_os_string();
         name.push(".part");
         let tmp = dest.with_file_name(name);
+        // `finally: tmp.unlink(missing_ok=True)`: also when the future is dropped (a /cancel, the shutdown)
+        let _cleanup = RemoveOnDrop(tmp.clone());
         let path = format!("/file/bot{}/{}", self.token, file_path);
         let result = match self
             .http
@@ -584,8 +586,6 @@ impl Api {
                 what,
             }),
         };
-        // `finally: tmp.unlink(missing_ok=True)`
-        let _ = std::fs::remove_file(&tmp);
         result
     }
 
@@ -633,5 +633,14 @@ impl Api {
             1,
         )
         .await
+    }
+}
+
+/// Removes a file when dropped (it is not there any more after a rename: that is fine).
+struct RemoveOnDrop(std::path::PathBuf);
+
+impl Drop for RemoveOnDrop {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
     }
 }
