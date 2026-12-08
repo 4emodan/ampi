@@ -23,8 +23,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 serde_urlencoded = "0.7"
 tokio = { version = "1", default-features = false, features = ["rt", "net", "time", "sync", "macros"] }
-unix-rpc = { git = "ssh://git@shared-crates.invalid/shared-crates.git", rev = "4b9fbe2546e43916bea1a6934e92205196b87a9b", features = ["tokio"] }
-web-session = { git = "ssh://git@shared-crates.invalid/shared-crates.git", rev = "4b9fbe2546e43916bea1a6934e92205196b87a9b" }
+unix-rpc = { git = "ssh://git@shared-crates.invalid/shared-crates.git", rev = "9b45501adbd6e8c552cf6074ae7883d2174cd434", features = ["tokio"] }
+web-session = { git = "ssh://git@shared-crates.invalid/shared-crates.git", rev = "9b45501adbd6e8c552cf6074ae7883d2174cd434" }
 
 [dev-dependencies]
 scraper = "0.23"

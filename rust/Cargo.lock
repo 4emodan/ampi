@@ -599,7 +599,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -1996,7 +1996,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -2731,7 +2731,7 @@ checksum = "ebc1c04c71510c7f702b52b7c350734c9ff1295c464a03335b00bb84fc54f853"
 [[package]]
 name = "unix-rpc"
 version = "0.1.0"
-source = "git+ssh://git@shared-crates.invalid/shared-crates.git?rev=4b9fbe2546e43916bea1a6934e92205196b87a9b#4b9fbe2546e43916bea1a6934e92205196b87a9b"
+source = "git+ssh://git@shared-crates.invalid/shared-crates.git?rev=9b45501adbd6e8c552cf6074ae7883d2174cd434#9b45501adbd6e8c552cf6074ae7883d2174cd434"
 dependencies = [
  "listenfd",
  "rustix",
@@ -2931,7 +2931,7 @@ dependencies = [
 [[package]]
 name = "web-session"
 version = "0.1.0"
-source = "git+ssh://git@shared-crates.invalid/shared-crates.git?rev=4b9fbe2546e43916bea1a6934e92205196b87a9b#4b9fbe2546e43916bea1a6934e92205196b87a9b"
+source = "git+ssh://git@shared-crates.invalid/shared-crates.git?rev=9b45501adbd6e8c552cf6074ae7883d2174cd434#9b45501adbd6e8c552cf6074ae7883d2174cd434"
 dependencies = [
  "base64",
  "getrandom 0.4.3",
@@ -2972,7 +2972,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]

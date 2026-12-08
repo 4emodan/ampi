@@ -35,7 +35,7 @@ rustix = { version = "1.1", default-features = false, features = ["process", "ra
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 sha2 = "0.11"
 tokio = { version = "1", default-features = false, features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
-unix-rpc = { git = "ssh://git@shared-crates.invalid/shared-crates.git", rev = "4b9fbe2546e43916bea1a6934e92205196b87a9b", features = ["tokio"] }
+unix-rpc = { git = "ssh://git@shared-crates.invalid/shared-crates.git", rev = "9b45501adbd6e8c552cf6074ae7883d2174cd434", features = ["tokio"] }
 watch-spec = { path = "../watch-spec" }
 
 [dev-dependencies]
