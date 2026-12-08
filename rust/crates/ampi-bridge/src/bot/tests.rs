@@ -16,6 +16,7 @@ use channel_telegram::reactions::reaction_set;
 
 use super::*;
 mod approvals;
+mod attach;
 mod quiet;
 mod social;
 mod tools;

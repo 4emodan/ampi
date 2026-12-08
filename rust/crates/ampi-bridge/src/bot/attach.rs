@@ -129,7 +129,7 @@ impl Bot {
 
     /// `_transcript`: Telegram's own transcript of the owner's voice message, asked for through tg-reader (as the
     /// owner's account). In a private chat the account sees it in its chat with this bot.
-    async fn transcript(
+    pub(super) async fn transcript(
         &self,
         ctx: &channel::TranscriptCtx,
         socket: &std::path::Path,
