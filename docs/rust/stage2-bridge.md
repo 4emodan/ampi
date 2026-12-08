@@ -1587,3 +1587,25 @@ Questions; **none blocks 2b**:
 - **Large replies:** a Unix-socket reply over 64 MiB is "a broken reply". Python reads without a bound.
 - **Logs:** timestamps are UTC, and a Python crash prints its last line, not the traceback.
 - **`--check` network errors:** the tail of the text differs. Only the prefix is pinned, as decided in S10.
+
+## 21. S18: what 2v built and decided (8 December 2026; overrides earlier sections where it says so)
+
+**Stubs in the 2v bot.** What 2d and 2e will port is answered with a fixed text and never starts claude.
+- **Unported commands** (`/watchers`, `/persona` and the other commands of `COMMANDS` that the bot does not handle yet): "/NAME is not ported yet in this build."
+- **Buttons** (`pi:`, `wt:`, `ap:`): a press without a message (`pi:`, `wt:`) only stops the spinner; one with a message is answered "Not ported yet in this build." and changes nothing. `pm:` presses go to the permission broker.
+- **Attachments:** the file is not downloaded. If any message of a batch had a file, the owner gets `ATTACHMENTS_STUB` once ("Attachments are not ported yet in this build: the file was not saved."), and the run goes on with the words that came with it (a caption, other messages of the batch). With no words at all the stub is the only answer, as before. So the owner always knows that a file was not seen.
+- **Social mode:** a private conversation in social mode answers `SOCIAL_STUB` and runs nothing; `/reset` leaves social mode.
+
+**Switch-back and what is missing.** `serve::MISSING_PARTS` lists what is not ported (attachments, the unported commands, topic roles and `/info` through the tools socket, the `ap:`/`pi:`/`wt:` buttons, device-quiet, social mode, the watchers). The binary built with the `switchable` feature (the one the install would use) refuses to start while the list is not empty and says what is missing. Without the feature the bridge runs, for tests and development. The list shrinks with 2d and 2e; the test that it is not empty goes with its last entry.
+
+**`AMPI_WATCHERS_SOCKET` is set but not served.** `serve` sets it in the environment of every run, as Python does, to `<run dir>/watchers.sock`. The run dir is `RUNTIME_DIRECTORY`, else Python's `tempfile.gettempdir()` (the first of `TMPDIR`, `TEMP`, `TMP`, `/tmp`, `/var/tmp`, `/usr/tmp` and the current directory in which a file can be created). Nothing listens on that socket yet, so `watchers` inside a claude run fails with a connection error. This is one reason why the switchable build refuses to start.
+
+**Fixes after the review of 2v.**
+- **Shutdown (B1).** `closed` is set first thing in `shutdown`. A worker checks it under the state lock before it starts a job and drops the job silently, as Python's `_process` that waits for the conversation lock is cancelled. So a message queued behind a running one never starts a run during shutdown, and shutdown does not wait for one. The restart messages are unchanged (a batch that waits is dropped and announced). A batch that is flushed while they are sent starts nothing.
+- **Running (S1).** `running[key]` is removed right after the run returns (`bot.py:612-614`). During delivery (an upload, a long reply) `/cancel` says "Nothing is running here." and `/reset` and `/status` see no run.
+- **Group instructions (S2).** Read with universal newlines: CRLF and a lone CR become LF before `strip`, as `read_text` does. Bytes that are not UTF-8 stay an error.
+- **Outside content (S3).** Taken over the messages that have a body only, as `bodies` in Python. It decides the mail deny, the origin, the tag and the broker's `outside_content`.
+- **`/new` title (S4).** `datetime.now()` is local time. `zone::local()` takes `TZ` (a zone file under `/usr/share/zoneinfo`, or a path; empty is UTC; a leading `:` is dropped), else `/etc/localtime`, else UTC. POSIX-rule values such as `EST5EDT` are not parsed and give UTC.
+- **`/cancel` (N2).** "Dropped N message(s)" is said first and the run is stopped after it, so "Stopped." comes later, as in `bot.py:1063-1068`.
+- **A panic in a job (N3).** Each job runs in its own task. A panic is logged like a failed handler, `running[key]` is cleaned and the worker takes the next job. If a queue's worker is gone, the next message starts a new one.
+- **Files (N4, N5).** The byte order marks of `Cargo.toml` and `serve.rs` are gone, and the crate description says what 2v has.
