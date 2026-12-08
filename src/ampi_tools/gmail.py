@@ -532,12 +532,17 @@ def format_full(msg: dict, names: dict[str, str]) -> str:
 
 
 ADDRESS_RE = re.compile(r"[^@\s<>(),;:\"\[\]\\]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+")
+EMPTY_ENTRY = re.compile(r"^\s*,|,\s*,|,\s*$")  # a leading, doubled or trailing comma
 
 
 def strict_addresses(value: str, field: str) -> str:
     """Parses a To/Cc value; refuses anything ambiguous; returns a cleanly rebuilt header value."""
     if "\n" in value or "\r" in value:
         raise ToolError(f"{field}: line breaks aren't allowed")
+    if EMPTY_ENTRY.search(value):
+        # Python builds differ here: Ubuntu's patched 3.12.3 reads "a@x.com," as one empty address, an unpatched one
+        # as "a@x.com". Refused before parsing, so it is refused on every build (with the same message as there).
+        raise ToolError(f"{field}: can't read {value!r} as a list of email addresses")
     pairs = getaddresses([value], strict=True) if "strict" in getaddresses.__code__.co_varnames else getaddresses([value])
     # Every "@" in the value must belong to one parsed address, so nothing is silently dropped.
     if not pairs or value.count("@") != len(pairs) or any(not ADDRESS_RE.fullmatch(a) for _, a in pairs):
