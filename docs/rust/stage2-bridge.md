@@ -1115,6 +1115,7 @@ S14. **Owner questions: one list (replaces section 15's list), most blocking fir
 6. **Q4.** Run the regex pre-flight over the deployed watchers and tell which time zones they use, before 2e (read access to live specs, which a worker does not have).
    **Answered 8 Dec 2026:** `scripts/regex-preflight.py` (with the `preflight` example of crates/pytext) ran on the
    server: there are no user patterns to compare. Rerun it before 2f. The zones in use follow EU daylight-saving rules.
+   2e adds DST vectors for more zones.
 7. **Q11.** Fix the `$`-matches-trailing-newline bug in Python first (config names, package names; S5)? Tightening only.
 8. **Q7.** Is a 7-day soak right, and who does the switch-back drill?
 
