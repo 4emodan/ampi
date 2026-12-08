@@ -46,9 +46,11 @@ use crate::store::{Conversation, RunRecord, Store};
 
 mod attach;
 mod approvals;
+mod quiet;
 mod tools;
 
 pub use approvals::{Protected, Relay};
+pub use quiet::DeviceQuiet;
 pub use tools::{Info as TopicInfo, ToolsUse};
 
 const LOG: &str = "assistant_bridge.bot";
@@ -180,6 +182,8 @@ pub struct Extras {
     pub python: Option<PathBuf>,
     /// `os.environ["AMPI_WATCHERS_SOCKET"]`, which `main` sets: the social server's environment carries it.
     pub watchers_socket: Option<PathBuf>,
+    /// `device_quiet`: set when `[tools] approvals` is on.
+    pub quiet: Option<DeviceQuiet>,
 }
 
 /// The bot of one profile.
@@ -1806,7 +1810,7 @@ impl Inbox for Bot {
     fn on_event<'a>(&'a self, ev: Inbound) -> Fut<'a, ()> {
         // (Python's poll loop awaits `_already_running` and `_typed_on_ampis_phone` before it spawns the handler)
         Box::pin(async move {
-            if !self.already_running(&ev).await {
+            if !self.already_running(&ev).await && !self.typed_on_ampis_phone(&ev).await {
                 self.event(ev);
             }
         })

@@ -23,7 +23,7 @@ use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::oneshot;
 use tokio::task::JoinSet;
 
-use crate::bot::{Bot, Extras, Relay, ToolsUse};
+use crate::bot::{Bot, DeviceQuiet, Extras, Relay, ToolsUse};
 use crate::chatlog;
 use crate::config::{Config, LoadEnv, Profile};
 use crate::permissions::{ChannelOwner, PERMISSION_TIMEOUT, PermissionBroker};
@@ -38,10 +38,8 @@ const LOG: &str = "assistant_bridge";
 /// What the Rust bridge does not do yet. A build with the `switchable` feature refuses to run while this is not empty,
 /// so that a half binary cannot be installed by mistake (design 3).
 pub const MISSING_PARTS: &[&str] = &[
-    "the commands /watchers, /watcher (2e) and /social (2d)",
+    "the commands /watchers and /watcher (2e)",
     "the wt: buttons (2e)",
-    "device-quiet (2d)",
-    "social mode (2d)",
     "watchers: engine, control socket, migration (2e)",
 ];
 
@@ -234,6 +232,10 @@ async fn serve(config: Config, env: &LoadEnv) -> Result<(), String> {
                 .then(|| ToolsUse::new(Path::new(&config.tools.socket))),
             python: python.clone(),
             watchers_socket: Some(watchers_socket.clone()),
+            quiet: config
+                .tools
+                .approvals
+                .then(|| DeviceQuiet::new(PathBuf::from(&config.tools.socket))),
         });
         parts.push(Profiled {
             bot,
