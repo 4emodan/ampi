@@ -46,6 +46,12 @@ def fit(text: str, limit: int) -> str:
 CHOICE_KEY = re.compile(r"[a-z]{1,12}")
 CONFIRM_WINDOW = 30  # seconds for the second tap on a high-risk choice
 LONG_RUN = 10  # seconds: an approved request that took longer also gets its outcome as a new message
+PROGRESS_AFTER = 3.0  # seconds: an approved request still running by then gets a "⏳ working on it" message
+
+
+def progress_text(approval_id: int) -> str:
+    return (f"⏳ Request #{approval_id}: working on it now. This can take a minute or two; "
+            "the result will come here.")
 
 
 def choices_of(item: dict) -> list[dict]:
@@ -142,6 +148,8 @@ class ApprovalRelay:
         self._confirm_keys: dict[int, set[str]] = {}  # request -> choices that need a second tap (high risk)
         self._armed: dict[tuple[int, str], float] = {}  # (request, choice) -> time of the first tap
         self.running: set[int] = set()  # requests approved here whose actions are being carried out now
+        self.progress_after = PROGRESS_AFTER
+        self._progress_sending: set[int] = set()  # requests whose progress message is being sent right now
         self._down = False
         self._protected_at: float | None = None
 
@@ -266,6 +274,45 @@ class ApprovalRelay:
         except (TelegramError, KeyError):
             pass
 
+    async def _progress_later(self, chat_id: int, approval_id: int) -> int | None:
+        """After a few seconds, tells the owner the approved request is still being carried out (the tap's toast is
+        easy to miss, and the card changes only at the end). Returns the message's id, to delete it afterwards."""
+        await asyncio.sleep(self.progress_after)
+        self._progress_sending.add(approval_id)
+        try:
+            sent = await self.bot.api.send_message(chat_id, progress_text(approval_id))
+        except TelegramError as e:
+            log.info("request #%s: progress message not sent: %s", approval_id, e)
+            return None
+        finally:
+            self._progress_sending.discard(approval_id)
+        return (sent or {}).get("message_id")
+
+    async def _end_progress(self, task: "asyncio.Task[int | None] | None", chat_id: int, approval_id: int) -> bool:
+        """Stops the progress message; deletes it if it was shown. True if the owner saw it."""
+        if task is None:
+            return False
+        if not task.done() and approval_id in self._progress_sending:
+            # Being sent: cancelling now could leave it in the chat for good. Let the send end, then delete it.
+            await asyncio.wait([task])
+        if not task.done():
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+            return False
+        if task.cancelled() or task.exception() is not None:
+            return False
+        shown = task.result()
+        if shown is None:
+            return False
+        try:
+            await self.bot.api.delete_message(chat_id, shown)
+        except (TelegramError, AttributeError):
+            pass
+        return True
+
     async def handle_callback(self, cq: dict) -> None:
         user = (cq.get("from") or {}).get("id")
         message = cq.get("message") or {}
@@ -316,8 +363,14 @@ class ApprovalRelay:
             payload.update(choice=choice, confirmed=confirmed)
         started = self._clock()
         self.running.add(approval_id)
+        progress = asyncio.get_running_loop().create_task(self._progress_later(chat["id"], approval_id)) \
+            if approve else None
+        waited = False
         try:
-            resp = await self.ask(self.socket, payload, timeout=DECIDE_TIMEOUT)
+            try:
+                resp = await self.ask(self.socket, payload, timeout=DECIDE_TIMEOUT)
+            finally:
+                waited = await self._end_progress(progress, chat["id"], approval_id)
         except ServiceUnavailable:
             # Nothing was sent, so nothing happened: keep the buttons so the owner can tap again.
             await self.bot.notify(f"⚠️ The tools service isn't reachable right now; request #{approval_id} is "
@@ -375,7 +428,7 @@ class ApprovalRelay:
         except TelegramError:
             await self.bot._send_text(chat["id"], 0, outcome, markdown=False, **({"social": True} if social else {}))
             return
-        if took >= LONG_RUN:
+        if took >= LONG_RUN or waited:
             # An edit makes no sound and the request may be far up by now: the outcome comes as a message too.
             await self.bot._send_text(chat["id"], 0, outcome, markdown=False, **({"social": True} if social else {}))
 
