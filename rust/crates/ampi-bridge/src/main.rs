@@ -1,5 +1,6 @@
-//! `ampi-bridge`: the Telegram bridge in Rust. Stage 2c so far: config, store and `--check`; the bridge itself
-//! (runner, bot, sockets) is not ported yet.
+//! `ampi-bridge`: the Telegram bridge in Rust. Stage 2v: `--check`, and the bridge itself for the vertical slice
+//! (config, store, a channel and a bot per profile, the runner, the permission broker; see `serve`). What is not
+//! ported yet is listed in `serve::MISSING_PARTS`; a build with the `switchable` feature refuses to start with it.
 
 use std::io::Write;
 use std::process::ExitCode;
@@ -8,7 +9,8 @@ use std::sync::Arc;
 use ampi_bridge::check::{self, VERSION_TIMEOUT};
 use ampi_bridge::cli::{self, Parsed};
 use ampi_bridge::config::{ConfigError, LoadEnv, load_config};
-use ampi_bridge::{hardening, logging};
+use ampi_bridge::config::Config;
+use ampi_bridge::{hardening, logging, serve};
 use channel_telegram::api::{HyperHttp, Roots, TokioClock};
 
 /// `claude_runner.BILLING_ENV_VARS`.
@@ -16,7 +18,7 @@ const BILLING_ENV_VARS: [&str; 2] = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"
 
 fn main() -> ExitCode {
     // First thing, before the arguments, the config or the environment are looked at (design 8.1).
-    let _ = hardening::make_undumpable();
+    let undumpable = hardening::make_undumpable();
     let argv: Vec<String> = std::env::args_os()
         .skip(1)
         .map(|a| a.to_string_lossy().into_owned())
@@ -32,23 +34,32 @@ fn main() -> ExitCode {
             ExitCode::from(2)
         }
         Parsed::Run(args) => {
-            if !args.check {
-                eprintln!(
-                    "ampi-bridge: running the bridge is not ported yet (only --check is); use the Python bridge"
-                );
+            if !args.check
+                && let Some(why) = serve::refusal(cfg!(feature = "switchable"), serve::MISSING_PARTS)
+            {
+                eprintln!("{why}");
                 return ExitCode::from(1);
             }
-            run_check(&args)
+            let (config, env) = match prepare(&args) {
+                Ok(v) => v,
+                Err(code) => return code,
+            };
+            if args.check {
+                run_check(&config)
+            } else {
+                serve::run(config, &env, undumpable)
+            }
         }
     }
 }
 
-fn run_check(args: &cli::Args) -> ExitCode {
+/// `main.main` up to the choice between `--check` and `serve`: logging, the config, the billing warnings.
+fn prepare(args: &cli::Args) -> Result<(Config, LoadEnv), ExitCode> {
     let level = match logging::parse_level(&args.log_level) {
         Ok(l) => l,
         Err(message) => {
             eprintln!("ValueError: {message}");
-            return ExitCode::from(1);
+            return Err(ExitCode::from(1));
         }
     };
     logging::init(level);
@@ -56,18 +67,18 @@ fn run_check(args: &cli::Args) -> ExitCode {
         Ok(e) => e,
         Err(c) => {
             eprintln!("{c}");
-            return ExitCode::from(1);
+            return Err(ExitCode::from(1));
         }
     };
     let config = match load_config(&args.config, &env) {
         Ok(c) => c,
         Err(ConfigError::Invalid(message)) => {
             log::error!(target: "assistant_bridge", "config error: {message}");
-            return ExitCode::from(2);
+            return Err(ExitCode::from(2));
         }
         Err(ConfigError::Crash(c)) => {
             eprintln!("{c}");
-            return ExitCode::from(1);
+            return Err(ExitCode::from(1));
         }
     };
     for var in BILLING_ENV_VARS {
@@ -78,6 +89,10 @@ fn run_check(args: &cli::Args) -> ExitCode {
             );
         }
     }
+    Ok((config, env))
+}
+
+fn run_check(config: &Config) -> ExitCode {
     let http = match HyperHttp::new(&config.telegram_api, &Roots::Native, false) {
         Ok(h) => Arc::new(h),
         Err(e) => {
@@ -97,7 +112,7 @@ fn run_check(args: &cli::Args) -> ExitCode {
     };
     let mut stdout = std::io::stdout();
     let status = runtime.block_on(check::run(
-        &config,
+        config,
         &mut stdout,
         http,
         Arc::new(TokioClock),
