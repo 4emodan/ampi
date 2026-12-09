@@ -7,13 +7,17 @@
 //! questions); (3) the brokers are told to stop and awaited (they close what is still open, with the channel still
 //! working); (4) only then do the channels and the store go.
 //!
-//! **What is not here yet** (2e): the watcher engines and their control socket, the migration of old watchers, and
-//! what hangs on them (`/watchers`, `/watcher`, the `wt:` buttons). [`MISSING_PARTS`] lists them;
-//! the binary built with the `switchable` feature refuses to start while it is not empty.
+//! **The watchers (2e)**: one engine per profile (`watch::engine`), started with the pollers (3 s after the bridge
+//! starts), and the control socket `watchers.sock` (`watch::control`). On shutdown the engines are told to stop after the
+//! bots (Python: `b.shutdown()` for every bot, then `e.shutdown()` for every engine, then `control.close()`). The migration
+//! of the old `[[profiles.watchers]]` blocks is not ported (they still parse and are ignored; docs section 24).
+//! [`MISSING_PARTS`] lists what is still missing (nothing); a binary built with the `switchable` feature refuses to start
+//! while it is not empty.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use channel::{Cancel, Channel, ChannelError, Inbox, cancel_pair};
 use channel_telegram::api::{Api, HyperHttp, Roots, TokioClock};
@@ -31,17 +35,16 @@ use crate::registry::Registry;
 use crate::runner::{Runner, clean_env};
 use crate::service_client::ToolsHooks;
 use crate::store::{ProfileOffsets, Store};
+use crate::watch::control::Control;
+use crate::watch::engine::Engine;
+use crate::watch::ui::WatchUi;
 use crate::watchdb::WatchDb;
 
 const LOG: &str = "assistant_bridge";
 
 /// What the Rust bridge does not do yet. A build with the `switchable` feature refuses to run while this is not empty,
 /// so that a half binary cannot be installed by mistake (design 3).
-pub const MISSING_PARTS: &[&str] = &[
-    "the commands /watchers and /watcher (2e)",
-    "the wt: buttons (2e)",
-    "watchers: engine, control socket, migration (2e)",
-];
+pub const MISSING_PARTS: &[&str] = &[];
 
 /// Why a `switchable` build must not start, if it must not.
 #[must_use]
@@ -70,11 +73,13 @@ pub fn run(config: Config, env: &LoadEnv, undumpable: bool) -> ExitCode {
             "could not make the process non-dumpable; the bot token is visible in /proc to the same user"
         );
     }
-    log::warn!(
-        target: LOG,
-        "this Rust bridge is not complete yet; missing: {}",
-        MISSING_PARTS.join("; ")
-    );
+    if !MISSING_PARTS.is_empty() {
+        log::warn!(
+            target: LOG,
+            "this Rust bridge is not complete yet; missing: {}",
+            MISSING_PARTS.join("; ")
+        );
+    }
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -170,6 +175,12 @@ async fn serve(config: Config, env: &LoadEnv) -> Result<(), String> {
     own_bots.dedup();
     // Approval requests go to the first profile's owner chat (one relay, so no duplicates).
     let mut relay: Option<Arc<Relay>> = None;
+    // The watcher engines, by profile (`engines`): the protect list reads them when it is asked for.
+    let engines: Engines = Arc::new(Mutex::new(HashMap::new()));
+    let data_dir: PathBuf = config
+        .db_path
+        .parent()
+        .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
     for (index, p) in config.profiles.iter().enumerate() {
         std::fs::create_dir_all(&p.workspace)
             .map_err(|e| format!("cannot create {}: {e}", p.workspace.display()))?;
@@ -226,13 +237,25 @@ async fn serve(config: Config, env: &LoadEnv) -> Result<(), String> {
             let profiles = config.profiles.clone();
             let store = Arc::clone(&store);
             let wdb = Arc::clone(&wdb);
+            let engines = Arc::clone(&engines);
             relay = Some(Arc::new(Relay::new(
                 PathBuf::from(&config.tools.socket),
-                Some(Box::new(move || protected_chats(&profiles, &store, &wdb))),
+                Some(Box::new(move || {
+                    protected_chats(&profiles, &store, &wdb, &engines)
+                })),
                 own_bots.clone(),
             )));
         }
+        let engine = Engine::new(
+            Arc::clone(&bot),
+            Arc::clone(&wdb),
+            PathBuf::from(&config.tools.socket),
+            PathBuf::from(&config.tools.tg_reader_socket),
+            &data_dir,
+        );
+        lock(&engines).insert(p.name.clone(), Arc::clone(&engine));
         bot.wire(Extras {
+            watch: Some(WatchUi::new(engine)),
             approvals: relay.clone().filter(|_| index == 0),
             tg_socket: Some(config.tools.tg_reader_socket.as_str())
                 .filter(|s| !s.is_empty())
@@ -259,6 +282,29 @@ async fn serve(config: Config, env: &LoadEnv) -> Result<(), String> {
     let mut term = signal(SignalKind::terminate()).map_err(|e| e.to_string())?;
     let mut int = signal(SignalKind::interrupt()).map_err(|e| e.to_string())?;
 
+    // The control socket: bound before the permission sockets are served (Python starts it before the brokers).
+    let control = Control::new(
+        lock(&engines).clone(),
+        watchers_socket.clone(),
+        Arc::clone(&registry),
+    );
+    let control_server = control
+        .bind()
+        .map_err(|e| format!("cannot bind {}: {e}", watchers_socket.display()))?;
+    let (control_stop, control_rx) = oneshot::channel::<()>();
+    let control_task = {
+        let control = Arc::clone(&control);
+        tokio::spawn(async move {
+            if let Err(e) = control
+                .serve(control_server, async move {
+                    let _ = control_rx.await;
+                })
+                .await
+            {
+                log::error!(target: LOG, "the watchers socket failed: {e}");
+            }
+        })
+    };
     let mut brokers: JoinSet<()> = JoinSet::new();
     let mut broker_stops: Vec<oneshot::Sender<()>> = Vec::new();
     let mut bots: Vec<Arc<Bot>> = Vec::new();
@@ -288,6 +334,18 @@ async fn serve(config: Config, env: &LoadEnv) -> Result<(), String> {
             (name, r)
         });
         bots.push(part.bot);
+    }
+    // The engines are among the pollers (`watchers-<profile>`): any of them ending stops the bridge.
+    let mut engine_tasks: JoinSet<String> = JoinSet::new();
+    let engine_list: Vec<(String, Arc<Engine>)> = lock(&engines)
+        .iter()
+        .map(|(k, v)| (k.clone(), Arc::clone(v)))
+        .collect();
+    for (name, engine) in engine_list {
+        engine_tasks.spawn(async move {
+            engine.run_forever().await;
+            name
+        });
     }
     let mut relay_task = relay
         .zip(bots.first().map(Arc::clone))
@@ -321,6 +379,12 @@ async fn serve(config: Config, env: &LoadEnv) -> Result<(), String> {
                 Err(e) => log::error!(target: LOG, "approval relay failed: {e}"),
             }
         }
+        Some(done) = engine_tasks.join_next(), if !engine_tasks.is_empty() => {
+            match done {
+                Ok(name) => log::info!(target: LOG, "poller watchers-{name} ended"),
+                Err(e) => log::error!(target: LOG, "poller watchers crashed\n{e}"),
+            }
+        }
         done = pollers.join_next() => {
             match done {
                 Some(Ok((name, Err(e)))) => log::error!(target: LOG, "poller {name} crashed\n{e}"),
@@ -339,6 +403,8 @@ async fn serve(config: Config, env: &LoadEnv) -> Result<(), String> {
     }
     poller_stop_handle.cancel();
     while pollers.join_next().await.is_some() {}
+    engine_tasks.abort_all();
+    while engine_tasks.join_next().await.is_some() {}
     // (2) the runs
     let mut stopping: JoinSet<()> = JoinSet::new();
     for bot in &bots {
@@ -346,6 +412,15 @@ async fn serve(config: Config, env: &LoadEnv) -> Result<(), String> {
         stopping.spawn(async move { bot.shutdown().await });
     }
     while stopping.join_next().await.is_some() {}
+    // (2b) the engines (their runs are stopped and awaited), then the control socket
+    let engine_list: Vec<Arc<Engine>> = lock(&engines).values().cloned().collect();
+    let mut engines_stopping: JoinSet<()> = JoinSet::new();
+    for engine in engine_list {
+        engines_stopping.spawn(async move { engine.shutdown().await });
+    }
+    while engines_stopping.join_next().await.is_some() {}
+    let _ = control_stop.send(());
+    let _ = control_task.await;
     // (3) the brokers, with the channels still open
     for tx in broker_stops {
         let _ = tx.send(());
@@ -368,52 +443,75 @@ fn social_python(env: &LoadEnv) -> Option<PathBuf> {
         .filter(|p| p.is_file())
 }
 
+/// The engines by profile name (`engines` of `main.py`), filled while the profiles are set up.
+type Engines = Arc<Mutex<HashMap<String, Arc<Engine>>>>;
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// `main.protected_chats`: chats the assistant reads itself, where a message from the owner's account would count as
-/// the owner's own command: every profile's bot, its groups, and the chats its Telegram watchers follow. Incomplete
-/// while a Telegram watcher has not learned its chat's id yet.
-///
-/// (2e adds the chats that the watchers v2's `telegram.new` triggers read. Until then the list fails closed: while the
-/// watch database has the memory of any `telegram.new` trigger (a row whose state has a `peer_id`), it is reported
-/// incomplete, because this bridge cannot tell which chats those read.)
-fn protected_chats(profiles: &[Profile], store: &Store, wdb: &WatchDb) -> (Vec<i64>, bool) {
+/// the owner's own command: every profile's bot, its groups, and the chats its Telegram watchers follow (the old
+/// `[[profiles.watchers]]` blocks, and the `telegram.new` triggers of the watchers v2). Incomplete while a Telegram
+/// watcher has not learned its chat's id yet.
+fn protected_chats(
+    profiles: &[Profile],
+    store: &Store,
+    wdb: &WatchDb,
+    engines: &Engines,
+) -> (Vec<i64>, bool) {
+    let peer_of = |state: Option<&pyjson::Value>| -> Option<i64> {
+        match state {
+            Some(pyjson::Value::Dict(d)) => match d.get(&pyjson::PyStr::from("peer_id")) {
+                Some(pyjson::Value::Int(n)) => n.to_i64(),
+                _ => None,
+            },
+            _ => None,
+        }
+    };
     let mut ids: Vec<i64> = Vec::new();
-    let mut complete = !has_telegram_new_trigger(wdb);
+    let mut complete = true;
     for p in profiles {
         ids.extend(bot_id_of_token(&p.bot_token));
         ids.extend(p.groups.iter().map(|g| g.chat_id));
         for w in p.watchers.iter().filter(|w| w.kind == "telegram") {
             let state = store.get_watch_state(&p.name, &w.name).ok().flatten();
-            let peer = match &state {
-                Some(pyjson::Value::Dict(d)) => match d.get(&pyjson::PyStr::from("peer_id")) {
-                    Some(pyjson::Value::Int(n)) => n.to_i64(),
-                    _ => None,
-                },
-                _ => None,
-            };
-            match peer {
+            match peer_of(state.as_ref()) {
                 Some(id) => ids.push(id),
                 None => complete = false,
+            }
+        }
+    }
+    // Watchers v2: chats their telegram.new triggers read.
+    let engines = lock(engines);
+    for (name, engine) in engines.iter() {
+        for w in engine.watchers() {
+            for t in &w.spec.triggers {
+                if !matches!(
+                    watch_spec::py::get(
+                        match t {
+                            pyjson::Value::Dict(d) => d,
+                            _ => continue,
+                        },
+                        "type"
+                    ),
+                    pyjson::Value::Str(k) if k.as_str() == Some("telegram.new")
+                ) {
+                    continue;
+                }
+                let state = watch_spec::trigger_identity(t)
+                    .ok()
+                    .and_then(|ident| wdb.trigger_state(name, w.name(), &ident).ok().flatten());
+                match peer_of(state.as_ref()) {
+                    Some(id) => ids.push(id),
+                    None => complete = false,
+                }
             }
         }
     }
     ids.sort_unstable();
     ids.dedup();
     (ids, complete)
-}
-
-/// Whether the watch database remembers a `telegram.new` trigger: its state has a `peer_id` (`watch/triggers.py`: `last_id`
-/// and `peer_id`). A database that cannot be read counts as yes (fail closed). A trigger that never ran leaves no row, so
-/// it is not seen here; the watchers are 2e.
-fn has_telegram_new_trigger(wdb: &WatchDb) -> bool {
-    wdb.with_connection(|c| {
-        let n: i64 = c.query_row(
-            "SELECT COUNT(*) FROM wt_triggers WHERE state LIKE '%\"peer_id\"%'",
-            [],
-            |r| r.get(0),
-        )?;
-        Ok(n > 0)
-    })
-    .unwrap_or(true)
 }
 
 /// `[%s] %s is missing or not owned by root: Claude could give itself settings or hooks.`
@@ -512,38 +610,13 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::const_is_empty)] // (true until 2d/2e port the last parts; then this test goes)
     fn a_switchable_build_refuses_while_parts_are_missing() {
-        assert_eq!(refusal(false, MISSING_PARTS), None);
+        let missing: &[&str] = &["a", "b"];
+        assert_eq!(refusal(false, missing), None);
         assert_eq!(refusal(true, &[]), None);
-        let why = refusal(true, &["a", "b"]).unwrap_or_default();
+        let why = refusal(true, missing).unwrap_or_default();
         assert!(why.contains("not complete") && why.ends_with("Missing: a; b"));
-        assert!(!MISSING_PARTS.is_empty());
-    }
-
-    #[test]
-    fn a_telegram_new_trigger_in_the_watch_database_makes_the_protect_list_incomplete() {
-        let dir = std::env::temp_dir().join(format!("ampi-wt-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap_or_default();
-        let wdb = WatchDb::open(&dir.join("b.db"), Arc::new(TelegramColumns)).unwrap();
-        let add = |ident: &str, state: &str| {
-            wdb.with_connection(|c| {
-                c.execute(
-                    "INSERT INTO wt_triggers VALUES ('p', 'w', ?, ?, 'now')",
-                    [ident, state],
-                )?;
-                Ok(())
-            })
-            .unwrap();
-        };
-        assert!(!has_telegram_new_trigger(&wdb));
-        add("a", r#"{"seen": ["x"]}"#);
-        assert!(
-            !has_telegram_new_trigger(&wdb),
-            "other triggers do not count"
-        );
-        add("b", r#"{"last_id": 4, "peer_id": null}"#);
-        assert!(has_telegram_new_trigger(&wdb));
-        let _ = std::fs::remove_dir_all(&dir);
+        // 2e ported the last parts: a build with the feature starts
+        assert_eq!(refusal(true, MISSING_PARTS), None);
     }
 }

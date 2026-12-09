@@ -10,8 +10,8 @@
 //! `/dashboard`, `/persona`, `/topic`, the `pi:` buttons), the approvals relay and its `ap:` buttons (`approvals`),
 //! social mode (`/social`, social runs) and device-quiet (`quiet`).
 //!
-//! **What it still stubs** (each answers with a plain "not ported yet" and never crashes the bridge): `/watchers`,
-//! `/watcher` and the `wt:` buttons, which belong to the watchers (stage 2e).
+//! **What stage 2e adds**: `/watchers`, `/watcher NAME` and the `wt:` buttons (`watch::ui`), and the watcher engine's
+//! uses of the bot (`runner`, `send_watch_text`, `notify_owner`).
 //!
 //! **Concurrency.** Python spawns a task per update and serialises a conversation with an `asyncio.Lock`. Here the
 //! synchronous part of each event (routing, queueing, the commands' decisions) runs inside [`Inbox::on_event`] on the
@@ -169,6 +169,9 @@ enum Cmd {
     Topic(String),
     Info,
     Dashboard(String),
+    /// `/watchers` and `/watcher NAME`: the watchers' UI.
+    Watchers,
+    Watcher(String),
 }
 
 /// What `main.py` sets on a `ProfileBot` after it is made (`tg_socket`, and the parts of the tools socket).
@@ -186,6 +189,8 @@ pub struct Extras {
     pub watchers_socket: Option<PathBuf>,
     /// `device_quiet`: set when `[tools] approvals` is on.
     pub quiet: Option<DeviceQuiet>,
+    /// `watch_ui`: the watchers' commands and buttons (every profile has an engine).
+    pub watch: Option<Arc<crate::watch::ui::WatchUi>>,
 }
 
 /// The bot of one profile.
@@ -245,6 +250,59 @@ impl Bot {
     #[must_use]
     pub fn name(&self) -> &str {
         &self.profile.name
+    }
+
+    /// The profile (the watcher engine reads its workspace and time zone).
+    #[must_use]
+    pub fn profile(&self) -> &Profile {
+        &self.profile
+    }
+
+    /// The runner (the watcher engine runs its AI steps and the builder through it).
+    #[must_use]
+    pub fn runner(&self) -> &Arc<Runner> {
+        &self.runner
+    }
+
+    /// The channel (the watchers' buttons).
+    #[must_use]
+    pub fn channel(&self) -> &Arc<dyn Channel> {
+        &self.channel
+    }
+
+    /// The owner's private chat.
+    #[must_use]
+    pub fn owner_chat_id(&self) -> i64 {
+        self.profile.owner_chat_id()
+    }
+
+    /// `_send_text(chat_id, thread_id, text, markdown=, links=, social=)` for the watchers: Markdown (HTML with a
+    /// plain fallback, `links` for the links) or plain text, in chunks; a social message is remembered.
+    ///
+    /// # Errors
+    /// The send that failed, with the chunks that went out before it.
+    pub async fn send_watch_text(
+        &self,
+        key: &ConvKey,
+        text: &str,
+        markdown: bool,
+        links: bool,
+        social: bool,
+    ) -> Result<(), SendFailed> {
+        let content = if markdown {
+            Content::Markdown {
+                text: text.to_owned(),
+                links,
+            }
+        } else {
+            Content::Plain(text.to_owned())
+        };
+        self.send_content(key, content, social).await
+    }
+
+    /// `notify(text)`: a short plain message to the owner's private chat.
+    pub async fn notify_owner(&self, text: &str) {
+        self.notify(text).await;
     }
 
     fn arc(&self) -> Option<Arc<Bot>> {
@@ -576,6 +634,15 @@ impl Bot {
             "topic" => Cmd::Topic(args.to_owned()),
             "info" => Cmd::Info,
             "dashboard" => Cmd::Dashboard(args.to_owned()),
+            "watchers" | "watcher" => {
+                if self.extras().watch.is_none() || key.native().0 != self.owner_chat() {
+                    Cmd::Say(vec!["Watchers are managed in the private chat.".to_owned()])
+                } else if name == "watchers" {
+                    Cmd::Watchers
+                } else {
+                    Cmd::Watcher(args.to_owned())
+                }
+            }
             other => Cmd::Say(vec![format!("/{other} is not ported yet in this build.")]),
         };
         let Some(me) = self.arc() else { return };
@@ -591,6 +658,14 @@ impl Bot {
                 Cmd::Topic(args) => me.cmd_topic(key, &args).await,
                 Cmd::Info => me.cmd_info(key).await,
                 Cmd::Dashboard(args) => me.cmd_dashboard(key, &args).await,
+                Cmd::Watchers => match me.extras().watch.clone() {
+                    Some(ui) => ui.cmd_watchers(&key).await,
+                    None => Ok(()),
+                },
+                Cmd::Watcher(args) => match me.extras().watch.clone() {
+                    Some(ui) => ui.cmd_watcher(&key, &args).await,
+                    None => Ok(()),
+                },
                 Cmd::Cancel(texts, token) => {
                     for t in texts {
                         me.say(&key, &t).await?;
@@ -928,18 +1003,10 @@ impl Bot {
         if data.starts_with("pi:") && self.extras().tools.is_some() {
             return self.on_info_press(&press).await;
         }
-        if data.starts_with("wt:") {
-            if press.on.is_none() {
-                // (a press without a message: only stop the spinner, as Python does)
-                let _ = self.channel.answer_press(&press.id, None).await;
-                return Ok(());
-            }
-            // the watchers' buttons are 2e's
-            let _ = self
-                .channel
-                .answer_press(&press.id, Some("Not ported yet in this build."))
-                .await;
-            return Ok(());
+        if data.starts_with("wt:")
+            && let Some(ui) = self.extras().watch.clone()
+        {
+            return ui.on_press(&press).await;
         }
         if data.starts_with("ap:")
             && let Some(relay) = self.extras().approvals.as_ref()
