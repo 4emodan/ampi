@@ -1,0 +1,22 @@
+[package]
+name = "channel"
+description = "Ampi's channel seam (stage 2b, S16): neutral chat types, the Channel trait, a FakeChannel and a conformance suite. No network, nothing Telegram."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+log = "0.4"
+tokio = { version = "1", default-features = false, features = ["sync", "time", "rt", "macros"] }
+
+[features]
+# FakeChannel, EventLog and the conformance suite. Off in the bridge; dev-dependencies of crates that test against
+# the seam turn it on.
+testing = []
+
+[dev-dependencies]
+tokio = { version = "1", default-features = false, features = ["rt", "macros", "time", "sync"] }

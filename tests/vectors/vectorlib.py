@@ -768,6 +768,7 @@ def run_json_text(inp: dict) -> dict:
 PROMPT_PYTHON = "<python>"  # the interpreter that runs the permission MCP server: not part of the contract
 PROMPT_SOCKET = "<runtime>/permission-main.sock"
 PROMPT_TOKEN = "<run-token>"
+PROMPT_TOOLS_SOCKET = "<tools-socket>"
 
 
 def prompt_inputs() -> list[dict]:
@@ -778,6 +779,7 @@ def prompt_inputs() -> list[dict]:
         {"scenario": "private_permissions", "ask_permissions": True},
         {"scenario": "group", "ask_permissions": False, "group": "clip", "title": "Group"},
         {"scenario": "watcher_agent", "name": "w", "task": "Think about the mail."},
+        {"scenario": "social", "allowed_tools": ["Bash(instagram:*)", "Bash(threads:*)"]},
     ]
 
 
@@ -805,6 +807,8 @@ def run_prompt(inp: dict) -> dict:
     if inp["scenario"] == "watcher_agent":  # a pipeline agent step: Services.system_prompt is "" in the engine
         return {"append_system_prompt": pl.AGENT_SYSTEM.format(name=inp["name"], task=inp["task"]), "mcp_config": None,
                 "permission_prompt_tool": None}
+    if inp["scenario"] == "social":  # /social: the private chat's run with only the social MCP server (bot.py: social_setup)
+        return run_social_prompt(inp)
     groups = (Group(-100123, inp["group"], 0, True),) if inp.get("group") else ()
     profile = Profile(name="main", bot_token_env="MAIN_BOT_TOKEN", bot_token="123456:x", owner_ids=frozenset({111}),
                       workspace=Path("/nonexistent/workspace"), model="sonnet", allowed_tools=(), extra_args=(),
@@ -821,6 +825,38 @@ def run_prompt(inp: dict) -> dict:
         args, _env = broker.mcp_setup(PROMPT_TOKEN, PROMPT_PYTHON)
         mcp_config, tool = json.loads(args[args.index("--mcp-config") + 1]), args[args.index("--permission-prompt-tool") + 1]
     return {"append_system_prompt": system, "mcp_config": mcp_config, "permission_prompt_tool": tool}
+
+
+def run_social_prompt(inp: dict) -> dict:
+    """A social-mode run (/social): the system prompt (the bridge's, then SOCIAL_PROMPT: no reactions, no topic, no skills), the
+    --mcp-config of the `social` server, and what else social_setup gives the run. The two socket paths the server is told
+    are the process's own: normalised to <tools-socket> and <runtime>/watchers.sock; the interpreter to <python>."""
+    import os
+    from assistant_bridge import bot as bridge_bot
+    from assistant_bridge.config import Profile
+
+    profile = Profile(name="main", bot_token_env="MAIN_BOT_TOKEN", bot_token="123456:x", owner_ids=frozenset({111}),
+                      workspace=Path("/nonexistent/workspace"), model="sonnet", allowed_tools=tuple(inp["allowed_tools"]),
+                      extra_args=(), groups=(), ask_permissions=False)
+    bot = object.__new__(bridge_bot.ProfileBot)
+    bot.profile, bot.store, bot.system_prompt = profile, _NoSettings(), bridge_bot.bridge_system_prompt(profile)
+    system = bot._system_prompt() + "\n\n" + bridge_bot.SOCIAL_PROMPT
+    saved = {k: os.environ.get(k) for k in ("AMPI_TOOLS_SOCKET", "AMPI_WATCHERS_SOCKET")}
+    os.environ["AMPI_TOOLS_SOCKET"], os.environ["AMPI_WATCHERS_SOCKET"] = PROMPT_TOOLS_SOCKET, "<runtime>/watchers.sock"
+    try:
+        allowed, extra_args, extra_env = bridge_bot.social_setup(profile.allowed_tools)
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+    mcp_config = json.loads(extra_args[extra_args.index("--mcp-config") + 1])
+    for server in mcp_config["mcpServers"].values():
+        server["command"] = PROMPT_PYTHON
+    return {"append_system_prompt": system, "mcp_config": mcp_config, "permission_prompt_tool": None,
+            "allowed_tools": list(allowed), "disallowed_tools": list(bridge_bot.SOCIAL_DENIED), "extra_env": extra_env,
+            "origin": bridge_bot.SOCIAL_ORIGIN}
 
 
 # -------------------------------------------------------------------------------------------------------- registry
@@ -878,5 +914,7 @@ VECTORS: list[Vector] = [
            prompt_inputs, run_prompt,
            note="the exact --append-system-prompt text and --mcp-config JSON a claude run is given (tests/contract/test_bridge_*.py "
                 "compare what the bridge process passes). Normalised: MCP interpreter -> <python>, socket folder -> <runtime>, "
-                "run token -> <run-token>; nothing else varies. The MCP server's command and args are today's Python server."),
+                "run token -> <run-token>; nothing else varies. The MCP server's command and args are today's Python server. "
+                "The social case also holds the run's allowed and extra denied tools, its extra environment and its origin, and "
+                "the social server's own AMPI_TOOLS_SOCKET -> <tools-socket>, AMPI_WATCHERS_SOCKET -> <runtime>/watchers.sock."),
 ]

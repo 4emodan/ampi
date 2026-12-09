@@ -1,0 +1,33 @@
+{
+ "python": "3.12.3",
+ "generator": "tests/vectors/gen_watch_spec_vectors.py",
+ "function": "snapshot_hash(files)",
+ "source": "src/ampi_tools/watch_spec.py:snapshot_hash",
+ "note": "sha256 over, for each path in Python's sorted order (code points), path UTF-8 + NUL + hex sha256(content) + LF. Unlike snapshot_hash.json this file adds the size limits (fill), separators in paths and ordering traps. A path that cannot be encoded (a lone surrogate) raises UnicodeEncodeError in Python and is not in the vectors",
+ "cases": [
+  {"input": {"note": "empty", "files": {}}, "output": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"},
+  {"input": {"note": "one empty file", "files": {"watcher.toml": ""}}, "output": "13953b79c43118df653bc035cd67f6f38eda5873abff6ce3b4d12499d3da2d67"},
+  {"input": {"note": "a typical snapshot", "files": {"watcher.toml": "name = \"x\"\n", "lib/m.py": "print()\n", "prompts/p.md": "Do it.\n", "templates/t.txt": "{{item.x}}"}}, "output": "50c2de9a45e3c6bec2d5eefaa1219190806362262ce5e566d2ca8e489116e970"},
+  {"input": {"note": "insertion order does not matter (a)", "files": {"a": "1", "b": "2", "c": "3"}}, "output": "2189ba7acc19ee18588c965d448d276083360917de49761e34e92aa433d0718f"},
+  {"input": {"note": "insertion order does not matter (b)", "files": {"c": "3", "a": "1", "b": "2"}}, "output": "2189ba7acc19ee18588c965d448d276083360917de49761e34e92aa433d0718f"},
+  {"input": {"note": "sorted by code point: upper case, underscore, lower case, digits", "files": {"b": "1", "B": "2", "_": "3", "a": "4", "0": "5", "~": "6"}}, "output": "49b539ac57d2a6031c389cc83e7315150068ed60f00f916a073ab0f5083db1d2"},
+  {"input": {"note": "sorted by UTF-8 bytes = code points: U+FF5E before U+1F600 (UTF-16 order differs)", "files": {"lib/\uff5e.py": "1", "lib/\ud83d\ude00.py": "2"}}, "output": "70e56d038b265560fbcf79658e1ee4c2db4c4f55923ffb7cb78ccf92f08c88bf"},
+  {"input": {"note": "sorted by UTF-8 bytes: \u00e9 after z", "files": {"lib/z": "1", "lib/\u00e9": "2", "lib/e": "3"}}, "output": "d2bfd59c1d873977dfc4b7431442e2e2207ca1bbad7e61259bcb56be653446b9"},
+  {"input": {"note": "slash sorts before dot-less names (a/b vs a.b vs a-b)", "files": {"a/b": "1", "a.b": "2", "a-b": "3", "a_b": "4", "a0": "5"}}, "output": "5ba751b26af00a1bfebbedd0f043dbd0270ff580489b9f8597b54d2719b4e47e"},
+  {"input": {"note": "prefix sorts first (a, a/b, a/b/c)", "files": {"a/b/c": "1", "a": "2", "a/b": "3"}}, "output": "58bf5fae520bc9e92a8879f54abd3702c8191dd7851b1ffca2881d8679ebc666"},
+  {"input": {"note": "NUL in a path (path + NUL separator)", "files": {"lib/x\u0000y": "nul in name", "lib/x": "y"}}, "output": "10d6d742676b53b29b377decaefa650ca3db43a4ba31919f057585207b921d75"},
+  {"input": {"note": "a path that looks like the separator", "files": {"a": "", "a\u00000000000000000000000000000000000000000000000000000000000000000000\nb": ""}}, "output": "f3bd930d307dcf212c96c8d12d92b96711cacfb58ac142b4a3ced92b8aeda61b"},
+  {"input": {"note": "path with an embedded newline", "files": {"a\nb": "1", "a": "2"}}, "output": "4ebf75c5de750f627f5c1ce6b44f2f605ae6435c8b7f079db8e852ca20eedbee"},
+  {"input": {"note": "every byte value", "files": {"a": {"b64": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn+AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq+wsbKztLW2t7i5uru8vb6/wMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t/g4eLj5OXm5+jp6uvs7e7v8PHy8/T19vf4+fr7/P3+/w=="}}}, "output": "f1b597c5059501606d138be3ad4001a33c99c05c01d9d3ca21ce198f053abf86"},
+  {"input": {"note": "invalid UTF-8 content hashes as bytes", "files": {"a": {"b64": "/+8="}}}, "output": "d83400c52931bd5169d5db329a64af00ed94053e16ca56e4f2455a32a6f7397b"},
+  {"input": {"note": "CRLF and LF differ", "files": {"a": "x\r\ny\r\n", "b": "x\ny\n"}}, "output": "2e15e7478782aea9818dea6c305c77820050f992dc25eb51fa887b1435a9ffb5"},
+  {"input": {"note": "non-ASCII content and path", "files": {"lib/gr\u00fc\u00dfe.py": "caf\u00e9 \ud83d\ude00 e\u0301"}}, "output": "77ca37c80c8cf1235469b4240795101d8224fa39163448de08586b560fd6ce5e"},
+  {"input": {"note": "NFC vs NFD paths are different", "files": {"lib/\u00e9.py": "1", "lib/e\u0301.py": "1"}}, "output": "8aa8abcb59e788d35393873e01461a8cdbd94654b9dc5be527b5b51e6351cdd4"},
+  {"input": {"note": "lone surrogate code points cannot be in a path here, but U+FFFD can", "files": {"lib/\ufffd.py": "x"}}, "output": "3bc82fea57fc8affb6a51be10d13c29e2e73a673cba8b00420f018908d15fd1d"},
+  {"input": {"note": "a 256 KB file", "files": {"lib/a.py": {"fill": "a", "n": 262144}}}, "output": "a87161098db191a033b66978a5aa472363805a40481039f943a958a57d997268"},
+  {"input": {"note": "a 1 MB file", "files": {"lib/a.py": {"fill": "0123456789abcdef", "n": 65536}}}, "output": "e802ece6d74ab1ab0f17a425f100bee99eabec6ebd2f15d0b874114d2d68bed4"},
+  {"input": {"note": "many small files", "files": {"lib/f000.py": "0", "lib/f001.py": "1", "lib/f002.py": "2", "lib/f003.py": "3", "lib/f004.py": "4", "lib/f005.py": "5", "lib/f006.py": "6", "lib/f007.py": "7", "lib/f008.py": "8", "lib/f009.py": "9", "lib/f010.py": "10", "lib/f011.py": "11", "lib/f012.py": "12", "lib/f013.py": "13", "lib/f014.py": "14", "lib/f015.py": "15", "lib/f016.py": "16", "lib/f017.py": "17", "lib/f018.py": "18", "lib/f019.py": "19", "lib/f020.py": "20", "lib/f021.py": "21", "lib/f022.py": "22", "lib/f023.py": "23", "lib/f024.py": "24", "lib/f025.py": "25", "lib/f026.py": "26", "lib/f027.py": "27", "lib/f028.py": "28", "lib/f029.py": "29", "lib/f030.py": "30", "lib/f031.py": "31", "lib/f032.py": "32", "lib/f033.py": "33", "lib/f034.py": "34", "lib/f035.py": "35", "lib/f036.py": "36", "lib/f037.py": "37", "lib/f038.py": "38", "lib/f039.py": "39", "lib/f040.py": "40", "lib/f041.py": "41", "lib/f042.py": "42", "lib/f043.py": "43", "lib/f044.py": "44", "lib/f045.py": "45", "lib/f046.py": "46", "lib/f047.py": "47", "lib/f048.py": "48", "lib/f049.py": "49", "lib/f050.py": "50", "lib/f051.py": "51", "lib/f052.py": "52", "lib/f053.py": "53", "lib/f054.py": "54", "lib/f055.py": "55", "lib/f056.py": "56", "lib/f057.py": "57", "lib/f058.py": "58", "lib/f059.py": "59"}}, "output": "d89588e5fe76d43529bba7371d2176152278e563731dcd10b69f935f0e71f23c"},
+  {"input": {"note": "same content, two names", "files": {"a": "same", "b": "same"}}, "output": "8d0ff2ac254d73fe8fa269b0f0cd93f172b52cd4a25cb2cdd44d500aaf9f4ba8"},
+  {"input": {"note": "empty path", "files": {"": "x"}}, "output": "b4c40849c21d62ef38523d4f439392cf0761df4deb7e9bab546f2e0444ee1c17"}
+ ]
+}

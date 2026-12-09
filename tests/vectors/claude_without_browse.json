@@ -1,0 +1,20 @@
+{
+ "python": "3.12.3",
+ "generator": "tests/vectors/gen_claude_argv.py",
+ "function": "bot.without_browse(tools) -> tuple",
+ "source": "src/assistant_bridge/bot.py:without_browse",
+ "note": "drops every rule for which is_browse_rule is true, keeps order and duplicates",
+ "cases": [
+  {"input": {"tools": []}, "output": {"tools": []}},
+  {"input": {"tools": ["Read"]}, "output": {"tools": ["Read"]}},
+  {"input": {"tools": ["Bash"]}, "output": {"tools": []}},
+  {"input": {"tools": ["Read", "Bash", "Edit"]}, "output": {"tools": ["Read", "Edit"]}},
+  {"input": {"tools": ["Bash(ls:*)", "Bash(browse:*)", "Bash(ls:*)"]}, "output": {"tools": ["Bash(ls:*)", "Bash(ls:*)"]}},
+  {"input": {"tools": ["Read", "Read", "Bash(info:*)", "Read"]}, "output": {"tools": ["Read", "Read", "Read"]}},
+  {"input": {"tools": ["Bash(env:*)", "Bash(git status)", "Bash(*)", "Bash(cat:*)"]}, "output": {"tools": ["Bash(git status)", "Bash(cat:*)"]}},
+  {"input": {"tools": ["WebFetch", "WebSearch", "Bash(checkout:*)", "Bash(payment:*)", "mcp__ampi__approve"]}, "output": {"tools": ["WebFetch", "WebSearch", "mcp__ampi__approve"]}},
+  {"input": {"tools": ["Edit(./**)", "Bash(instagram:*)", "Bash(threads:*)", "Bash(python3:*)", "Bash(tool:*)"]}, "output": {"tools": ["Edit(./**)", "Bash(instagram:*)", "Bash(threads:*)", "Bash(tool:*)"]}},
+  {"input": {"tools": ["Bash()", "Bash(ls)", " Bash "]}, "output": {"tools": ["Bash(ls)"]}},
+  {"input": {"tools": ["", "Bash(ls", "Read"]}, "output": {"tools": ["", "Bash(ls", "Read"]}}
+ ]
+}

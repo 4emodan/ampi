@@ -8,6 +8,11 @@ Behaviour is chosen with FAKE_CLAUDE_MODE:
   garbage  print non-JSON output and exit 1
   sleep    sleep for a long time
   stubborn like sleep, but ignores SIGTERM (only SIGKILL stops it)
+  term     like sleep, but exits at once (status 0) when it gets SIGTERM
+Both stubborn and term append {"signal": "TERM", "pid": pid} to FAKE_CLAUDE_LOG + ".signals" (if FAKE_CLAUDE_LOG is set) when
+they get SIGTERM. The handler is installed before the run's "started" line is written, so a test that has seen the run
+start (or its log line) can signal it without a race. SIGKILL cannot be seen: its mark is a process that is gone and no
+second line in that file.
 Every invocation appends its arguments to FAKE_CLAUDE_LOG (one JSON line) if set. The line also holds its `pid`, `home`
 and `path` (the HOME and PATH it was given), and `env_names`: the
 sorted names (never the values) of environment variables that look like secrets or Ampi's own (ANTHROPIC_*, CLAUDE_*,
@@ -171,6 +176,24 @@ if "--version" in args:
     print("0.0.0 (fake claude)")
     sys.exit(0)
 
+
+def log_signal(name: str) -> None:
+    log_path = os.environ.get("FAKE_CLAUDE_LOG")
+    if log_path:
+        with open(log_path + ".signals", "a", encoding="utf-8") as f:
+            f.write(json.dumps({"signal": name, "pid": os.getpid()}) + "\n")
+
+
+if os.environ.get("FAKE_CLAUDE_MODE") in ("term", "stubborn"):
+    import signal
+
+    def on_term(_signum, _frame):
+        log_signal("TERM")
+        if os.environ.get("FAKE_CLAUDE_MODE") == "term":
+            os._exit(0)
+
+    signal.signal(signal.SIGTERM, on_term)
+
 if os.environ.get("FAKE_CLAUDE_LOG"):  # "started" (its pid), before it reads its prompt: tests wait on it, not on a sleep
     with open(os.environ["FAKE_CLAUDE_LOG"] + ".started", "a", encoding="utf-8") as f:
         f.write(json.dumps({"started": os.getpid()}) + "\n")
@@ -180,11 +203,7 @@ mode = os.environ.get("FAKE_CLAUDE_MODE", "echo")
 script_file = os.environ.get("FAKE_CLAUDE_SCRIPT")
 log_call(prompt, run_script(script_file) if script_file else None)
 
-if mode == "sleep":
-    time.sleep(60)
-elif mode == "stubborn":
-    import signal
-    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+if mode in ("sleep", "term", "stubborn"):
     time.sleep(60)
 elif mode == "garbage":
     print("something went wrong", file=sys.stderr)

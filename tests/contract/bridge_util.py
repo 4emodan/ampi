@@ -10,6 +10,7 @@ import json
 import os
 import re
 import sqlite3
+import sys
 import time
 import uuid
 from pathlib import Path
@@ -113,6 +114,8 @@ def bridge_env(ct: ContractEnv, script: bool = False, **extra: str | None) -> di
     env: dict[str, str | None] = {
         TOKEN_ENV: TOKEN, "ANTHROPIC_API_KEY": FAKE_API_KEY, "ANTHROPIC_AUTH_TOKEN": FAKE_AUTH_TOKEN,
         "AMPI_TOOLS_SOCKET": str(tools_socket_path(ct)),
+        # what runs the social MCP server in the Rust bridge (a deployment input; the Python bridge uses sys.executable)
+        "AMPI_PYTHON": sys.executable,
     }
     if script:
         env["FAKE_CLAUDE_SCRIPT"] = str(script_path(ct))
@@ -182,13 +185,20 @@ def owner_says(tg: TelegramFake, text: str, thread: int = 0, **extra: Any) -> in
     return update["message"]["message_id"]
 
 
-def tap(tg: TelegramFake, message_id: int, data: str, user: int = OWNER, text: str = "", chat: int = OWNER) -> str:
-    """A tap on an inline button of the bot's message `message_id` (with its text); returns the callback query's id."""
+def tap(tg: TelegramFake, message_id: int, data: str, user: int = OWNER, text: str = "", chat: int = OWNER,
+        edit_date: int | None = None, with_message: bool = True) -> str:
+    """A tap on an inline button of the bot's message `message_id` (with its text); returns the callback query's id.
+    `edit_date` marks the message as edited (a tampered request); `with_message=False` is a press Telegram delivers without
+    `message` (an inaccessible or inline message): the update has no `message` key at all."""
     message = {"message_id": message_id, "date": int(time.time()), "chat": {"id": chat, "type": "private"},
                "from": {"id": 123456, "is_bot": True, "first_name": "Fake", "username": "fake_bot"}, "text": text}
+    if edit_date is not None:
+        message["edit_date"] = edit_date
     cq_id = "cb-" + uuid.uuid4().hex[:8]
-    tg.push_update(TOKEN, {"callback_query": {"id": cq_id, "from": {"id": user, "is_bot": False, "first_name": "Owner"},
-                                              "message": message, "chat_instance": "fake", "data": data}})
+    query = {"id": cq_id, "from": {"id": user, "is_bot": False, "first_name": "Owner"}, "chat_instance": "fake", "data": data}
+    if with_message:
+        query["message"] = message
+    tg.push_update(TOKEN, {"callback_query": query})
     return cq_id
 
 
@@ -241,25 +251,74 @@ def golden_args(scenario: str) -> dict:
     raise AssertionError(f"no golden case {scenario!r} in {GOLDEN_ARGS}")
 
 
+PYTHON_MCP_ARGS = {"ampi": ["-I", "-m", "assistant_bridge.permission_mcp"], "social": ["-I", "-m", "assistant_bridge.social_mcp"]}
+RUST_PERMISSION_MCP = "permission-mcp"  # the installed binary's name (docs/rust/stage2-bridge.md S8: /usr/local/lib/ampi-bridge/permission-mcp)
+PERMISSION_MCP_ENV = "AMPI_CT_PERMISSION_MCP"  # a path to the Rust binary: what the bridge under test writes as the `ampi` command
+
+
+def normalize_mcp_server(name: str, server: dict) -> str:
+    """Normalises one server of an observed --mcp-config in place, strictly, and returns which form it was: "python" or "rust".
+
+    The golden file (bridge_claude_args.json) holds the Python form: command "<python>", args `-I -m assistant_bridge.<module>`.
+    Accepted, and nothing else:
+      - python: an absolute interpreter path (last component starts with `python`) and exactly the args of PYTHON_MCP_ARGS[name] (any server);
+      - rust (only the permission server "ampi"): an absolute path to the `permission-mcp` binary (the path in
+        $AMPI_CT_PERMISSION_MCP when that is set, else any absolute path whose last component is `permission-mcp`) and `args == []`.
+    The Rust form is then written in the golden's form (command "<python>", the Python args), so that one golden serves both: the
+    env part of the config is compared as it is, with the same normalisation either way. A social server is always the Python one
+    (social stays Python: S7 option B)."""
+    command, args = server["command"], server["args"]
+    assert isinstance(command, str) and command.startswith("/"), f"MCP server {name}: command is not an absolute path: {command!r}"
+    if args == PYTHON_MCP_ARGS[name]:
+        assert command.rsplit("/", 1)[-1].startswith("python"), f"MCP server {name}: the interpreter is not a python: {command!r}"
+        form = "python"
+    else:
+        pinned = os.environ.get(PERMISSION_MCP_ENV)
+        assert name == "ampi" and args == [], f"MCP server {name}: neither the Python form nor the Rust form: {command!r} {args!r}"
+        assert command == pinned if pinned else command.rsplit("/", 1)[-1] == RUST_PERMISSION_MCP, \
+            f"MCP server {name}: the Rust command is not {pinned or RUST_PERMISSION_MCP!r}: {command!r}"
+        form = "rust"
+    server["command"], server["args"] = "<python>", list(PYTHON_MCP_ARGS[name])
+    return form
+
+
+def mcp_command_form(argv: list[str]) -> str:
+    """"python" or "rust": the form of the permission server's command in a claude argv (asserts it is one of the two)."""
+    config = json.loads(value_after(argv, "--mcp-config"))
+    return normalize_mcp_server("ampi", config["mcpServers"]["ampi"])
+
+
 def observed_args(ct: ContractEnv, argv: list[str]) -> dict:
-    """What a claude argv carries of the golden case, normalised the way the golden file says: the MCP server's interpreter
-    becomes "<python>", the runtime folder "<runtime>", the run token (32 hex digits, random) "<run-token>"."""
+    """What a claude argv carries of the golden case, normalised the way the golden file says: the MCP server's command becomes
+    "<python>" (normalize_mcp_server: the Python form or, for the permission server, the Rust binary), the runtime folder
+    "<runtime>", the run token (32 hex digits, random) "<run-token>"."""
     mcp = tool = None
     if "--mcp-config" in argv:
         mcp = json.loads(value_after(argv, "--mcp-config"))
-        for server in mcp["mcpServers"].values():
-            assert isinstance(server["command"], str)
-            server["command"] = "<python>"
+        for name, server in mcp["mcpServers"].items():
+            normalize_mcp_server(name, server)
             env = server.get("env", {})
             if "AMPI_RUN" in env:
                 assert re.fullmatch(r"[0-9a-f]{32}", env["AMPI_RUN"]), env["AMPI_RUN"]
                 env["AMPI_RUN"] = "<run-token>"
             if "AMPI_PERMISSION_SOCKET" in env:
                 env["AMPI_PERMISSION_SOCKET"] = env["AMPI_PERMISSION_SOCKET"].replace(str(ct.runtime_dir), "<runtime>")
+            if "AMPI_WATCHERS_SOCKET" in env:  # (a social run's server: the bridge's own sockets)
+                env["AMPI_WATCHERS_SOCKET"] = env["AMPI_WATCHERS_SOCKET"].replace(str(ct.runtime_dir), "<runtime>")
+            if env.get("AMPI_TOOLS_SOCKET") == str(tools_socket_path(ct)):
+                env["AMPI_TOOLS_SOCKET"] = "<tools-socket>"
     if "--permission-prompt-tool" in argv:
         tool = value_after(argv, "--permission-prompt-tool")
     system = value_after(argv, "--append-system-prompt") if "--append-system-prompt" in argv else None
     return {"append_system_prompt": system, "mcp_config": mcp, "permission_prompt_tool": tool}
+
+
+def claude_signals(ct: ContractEnv) -> list[dict]:
+    """The signals fake claude (modes "term" and "stubborn") has seen, in order: {"signal": "TERM", "pid": ...}."""
+    path = ct.claude_log.with_name(ct.claude_log.name + ".signals")
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text().splitlines()]
 
 
 def children_of(pid: int) -> list[int]:

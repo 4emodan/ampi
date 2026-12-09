@@ -1,0 +1,22 @@
+[package]
+name = "pytext"
+description = "Python 3.12.3 text semantics for Ampi's Rust port: Unicode tables, str helpers and a translator from Python `re` to the regex and fancy-regex crates."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+fancy-regex = "0.16"
+regex = "1"
+
+[build-dependencies]
+serde_json = "1"
+
+[dev-dependencies]
+pyjson = { path = "../pyjson" }
+serde_json = "1"

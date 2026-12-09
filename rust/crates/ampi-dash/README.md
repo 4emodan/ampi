@@ -17,8 +17,8 @@ behind the same systemd socket as the Python `dash.py`. Linux only (it takes its
 | serde_json | 1 | |
 | serde_urlencoded | 0.7 | |
 | tokio | 1 | rt, net, time, sync, macros (current_thread only) |
-| unix-rpc | git rev 631f34c4978346679902d4010dcabe3a72999854 | tokio |
-| web-session | git rev 631f34c4978346679902d4010dcabe3a72999854 | |
+| unix-rpc | git rev 4b9fbe2546e43916bea1a6934e92205196b87a9b | tokio |
+| web-session | git rev 4b9fbe2546e43916bea1a6934e92205196b87a9b | |
 
 Dev-dependencies: scraper 0.23 (HTML parser for the page tests), tokio (io-util added), tower 0.5 (util).
 

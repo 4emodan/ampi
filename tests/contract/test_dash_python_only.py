@@ -147,11 +147,20 @@ def test_a_query_string_does_not_change_the_page(dash):
 
 @pytest.mark.parametrize("path", ["/nope", "/index.html", "/abilities.html", "/static/hub.css", "/address-book",
                                   "/address-book.html", "/address-book.js", "/hub.js.map", "/..", "/%2e%2e/etc/passwd",
-                                  "/hub.css/", "/Hub.css", "/login", "/api"])
+                                  "/hub.css/", "/Hub.css", "/api"])
 def test_unknown_paths_are_404_json(dash, path):
     resp = dash.http.request("GET", path)
     assert (resp.status, resp.json()) == (404, {"error": "not found"})
     assert resp.header("Content-Type") == "application/json; charset=utf-8"
+
+
+# /login is the sign-in link's path (b047d0c): dash.py moves a well-formed key into the fragment, anything else goes home.
+@pytest.mark.parametrize("query, location", [("", "/ampi/"), ("?k=" + "a" * 43, "/ampi/#k=" + "a" * 43),
+                                             ("?k=short", "/ampi/"), ("?k=" + "a" * 43 + "&k=" + "b" * 43, "/ampi/")])
+def test_login_redirects_into_the_fragment(dash, query, location):
+    resp = dash.http.request("GET", "/login" + query)
+    assert (resp.status, resp.header("Location")) == (303, location)
+    assert not dash.tools.seen()
 
 
 def test_unknown_and_wrong_method_api_paths_are_404_after_the_session_check(dash):

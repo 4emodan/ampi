@@ -1,0 +1,14 @@
+watchers list                         all watchers, status, risk, today's runs
+watchers show NAME                     what a watcher does, its permissions and limits
+watchers runs NAME [--limit N]         recent runs
+watchers logs RUN_ID                   every step of one run (inputs, outputs, errors)
+watchers space NAME                    the watcher's saved data
+watchers audit NAME                    actions it took (from ampi-tools)
+watchers lib                           shared helper scripts
+watchers build NAME "what it should do"           (owner's chat) start the builder (Opus)
+watchers build NAME --change "what to change"     (owner's chat) change an existing watcher
+watchers validate NAME / test NAME [--items N]    check the files in watchers/NAME/ / dry run on recent items
+watchers propose NAME [--here]         (builder only) send the owner the approval request; --here: its messages
+                                       go to the topic the build was asked for in
+watchers pause NAME / run NAME / retry RUN_ID     (owner's chat) pause / run now / retry a failed run
+Resuming, deleting and approving are buttons for the owner (/watchers, /watcher NAME).
