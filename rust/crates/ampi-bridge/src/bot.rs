@@ -239,7 +239,7 @@ impl Bot {
         let _ = self.extras.set(extras);
     }
 
-    fn extras(&self) -> &Extras {
+    pub(crate) fn extras(&self) -> &Extras {
         static NONE: OnceLock<Extras> = OnceLock::new();
         self.extras
             .get()

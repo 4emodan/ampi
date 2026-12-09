@@ -796,7 +796,15 @@ impl Relay {
             .await;
             return Ok(());
         }
-        // (2e: `if resp.ok and resp.watcher`, the watcher engine is told to look at its watchers now)
+        if flag(&resp, "ok")
+            && flag(&resp, "watcher")
+            && let Some(ui) = bot.extras().watch.clone()
+        {
+            // A watcher was turned on (or its action decided): the engine picks it up now, not in a minute.
+            let engine = Arc::clone(ui.engine());
+            engine.mark_dirty();
+            tokio::spawn(async move { engine.sync_soon().await });
+        }
         let outcome = if flag(&resp, "ok") {
             let mark = match get(&resp, "status") {
                 Some(Value::Str(st)) => match st.to_string_lossy().as_ref() {
