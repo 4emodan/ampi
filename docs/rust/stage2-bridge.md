@@ -152,7 +152,7 @@ What merges incrementally: everything in 2a to 2e merges to `main` as library co
 
 ## 4. Decision 2: crates
 
-All in the Ampi workspace `rust/` (resolver 3, edition 2024, rust-version 1.88, `unsafe_code = forbid`,
+All in the Ampi workspace `rust/` (resolver 3, edition 2024, rust-version 1.89, `unsafe_code = forbid`,
 clippy `unwrap_used` and `expect_used` denied, release profile as today: `opt-level "s"`, lto, one codegen
 unit, panic abort, strip). Ampi-only unless stated.
 
