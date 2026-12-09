@@ -1750,9 +1750,13 @@ engine per profile and binds the control socket before the brokers.
    `validate`/`test`/`propose` without a name, a non-numeric `limit` or `items`, and a `cmd` that is a list or dict.
 3. `/watcher NAME` sent from a topic sends its buttons to the main chat (the plain texts stay in the topic).
 
-**Known small differences, left as they are:** the library catalog lists `.py` files differently from Python in an odd
-case; `BUILDER.md` is embedded (above); `list`/`show` print zeros where Python's counters are absent; `check_parked`
-treats an unparsable `until` as expired where Python raises.
+**Known small differences, left as they are** (from the 2e review; none reachable in normal use):
+- `lib_catalog` skips a library file named exactly `.py`, which Python's glob would list, and swallows `mkdir` and
+  read errors that Python raises;
+- `BUILDER.md` is embedded (above);
+- `list` and `show` print zeros when reading today's counters (`db.today`, `queued_count`) fails, where Python raises
+  and the reply is lost;
+- `check_parked` treats an unparsable `until` as expired, where Python raises and skips that pass.
 
 **Not ported / different, with reasons:** nothing of the watchers' behaviour is left out except the three cuts above
 (`/cancel` extra, migration, `cli.py`). Times use wall-clock (civil) arithmetic as B1 does.
