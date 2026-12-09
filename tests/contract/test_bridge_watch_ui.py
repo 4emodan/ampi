@@ -323,10 +323,11 @@ def test_other_decisions_do_not_make_the_engine_look(ct, tg, tools_sock, fleet, 
     assert len(tools_sock.seen("watch.list")) == before
 
 
-def protect_answer(tools_sock, wanted: int):
-    """telegram.protect is refused (so the bridge says it again at its next tick, every 3 s) until a list holds `wanted`."""
+def protect_answer(tools_sock, *wanted: int):
+    """telegram.protect is refused (so the bridge says it again at its next tick, every 3 s) until a list holds all of
+    `wanted` (the engine loads watchers one by one, so a list may hold some of their chats only)."""
     def answer(request, seen):
-        return {"ok": True} if wanted in request["ids"] else {"ok": False, "error": "try again"}
+        return {"ok": True} if set(wanted) <= set(request["ids"]) else {"ok": False, "error": "try again"}
     tools_sock.on("telegram.protect", answer)
 
 
@@ -340,16 +341,17 @@ def test_the_chats_of_telegram_triggers_are_protected_with_the_bots_and_groups(c
     seed_db(ct, trigger_state_row("one", one.spec.triggers[0], {"last_id": 3, "peer_id": -1002}),
             trigger_state_row("two", two.spec.triggers[0], {"last_id": 3, "peer_id": -1001}),
             trigger_state_row("three", three.spec.triggers[0], {"seen": [], "peer_id": -1005}))  # (not a Telegram trigger: ignored)
-    protect_answer(tools_sock, -1002)
+    protect_answer(tools_sock, -1002, -1001)
     bridge = boot(ct, tg, targets, groups=True)
-    final = tools_sock.wait_request("telegram.protect", where=lambda s: -1002 in s.request["ids"], timeout=40)
+    final = tools_sock.wait_request("telegram.protect", where=lambda s: {-1002, -1001} <= set(s.request["ids"]), timeout=40)
     assert final.request["cmd"] == "telegram.protect" and final.request["complete"] is True
     assert final.request["ids"] == sorted({-1002, -1001, GROUP, 123456})
     # (the first lists, before the engine knew its watchers, held the bot and the group only)
     first = tools_sock.seen("telegram.protect")[0].request
     # (Python says complete; the Rust bridge says incomplete until its engines have synced, while the database holds a
     # telegram.new trigger: stricter on purpose, docs/rust/stage2-bridge.md section 24)
-    assert first["ids"] == sorted({GROUP, 123456}) and first["complete"] in (True, False)
+    python_bridge = "assistant_bridge.main" in targets.bridge
+    assert first["ids"] == sorted({GROUP, 123456}) and first["complete"] is python_bridge
 
 
 @slow
