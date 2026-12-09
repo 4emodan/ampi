@@ -95,10 +95,9 @@ fn int_or(v: &Value, default: i64) -> Result<i64, ()> {
         Value::Int(n) => n.to_i64().ok_or(()),
         Value::Bool(b) => Ok(i64::from(*b)),
         Value::Float(f) if f.is_finite() => Ok(*f as i64),
-        Value::Str(p) => {
-            watch_spec::py::int_of(&pytext::strs::strip(&p.to_string_lossy()).replace('_', ""))
-                .map_err(|_| ())
-        }
+        Value::Str(p) => super::pydt::int_of_str(&p.to_string_lossy())
+            .map_err(|_| ())
+            .and_then(|n| n.to_i64().ok_or(())),
         _ => Err(()),
     }
 }
@@ -375,7 +374,7 @@ impl Control {
                 let mut files: Vec<(String, Vec<u8>)> = Vec::new();
                 if let Value::Dict(d) = get(&got, "files") {
                     for (p, data) in d {
-                        let Ok(raw) = super::b64::decode(&str_of(data)) else {
+                        let Ok(raw) = super::b64::decode_value(data) else {
                             return Ended::Crash;
                         };
                         files.push((p.to_string_lossy().into_owned(), raw));
@@ -516,6 +515,9 @@ impl Control {
                 // A run reading strangers' posts could be talked into starting it over and over: once per 10 minutes,
                 // never while a run is waiting, and quiet hours apply (owner=False).
                 let Some(n) = name else { return Ended::Crash };
+                // One guard over the check and the enqueue (Python has no await between them): two requests at
+                // once cannot both pass the gap check. Nothing below awaits.
+                let mut runs = lock(&self.social_runs);
                 match e.db.busy_count(&e.profile, n) {
                     Ok(0) => {}
                     Ok(_) => {
@@ -525,7 +527,7 @@ impl Control {
                     }
                     Err(_) => return Ended::Crash,
                 }
-                let last = lock(&self.social_runs).get(&e.profile).copied();
+                let last = runs.get(&e.profile).copied();
                 if last.is_some_and(|t| t.elapsed() < SOCIAL_RUN_GAP) {
                     return Ended::Text(format!(
                         "{n} was started from here less than 10 minutes ago; not again yet."
@@ -537,7 +539,7 @@ impl Control {
                 };
                 if text.starts_with("Queued ") {
                     // a refused start doesn't count
-                    lock(&self.social_runs).insert(e.profile.clone(), Instant::now());
+                    runs.insert(e.profile.clone(), Instant::now());
                 }
                 Ended::Text(text)
             }
@@ -721,4 +723,21 @@ pub async fn show_text(e: &Engine, name: Option<&str>) -> String {
         e.db.queued_count(&e.profile, name).unwrap_or(0)
     ));
     lines.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn int_or_follows_python_int_of_a_string() {
+        let s = |t: &str| Value::Str(pyjson::PyStr::from(t));
+        assert_eq!(int_or(&s("1_0"), 3), Ok(10));
+        assert_eq!(int_or(&s(" -5 "), 3), Ok(-5));
+        assert_eq!(int_or(&s("+7"), 3), Ok(7));
+        assert_eq!(int_or(&s(""), 3), Ok(3));
+        for bad in ["1__0", "_1", "1_", "1.5", "--1", "0x10", "1 0"] {
+            assert_eq!(int_or(&s(bad), 3), Err(()), "{bad}");
+        }
+    }
 }

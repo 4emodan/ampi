@@ -559,6 +559,9 @@ impl Engine {
         if !watch_spec::consts::NAME_RE.is_full(name).unwrap_or(false) {
             return "The name must be lowercase letters, digits, - or _ (up to 40).".to_owned();
         }
+        // The checks and the start are one step (Python has no await between them): two requests at once cannot
+        // both pass. Nothing below awaits.
+        let _gate = lock(&self.build_gate);
         if lock(&self.st).builds.values().any(|t| !t.is_finished()) {
             return "The builder is already working on another watcher; one at a time. Wait for its report.".to_owned();
         }
