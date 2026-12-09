@@ -13,10 +13,17 @@
 //! raises, the Rust function returns a [`PyError`] with the exception's class name and `str(exception)`; the engine
 //! (B2) turns it into the same failure text.
 
+pub mod b64;
+pub mod control;
+pub mod engine;
+pub mod engine_ops;
 pub mod failure;
 pub mod helpers;
+pub mod pipeline;
 pub mod pydt;
+pub mod social_stub;
 pub mod triggers;
+pub mod ui;
 
 use std::fmt;
 use std::future::Future;
