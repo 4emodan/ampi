@@ -472,7 +472,9 @@ fn protected_chats(
         }
     };
     let mut ids: Vec<i64> = Vec::new();
-    let mut complete = true;
+    // Deliberately stricter than Python (docs section 24): before an engine's first sync its `telegram.new` peers are
+    // unknown, so while the watch database remembers such a trigger the list says incomplete (the daemon asks again).
+    let mut complete = !startup_incomplete(lock(engines).values().all(|e| e.is_synced()), wdb);
     for p in profiles {
         ids.extend(bot_id_of_token(&p.bot_token));
         ids.extend(p.groups.iter().map(|g| g.chat_id));
@@ -514,6 +516,26 @@ fn protected_chats(
     ids.sort_unstable();
     ids.dedup();
     (ids, complete)
+}
+
+/// Whether the protect list must say incomplete because the engines have not all synced and the watch database
+/// remembers a `telegram.new` trigger.
+fn startup_incomplete(all_synced: bool, wdb: &WatchDb) -> bool {
+    !all_synced && has_telegram_new_trigger(wdb)
+}
+
+/// Whether the watch database remembers a `telegram.new` trigger: its state has a `peer_id`. A database that cannot be
+/// read counts as yes (fail closed).
+fn has_telegram_new_trigger(wdb: &WatchDb) -> bool {
+    wdb.with_connection(|c| {
+        let n: i64 = c.query_row(
+            "SELECT COUNT(*) FROM wt_triggers WHERE state LIKE '%\"peer_id\"%'",
+            [],
+            |r| r.get(0),
+        )?;
+        Ok(n > 0)
+    })
+    .unwrap_or(true)
 }
 
 /// `[%s] %s is missing or not owned by root: Claude could give itself settings or hooks.`
@@ -620,5 +642,41 @@ mod tests {
         assert!(why.contains("not complete") && why.ends_with("Missing: a; b"));
         // 2e ported the last parts: a build with the feature starts
         assert_eq!(refusal(true, MISSING_PARTS), None);
+    }
+
+    #[test]
+    fn until_the_engines_sync_a_telegram_new_trigger_makes_the_protect_list_incomplete() {
+        let dir = std::env::temp_dir().join(format!("ampi-wt-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap_or_default();
+        let wdb = WatchDb::open(
+            &dir.join("b.db"),
+            Arc::new(channel_telegram::ids::TelegramColumns),
+        )
+        .unwrap();
+        let add = |ident: &str, state: &str| {
+            wdb.with_connection(|c| {
+                c.execute(
+                    "INSERT INTO wt_triggers VALUES ('p', 'w', ?, ?, 'now')",
+                    [ident, state],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        };
+        assert!(!has_telegram_new_trigger(&wdb));
+        add("a", r#"{"seen": ["x"]}"#);
+        assert!(
+            !has_telegram_new_trigger(&wdb),
+            "other triggers do not count"
+        );
+        assert!(!startup_incomplete(false, &wdb));
+        add("b", r#"{"last_id": 4, "peer_id": null}"#);
+        assert!(has_telegram_new_trigger(&wdb));
+        assert!(startup_incomplete(false, &wdb));
+        assert!(
+            !startup_incomplete(true, &wdb),
+            "after the first sync the engines know"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
