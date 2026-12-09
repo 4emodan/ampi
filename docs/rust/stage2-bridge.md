@@ -1715,15 +1715,31 @@ engine per profile and binds the control socket before the brokers.
 - **The social test stubs** (the canned Instagram/Threads answers of `test`) are embedded as JSON generated from the
   Python constants (`social_stub.rs`).
 - **`base64`** is only a dev-dependency of the crate, and no new dependency is allowed in 2e, so `b64.rs` has its own
-  encoder and the two decoders (CPython's non-strict `a2b_base64` for what the keeper sends, and `validate=True`
-  for space changes), with unit tests.
+  encoder and the two decoders: Python 3.12's `binascii.a2b_base64`, lenient (what the keeper sends) and with
+  `strict_mode` (`validate=True`, for space changes), with Python's error classes and texts (leading padding, excess
+  data after padding, discontinuous padding, one leftover data character, `ValueError` for non-ASCII text).
+  `tests/vectors/watch_b64.json` (13 k strings, made by `gen_b64_vectors.py` on Python 3.12.3) is checked in both modes.
 - **The `/cancel` extra** (`bot.py:1055`, cancelling a running watcher through the chat's `/cancel`) is dead code in
   Python (nothing ever registers a `run_watcher`), so it is not ported.
 - **The old watcher migration** (`watch/migrate.py`, `migrate_later`) is cut (owner answer Q3'). The
   `[[profiles.watchers]]` blocks still parse and are ignored; `watch/cli.py` stays Python.
 - **The protect list** (`serve::protected_chats`) now reads the `peer_id` that each `telegram.new` trigger saved in
   `wt_trigger_state` (an int that is not a bool); a trigger that has not learned its chat yet makes the list
-  incomplete, which the relay retries in a minute. The 2d fail-closed stand-in `has_telegram_new_trigger` is gone.
+  incomplete, which the relay retries in a minute. **Stricter than Python, on purpose:** until every engine has
+  synced once, the list is also incomplete while the watch database holds any `telegram.new` trigger state with a
+  `peer_id` (the 2d `has_telegram_new_trigger` check, kept for the start-up window, since the engines do not know
+  their triggers before the first sync); the daemon simply asks again in 60 s.
+- **Atomic check-and-start.** Python's single event loop makes the social `run instagram-dms` check (busy, gap, enqueue)
+  and `start_build` (builder busy, daily count, existing builder, start) atomic because nothing awaits in between; on
+  Rust's threads each holds one lock across the whole sequence (`Control.social_runs`, `Engine.build_gate`).
+  `sync` is serialized by `sync_lock` (Python's `run_forever` and `ui.press` could overlap two of them at an await and
+  start a task set twice), and `start_tasks` stops an existing set for the name before it starts the new one.
+- **Store errors**: `_mark_acting` raises in Python, so here a failed update is `Stop::Crash("StoreError: ...")` before
+  the action is sent. In `_cancelled` (the bridge is stopping) Python also raises; Rust logs the error and goes on,
+  so the other half of the stop is still written.
+- **Strings of numbers**: `limit`/`items` of the control socket follow `int()` of a str (sign, single underscores
+  between digits; `"1__0"` is an error). A truthy `space_changes` that is not an object fails the step with
+  `AttributeError`, as `.items()` does.
 - **Shutdown order** is Python's: bots, then every engine (`shutdown`), then the control socket, then the brokers.
 
 **Python behaviours ported as they are (PYTHON-BUG?)**, each pinned by a contract test:
@@ -1733,6 +1749,10 @@ engine per profile and binds the control socket before the brokers.
 2. `watchers build` without a name gets no reply (Python raises, the socket closes). The same holds for
    `validate`/`test`/`propose` without a name, a non-numeric `limit` or `items`, and a `cmd` that is a list or dict.
 3. `/watcher NAME` sent from a topic sends its buttons to the main chat (the plain texts stay in the topic).
+
+**Known small differences, left as they are:** the library catalog lists `.py` files differently from Python in an odd
+case; `BUILDER.md` is embedded (above); `list`/`show` print zeros where Python's counters are absent; `check_parked`
+treats an unparsable `until` as expired where Python raises.
 
 **Not ported / different, with reasons:** nothing of the watchers' behaviour is left out except the three cuts above
 (`/cancel` extra, migration, `cli.py`). Times use wall-clock (civil) arithmetic as B1 does.

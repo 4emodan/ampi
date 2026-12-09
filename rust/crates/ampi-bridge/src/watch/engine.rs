@@ -328,6 +328,8 @@ pub struct Engine {
     pub(crate) slots: Slots,
     pub(crate) st: Mutex<State>,
     sync_lock: tokio::sync::Mutex<()>,
+    /// Held across `start_build`'s checks and its start.
+    pub(crate) build_gate: Mutex<()>,
     /// Cancelled by `shutdown`: every run's token follows it.
     pub(crate) closing: CancelToken,
 }
@@ -408,6 +410,7 @@ impl Engine {
                 ..State::default()
             }),
             sync_lock: tokio::sync::Mutex::new(()),
+            build_gate: Mutex::new(()),
             closing: CancelToken::new(),
         })
     }
@@ -422,6 +425,12 @@ impl Engine {
     #[must_use]
     pub fn watcher(&self, name: &str) -> Option<Arc<Active>> {
         lock(&self.st).watchers.get(name).cloned()
+    }
+
+    /// Whether a sync has reached the keeper once (`_synced`).
+    #[must_use]
+    pub fn is_synced(&self) -> bool {
+        lock(&self.st).synced
     }
 
     /// The names and versions of the approved watchers (for the protect list).
@@ -653,14 +662,19 @@ impl Engine {
         }
     }
 
-    /// `sync_soon`: a sync that waits for one that is running.
+    /// `sync_soon`: a sync that waits for one that is running (`sync` itself is serialized).
     pub async fn sync_soon(&self) {
-        let _guard = self.sync_lock.lock().await;
         self.sync().await;
     }
 
     /// `sync`: the approved watchers from the keeper; new versions are parsed and started, removed ones stopped.
+    /// Serialized (Python's callers could overlap two of them at an await and start a task set twice).
     pub async fn sync(&self) {
+        let _guard = self.sync_lock.lock().await;
+        self.sync_locked().await;
+    }
+
+    async fn sync_locked(&self) {
         let resp = self
             .tools(req(vec![("cmd", sv("watch.list"))]), 300.0)
             .await;
@@ -785,7 +799,8 @@ impl Engine {
                     "TypeError: argument should be a bytes-like object or ASCII string".to_owned(),
                 );
             };
-            let raw = b64::decode(&d.to_string_lossy()).map_err(|e| format!("Error: {e}"))?;
+            let raw = b64::decode(&d.to_string_lossy())
+                .map_err(|e| format!("{}: {}", e.class, e.text))?;
             map.insert(p.to_string_lossy().into_owned(), raw);
         }
         watch_spec::parse(&map, Some(name)).map_err(|e| match e {
@@ -795,6 +810,8 @@ impl Engine {
     }
 
     pub(crate) fn start_tasks(&self, w: &Arc<Active>) {
+        // A second guard behind `sync`'s lock: a set that is still there is stopped, never orphaned.
+        self.stop_tasks(w.name());
         let wt = Arc::new(WatcherTasks::default());
         let me = self.arc();
         {
@@ -1108,7 +1125,7 @@ impl Engine {
     /// `_cancelled`: the bridge is stopping in the middle of a run: requeue it if nothing was done yet, else mark it.
     pub(crate) fn cancelled(&self, st: &RunState, row: Option<i64>) {
         if st.actions != 0 {
-            let _ = self.db.update_run(
+            self.logged(self.db.update_run(
                 &st.run_id,
                 &RunUpdate {
                     status: Some("maybe".to_owned()),
@@ -1118,34 +1135,36 @@ impl Engine {
                     )),
                     ..RunUpdate::default()
                 },
-            );
+            ));
             if let Some(id) = row {
-                let _ = self.db.set_item(id, "failed", None);
+                self.logged(self.db.set_item(id, "failed", None));
             }
         } else {
-            let _ = self.db.update_run(
+            self.logged(self.db.update_run(
                 &st.run_id,
                 &RunUpdate {
                     status: Some("cancelled".to_owned()),
                     error: Some(Some("stopped before any action".to_owned())),
                     ..RunUpdate::default()
                 },
-            );
+            ));
             if let Some(id) = row {
-                let _ = self.db.requeue(id);
+                self.logged(self.db.requeue(id));
             }
         }
     }
 
+    /// Python raises a store error out of `_cancelled`; the bridge is stopping then, so Rust logs it instead.
+    fn logged(&self, r: Result<(), crate::error::StoreError>) {
+        if let Err(e) = r {
+            log::error!(target: LOG, "[{}] stopping a run: the store failed: {e}", self.profile);
+        }
+    }
+
     /// `_mark_acting`: called before anything that may act, so a crash right after it is never retried blindly.
-    pub(crate) fn mark_acting(&self, run_id: &str, actions: i64) {
-        let _ = self.db.update_run(
-            run_id,
-            &RunUpdate {
-                actions: Some(actions),
-                ..RunUpdate::default()
-            },
-        );
+    /// A store error is raised like Python's (the step crashes before anything is sent).
+    pub(crate) fn mark_acting(&self, run_id: &str, actions: i64) -> Result<(), Stop> {
+        mark_acting_on(&self.db, run_id, actions)
     }
 
     /// `_new_state`.
@@ -1172,7 +1191,7 @@ impl Engine {
                     && let Value::Dict(files) = get(&got, "files")
                 {
                     for (p, d) in files {
-                        let raw = b64::decode(&str_of(d)).map_err(|e| PyError::new("Error", e))?;
+                        let raw = b64::decode_value(d)?;
                         map.insert(&p.to_string_lossy(), raw);
                     }
                 }
@@ -1909,6 +1928,18 @@ fn has_ctx(ctx: &Value, k: &str) -> bool {
     matches!(ctx, Value::Dict(d) if has(d, k))
 }
 
+/// [`Engine::mark_acting`] on a database.
+fn mark_acting_on(db: &WatchDb, run_id: &str, actions: i64) -> Result<(), Stop> {
+    db.update_run(
+        run_id,
+        &RunUpdate {
+            actions: Some(actions),
+            ..RunUpdate::default()
+        },
+    )
+    .map_err(store_crash)
+}
+
 fn store_crash(e: crate::error::StoreError) -> Stop {
     Stop::Crash(format!("StoreError: {e}"))
 }
@@ -2000,6 +2031,27 @@ async fn browser_request(payload: &Value) -> Option<Dict> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_mark_acting_is_a_crash_not_silence() {
+        let dir = std::env::temp_dir().join(format!("ampi-mark-acting-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = WatchDb::open(
+            &dir.join("w.db"),
+            Arc::new(channel_telegram::ids::TelegramColumns),
+        )
+        .unwrap();
+        assert!(mark_acting_on(&db, "20251209-123456-0a1b2c", 1).is_ok());
+        db.with_connection(|c| {
+            c.execute_batch("DROP TABLE wt_runs")?;
+            Ok(())
+        })
+        .unwrap();
+        match mark_acting_on(&db, "20251209-123456-0a1b2c", 1) {
+            Err(Stop::Crash(m)) => assert!(m.starts_with("StoreError:"), "{m}"),
+            other => panic!("{other:?}"),
+        }
+    }
 
     #[test]
     fn a_run_id_has_the_shape_of_start_run() {

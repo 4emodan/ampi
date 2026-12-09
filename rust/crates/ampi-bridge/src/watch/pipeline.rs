@@ -411,7 +411,16 @@ impl Engine {
         let Some(mut out) = take_dict(get(&resp, "output").clone()) else {
             return step_err("the script must print one JSON object");
         };
-        if let Value::Dict(changes) = get(&resp, "space_changes") {
+        let changes = get(&resp, "space_changes");
+        if truthy(changes) && !matches!(changes, Value::Dict(_)) {
+            // `(resp.get("space_changes") or {}).items()`
+            return Err(PyError::new(
+                "AttributeError",
+                format!("'{}' object has no attribute 'items'", changes.type_name()),
+            )
+            .into());
+        }
+        if let Value::Dict(changes) = changes {
             for (path, data) in changes {
                 let path = path.to_string_lossy().into_owned();
                 watch_spec::check_path(&path)?;
@@ -429,7 +438,8 @@ impl Engine {
                             .into());
                         }
                     };
-                    let raw = b64::decode_strict(&text).map_err(|e| PyError::new("Error", e))?;
+                    let raw =
+                        b64::decode_strict(&text).map_err(|e| PyError::new(e.class, e.text))?;
                     st.space.insert(&path, raw.clone());
                     st.space_dirty.insert(&path, Some(raw));
                 }
@@ -629,7 +639,7 @@ impl Engine {
         if watch_spec::step::agent_acts(&tool_values, field(s, "actions"))? {
             // Its own actions go straight to ampi-tools; count it as acting so a failure is never retried blindly.
             st.actions += 1;
-            self.mark_acting(&st.run_id, st.actions);
+            self.mark_acting(&st.run_id, st.actions)?;
         }
         let mut tools: Vec<String> = tool_values.iter().map(str_of).collect();
         if tools.iter().any(|t| {
@@ -778,7 +788,7 @@ impl Engine {
         } else {
             if write {
                 st.actions += 1;
-                self.mark_acting(&st.run_id, st.actions);
+                self.mark_acting(&st.run_id, st.actions)?;
             }
             let idem = match sub {
                 Some(k) => format!("{}:{step}:{k}", st.run_id),
