@@ -1688,3 +1688,51 @@ Order (tests first, Python is the oracle; one Rust worker at a time, because C: 
 4. **2e-B2 (Rust).** The engine, the pipeline runtime, the control socket, the Telegram UI and the hooks; empty
    `MISSING_PARTS`. Gate: every bridge contract file passes against the Rust bridge.
 5. Two skeptic reviews, fixes, report.
+
+## 24. S21: what 2e built and decided (9 December 2026; overrides earlier sections where it says so)
+
+2e-B2 built the watcher engine, the pipeline runtime, the `watchers.sock` control socket, the Telegram UI and the
+hooks, and emptied `serve::MISSING_PARTS`. Python is the oracle; every item below names where it differs or why a
+Python behaviour is kept.
+
+**Where the code is** (`rust/crates/ampi-bridge/src/watch/`): `engine.rs` (the engine: sync, pollers, workers, the
+queue, retries, runs, parked and recovered runs, status and run files), `engine_ops.rs` (manual run, retry, `test`,
+`propose`, the builder, the library catalog), `pipeline.rs` (steps: script, structured, agent, action, resume),
+`control.rs` (the socket, `list_text`, `show_text`, `HELP`), `ui.rs` (`/watchers`, `/watcher NAME`, the `wt:`
+buttons), `b64.rs`, `social_stub.rs`, `help.txt`. The bot keeps the UI in `Extras.watch`; `serve.rs` makes one
+engine per profile and binds the control socket before the brokers.
+
+**Deliberate differences**
+
+- **Cancellation.** Python cancels an asyncio task. Rust gives every run a `CancelToken`; `execute` selects on the
+  pipeline, the run timeout and the engine's `closing` token, cancels the token and then awaits the pipeline (a
+  `claude` future is never dropped, so its process is always reaped). A timeout ends the run `failed` with "the run
+  took longer than N s"; a shutdown ends it as cancelled (the item goes back to the queue, as Python's
+  `CancelledError` path does). The pipeline's non-step ending is `Stop::{Cancelled, Crash}`; a crash leaves the run
+  row `running` and the worker marks the item failed, as in Python.
+- **`BUILDER.md`** is embedded with `include_str!` from `src/assistant_bridge/watch/BUILDER.md` (Python reads it from
+  the package at run time). One file, two readers; a change to it needs a rebuild of the Rust bridge.
+- **The social test stubs** (the canned Instagram/Threads answers of `test`) are embedded as JSON generated from the
+  Python constants (`social_stub.rs`).
+- **`base64`** is only a dev-dependency of the crate, and no new dependency is allowed in 2e, so `b64.rs` has its own
+  encoder and the two decoders (CPython's non-strict `a2b_base64` for what the keeper sends, and `validate=True`
+  for space changes), with unit tests.
+- **The `/cancel` extra** (`bot.py:1055`, cancelling a running watcher through the chat's `/cancel`) is dead code in
+  Python (nothing ever registers a `run_watcher`), so it is not ported.
+- **The old watcher migration** (`watch/migrate.py`, `migrate_later`) is cut (owner answer Q3'). The
+  `[[profiles.watchers]]` blocks still parse and are ignored; `watch/cli.py` stays Python.
+- **The protect list** (`serve::protected_chats`) now reads the `peer_id` that each `telegram.new` trigger saved in
+  `wt_trigger_state` (an int that is not a bool); a trigger that has not learned its chat yet makes the list
+  incomplete, which the relay retries in a minute. The 2d fail-closed stand-in `has_telegram_new_trigger` is gone.
+- **Shutdown order** is Python's: bots, then every engine (`shutdown`), then the control socket, then the brokers.
+
+**Python behaviours ported as they are (PYTHON-BUG?)**, each pinned by a contract test:
+
+1. `watch.settings` thread parsing: `"55"`, `None` and `0` give the main chat, `True` is topic 1, any other
+   non-bool int is the thread.
+2. `watchers build` without a name gets no reply (Python raises, the socket closes). The same holds for
+   `validate`/`test`/`propose` without a name, a non-numeric `limit` or `items`, and a `cmd` that is a list or dict.
+3. `/watcher NAME` sent from a topic sends its buttons to the main chat (the plain texts stay in the topic).
+
+**Not ported / different, with reasons:** nothing of the watchers' behaviour is left out except the three cuts above
+(`/cancel` extra, migration, `cli.py`). Times use wall-clock (civil) arithmetic as B1 does.
