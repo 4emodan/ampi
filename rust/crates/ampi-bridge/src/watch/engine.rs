@@ -449,8 +449,8 @@ impl Engine {
 
     /// `_sandbox(req)`.
     pub(crate) async fn sandbox(&self, request: &Value, timeout: f64) -> Dict {
-        let d = Duration::try_from_secs_f64(timeout + SANDBOX_EXTRA)
-            .unwrap_or(Duration::from_secs(90));
+        let d =
+            Duration::try_from_secs_f64(timeout + SANDBOX_EXTRA).unwrap_or(Duration::from_secs(90));
         match services::ask(&self.sandbox_socket, request, d).await {
             Ok(r) => r,
             Err(e) => req(vec![
@@ -564,7 +564,11 @@ impl Engine {
                     let later = e.error.kind == channel::ErrorKind::Transient;
                     return Err(format!(
                         "couldn't send the message ({})",
-                        if later { "temporary problem" } else { "refused" }
+                        if later {
+                            "temporary problem"
+                        } else {
+                            "refused"
+                        }
                     ));
                 }
                 log::warn!(target: LOG, "[{}] watcher message failed: {e}", self.profile);
@@ -689,9 +693,9 @@ impl Engine {
             seen.insert(name.clone());
             let mut current = self.watcher(&name);
             let hash = get(info, "hash");
-            let differs = current
-                .as_ref()
-                .is_none_or(|c| !matches!(hash, Value::Str(h) if h.as_str() == Some(c.spec.hash.as_str())));
+            let differs = current.as_ref().is_none_or(
+                |c| !matches!(hash, Value::Str(h) if h.as_str() == Some(c.spec.hash.as_str())),
+            );
             if differs {
                 let got = self
                     .tools(
@@ -777,7 +781,9 @@ impl Engine {
         let mut map = watch_spec::Files::new();
         for (p, d) in files {
             let Value::Str(d) = d else {
-                return Err("TypeError: argument should be a bytes-like object or ASCII string".to_owned());
+                return Err(
+                    "TypeError: argument should be a bytes-like object or ASCII string".to_owned(),
+                );
             };
             let raw = b64::decode(&d.to_string_lossy()).map_err(|e| format!("Error: {e}"))?;
             map.insert(p.to_string_lossy().into_owned(), raw);
@@ -795,7 +801,8 @@ impl Engine {
             let mut polls = lock(&wt.polls);
             for t in &w.spec.triggers {
                 if str_of(get_value(t, "type")) != "manual" {
-                    let (me, w, t, wt2) = (Arc::clone(&me), Arc::clone(w), t.clone(), Arc::clone(&wt));
+                    let (me, w, t, wt2) =
+                        (Arc::clone(&me), Arc::clone(w), t.clone(), Arc::clone(&wt));
                     polls.push(
                         tokio::spawn(async move { me.poll_loop(w, t, wt2).await }).abort_handle(),
                     );
@@ -1023,17 +1030,16 @@ impl Engine {
         }
         let steps = &w.spec.steps;
         if today.llm >= lim.llm_calls_per_day
-            && steps
-                .iter()
-                .any(|s| str_of(get_value(s, "type")) == "llm")
+            && steps.iter().any(|s| str_of(get_value(s, "type")) == "llm")
         {
             return Ok(Some(format!("{} AI calls", lim.llm_calls_per_day)));
         }
         if today.actions >= lim.actions_per_day && lim.actions_per_day > 0 {
             let entries = watch_spec::manifest(&w.spec)?;
-            if entries.iter().any(|e| {
-                str_of(get_value(e, "kind")) == "action" && truthy(get_value(e, "write"))
-            }) {
+            if entries
+                .iter()
+                .any(|e| str_of(get_value(e, "kind")) == "action" && truthy(get_value(e, "write")))
+            {
                 return Ok(Some(format!("{} actions", lim.actions_per_day)));
             }
         }
@@ -1053,7 +1059,8 @@ impl Engine {
     ) -> Result<String, Stop> {
         if let Some(cap) = self.cap_reached(w)? {
             let tomorrow = clock::start_of_day(
-                now().checked_add(SignedDuration::from_hours(24))
+                now()
+                    .checked_add(SignedDuration::from_hours(24))
                     .unwrap_or_else(|_| now()),
             );
             if let Some(wt) = wt {
@@ -1073,7 +1080,14 @@ impl Engine {
         }
         let run_id = self
             .db
-            .start_run(&self.profile, w.name(), &w.spec.hash, Some(row.id), &row.trigger, false)
+            .start_run(
+                &self.profile,
+                w.name(),
+                &w.spec.hash,
+                Some(row.id),
+                &row.trigger,
+                false,
+            )
             .map_err(store_crash)?;
         self.db
             .set_item(row.id, "running", Some(&run_id))
@@ -1241,7 +1255,10 @@ impl Engine {
             }
         };
         if timed_out && matches!(result, Err(Stop::Cancelled)) {
-            st.set_ctx("error", sv(&format!("the run took longer than {timeout} s")));
+            st.set_ctx(
+                "error",
+                sv(&format!("the run took longer than {timeout} s")),
+            );
             return Ok("failed".to_owned());
         }
         result
@@ -1308,7 +1325,8 @@ impl Engine {
                 &DumpOptions::default(),
             )
             .map_err(|e| PyError::from(watch_spec::Error::from_dump(&e)))?;
-            st.space_dirty.insert("failure.json", Some(text.into_bytes()));
+            st.space_dirty
+                .insert("failure.json", Some(text.into_bytes()));
         }
         if !self.push_space(w, st).await && !status.starts_with("parked:") {
             // Its saved data (seen lists, last values) didn't stick: the next run would misbehave silently.
@@ -1326,7 +1344,11 @@ impl Engine {
         }
         if let Some(rest) = status.strip_prefix("parked:") {
             let approval: i64 = rest.parse().unwrap_or(0);
-            let last = st.log.last().map(|e| str_of(get_value(e, "id"))).unwrap_or_default();
+            let last = st
+                .log
+                .last()
+                .map(|e| str_of(get_value(e, "id")))
+                .unwrap_or_default();
             let step_index = w
                 .spec
                 .steps
@@ -1365,7 +1387,9 @@ impl Engine {
                 )
                 .map_err(store_crash)?;
             if let Some(r) = row {
-                self.db.set_item(r.id, "parked", None).map_err(store_crash)?;
+                self.db
+                    .set_item(r.id, "parked", None)
+                    .map_err(store_crash)?;
             }
             self.write_run_file(w, st, "parked");
             return Ok(status);
@@ -1397,11 +1421,19 @@ impl Engine {
             .update_run(
                 &st.run_id,
                 &RunUpdate {
-                    status: Some(if retry { "retrying".to_owned() } else { fin.clone() }),
+                    status: Some(if retry {
+                        "retrying".to_owned()
+                    } else {
+                        fin.clone()
+                    }),
                     steps_done: Some(i64::try_from(st.log.len()).unwrap_or(0)),
                     llm_calls: Some(st.llm_calls),
                     actions: Some(st.actions),
-                    error: Some(if error_text.is_empty() { None } else { Some(error_text) }),
+                    error: Some(if error_text.is_empty() {
+                        None
+                    } else {
+                        Some(error_text)
+                    }),
                     summary: Some(Some(chars_head(&summary, 500))),
                     ..RunUpdate::default()
                 },
@@ -1411,7 +1443,15 @@ impl Engine {
             && !retry
         {
             self.db
-                .set_item(r.id, if fin == "ok" || fin == "stopped" { "done" } else { "failed" }, None)
+                .set_item(
+                    r.id,
+                    if fin == "ok" || fin == "stopped" {
+                        "done"
+                    } else {
+                        "failed"
+                    },
+                    None,
+                )
                 .map_err(store_crash)?;
         }
         self.write_run_file(w, st, &fin);
@@ -1460,7 +1500,11 @@ impl Engine {
                         300.0,
                     )
                     .await;
-                let shown = if truthy(&error) { str_of(&error) } else { "?".to_owned() };
+                let shown = if truthy(&error) {
+                    str_of(&error)
+                } else {
+                    "?".to_owned()
+                };
                 self.notify(&format!(
                     "\u{26A0}\u{FE0F} Watcher {} failed {} times in a row and is paused. Last error: {}\nResume it with /watcher {} once it's fixed.",
                     w.name(),
@@ -1484,10 +1528,7 @@ impl Engine {
 
     pub(crate) fn write_run_file(&self, w: &Active, st: &RunState, status: &str) {
         let result = (|| -> Result<(), String> {
-            let d = self
-                .runs_dir
-                .join(w.name())
-                .join(chars_head(&st.run_id, 6));
+            let d = self.runs_dir.join(w.name()).join(chars_head(&st.run_id, 6));
             std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
             let ctx = &st.ctx;
             let mut data = req(vec![
@@ -1532,7 +1573,15 @@ impl Engine {
             _ => Dict::new(),
         };
         let mut out = Dict::new();
-        for k in ["run", "watcher", "hash", "status", "test", "llm_calls", "actions"] {
+        for k in [
+            "run",
+            "watcher",
+            "hash",
+            "status",
+            "test",
+            "llm_calls",
+            "actions",
+        ] {
             set(&mut out, k, get(data, k).clone());
         }
         let mut small = Dict::new();
@@ -1677,7 +1726,9 @@ impl Engine {
                 )
                 .map_err(store_crash)?;
             if let Some(r) = &row {
-                self.db.set_item(r.id, "failed", None).map_err(store_crash)?;
+                self.db
+                    .set_item(r.id, "failed", None)
+                    .map_err(store_crash)?;
             }
             self.db.unpark(&p.run_id).map_err(store_crash)?;
             return Ok(());
@@ -1691,7 +1742,9 @@ impl Engine {
             },
             _ => String::new(),
         };
-        let mut st = self.new_state(&w, &p.run_id, item, &trigger, false, None).await?;
+        let mut st = self
+            .new_state(&w, &p.run_id, item, &trigger, false, None)
+            .await?;
         st.ctx = saved_ctx;
         st.log = match get(&saved, "log") {
             Value::List(l) => l.clone(),
@@ -1780,7 +1833,8 @@ impl Engine {
                     &RunUpdate {
                         status: Some("maybe".to_owned()),
                         error: Some(Some(
-                            "the bridge stopped during this run; an action may have happened".to_owned(),
+                            "the bridge stopped during this run; an action may have happened"
+                                .to_owned(),
                         )),
                         ..RunUpdate::default()
                     },
@@ -1863,7 +1917,13 @@ fn store_crash(e: crate::error::StoreError) -> Stop {
 pub(crate) fn summary_of(st: &RunState) -> String {
     st.log
         .iter()
-        .map(|e| format!("{}:{}", str_of(get_value(e, "id")), str_of(get_value(e, "status"))))
+        .map(|e| {
+            format!(
+                "{}:{}",
+                str_of(get_value(e, "id")),
+                str_of(get_value(e, "status"))
+            )
+        })
         .collect::<Vec<_>>()
         .join(", ")
 }
@@ -1888,12 +1948,7 @@ async fn browser_request(payload: &Value) -> Option<Dict> {
         .filter(|p| !p.is_empty())
         .unwrap_or_else(|| "/run/ampi-browser.sock".to_owned());
     let deadline = tokio::time::Instant::now() + BROWSE_TIMEOUT;
-    let bad = |text: &str| {
-        Some(req(vec![
-            ("ok", Value::Bool(false)),
-            ("error", sv(text)),
-        ]))
-    };
+    let bad = |text: &str| Some(req(vec![("ok", Value::Bool(false)), ("error", sv(text))]));
     let connect = tokio::time::timeout_at(deadline, tokio::net::UnixStream::connect(&path)).await;
     let mut stream = match connect {
         Ok(Ok(s)) => s,
@@ -1902,7 +1957,9 @@ async fn browser_request(payload: &Value) -> Option<Dict> {
                 std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused => bad(
                     "the browser isn't installed or running (ampi-browser.socket on the server)",
                 ),
-                std::io::ErrorKind::PermissionDenied => bad(&format!("no permission to use {path}")),
+                std::io::ErrorKind::PermissionDenied => {
+                    bad(&format!("no permission to use {path}"))
+                }
                 _ => None,
             };
         }
@@ -1965,9 +2022,15 @@ mod tests {
         m.insert("a", 1);
         m.insert("b", 2);
         m.insert("a", 3);
-        assert_eq!(m.iter().map(|(k, v)| (k.as_str(), *v)).collect::<Vec<_>>(), vec![("a", 3), ("b", 2)]);
+        assert_eq!(
+            m.iter().map(|(k, v)| (k.as_str(), *v)).collect::<Vec<_>>(),
+            vec![("a", 3), ("b", 2)]
+        );
         m.remove("a");
         m.insert("a", 4);
-        assert_eq!(m.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(), vec!["b", "a"]);
+        assert_eq!(
+            m.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(),
+            vec!["b", "a"]
+        );
     }
 }

@@ -214,7 +214,8 @@ async fn a_stranger_and_an_unknown_group_get_nothing() {
 }
 
 #[tokio::test]
-async fn the_watcher_commands_without_an_engine_say_they_are_for_the_private_chat_and_never_run_claude() {
+async fn the_watcher_commands_without_an_engine_say_they_are_for_the_private_chat_and_never_run_claude()
+ {
     // (a bot that was not given a watcher UI answers as Python's `watch_ui is None` does)
     let r = rig(OK_REPLY, false, 0.0);
     say(&r, OWNER, 0, 1, "/watchers").await;

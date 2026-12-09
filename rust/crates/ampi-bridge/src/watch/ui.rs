@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use channel::{ButtonPress, Choice, ChoiceId, ConvKey, ConvKind, Content, MessageId, MessageRef};
+use channel::{ButtonPress, Choice, ChoiceId, Content, ConvKey, ConvKind, MessageId, MessageRef};
 use watch_spec::py::{get, str_of, truthy};
 
 use super::control::{list_text, show_text};
@@ -169,7 +169,8 @@ impl WatchUi {
         };
         let nonce_text = press.choice.0.get(3..).unwrap_or("").to_owned();
         let entry = lock(&self.buttons).get(&nonce_text).cloned();
-        let Some(entry) = entry.filter(|e| now_secs() - e.at <= BUTTON_TTL && e.message == Some(on.id))
+        let Some(entry) =
+            entry.filter(|e| now_secs() - e.at <= BUTTON_TTL && e.message == Some(on.id))
         else {
             *reply = Some("These buttons expired; send /watcher NAME again.".to_owned());
             return Ok(());
@@ -270,7 +271,14 @@ impl WatchUi {
         if let Err(x) = e
             .bot
             .channel()
-            .edit(&MessageRef { conv: owner, id: on.id }, &text, None)
+            .edit(
+                &MessageRef {
+                    conv: owner,
+                    id: on.id,
+                },
+                &text,
+                None,
+            )
             .await
         {
             log::debug!(target: LOG, "[{}] could not edit the watcher message: {x}", e.profile);

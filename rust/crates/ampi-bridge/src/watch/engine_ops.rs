@@ -73,7 +73,15 @@ impl Engine {
             ("time", sv(&iso_now())),
         ]);
         self.db
-            .enqueue(&self.profile, name, "manual", "manual", &[item], 60.0, false)
+            .enqueue(
+                &self.profile,
+                name,
+                "manual",
+                "manual",
+                &[item],
+                60.0,
+                false,
+            )
             .map_err(|e| PyError::new("StoreError", e.to_string()))?;
         if let Some(wt) = lock(&self.st).tasks.get(name) {
             wt.wake.notify_one();
@@ -178,7 +186,11 @@ impl Engine {
         let text = String::from_utf8_lossy(&toml).into_owned();
         for m in RUN_LIB.finditer(&text)? {
             let Some(stem) = m.group(1) else { continue };
-            let lib = self.workspace.join("watchers").join("lib").join(format!("{stem}.py"));
+            let lib = self
+                .workspace
+                .join("watchers")
+                .join("lib")
+                .join(format!("{stem}.py"));
             if lib.is_file() && !is_link(&lib) {
                 let data = std::fs::read(&lib).map_err(|e| io_crash(&e))?;
                 files.insert(format!("lib/{stem}.py"), data);
@@ -314,8 +326,15 @@ impl Engine {
                     let z = now().to_zoned(jiff::tz::TimeZone::UTC);
                     let slot = format!(
                         "{} {:04}-{:02}-{:02} {:02}:{:02}",
-                        ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
-                            [usize::try_from(z.weekday().to_monday_zero_offset()).unwrap_or(0)],
+                        [
+                            "Monday",
+                            "Tuesday",
+                            "Wednesday",
+                            "Thursday",
+                            "Friday",
+                            "Saturday",
+                            "Sunday"
+                        ][usize::try_from(z.weekday().to_monday_zero_offset()).unwrap_or(0)],
                         z.year(),
                         z.month(),
                         z.day(),
@@ -349,12 +368,18 @@ impl Engine {
                     "{TESTS_PER_DAY} watcher tests today is the limit (they use AI calls); try again tomorrow."
                 ));
             }
-            let used = if st.test_count.0 == today { st.test_count.1 } else { 0 };
+            let used = if st.test_count.0 == today {
+                st.test_count.1
+            } else {
+                0
+            };
             st.test_count = (today, used + 1);
         }
         let files = self.draft_files(name)?;
         let spec = watch_spec::parse(&files, Some(name))?;
-        let risk = watch_spec::risk(&watch_spec::manifest(&spec)?)?.0.to_owned();
+        let risk = watch_spec::risk(&watch_spec::manifest(&spec)?)?
+            .0
+            .to_owned();
         let w = Arc::new(Active {
             profile: self.profile.clone(),
             spec,
@@ -386,7 +411,11 @@ impl Engine {
                 .db
                 .start_run(&self.profile, name, &w.spec.hash, None, &trigger, true)
                 .map_err(|e| watch_spec::Error::crash("StoreError", e.to_string()))?;
-            let space = if current.is_some() { None } else { Some(shared.clone()) };
+            let space = if current.is_some() {
+                None
+            } else {
+                Some(shared.clone())
+            };
             let mut st: RunState = self
                 .new_state(&w, &run_id, item.clone(), &trigger, true, space)
                 .await
@@ -433,7 +462,11 @@ impl Engine {
                     str_of(err)
                 } else {
                     let out = get_value(e, "output");
-                    if truthy(out) { str_of(out) } else { String::new() }
+                    if truthy(out) {
+                        str_of(out)
+                    } else {
+                        String::new()
+                    }
                 };
                 lines.push(format!(
                     "  {} [{}] {}",
@@ -469,7 +502,8 @@ impl Engine {
     /// # Errors
     /// `SpecError` for the files; a crash of the test run.
     pub async fn propose(&self, name: &str, here: bool) -> Result<String, watch_spec::Error> {
-        let store = |e: crate::error::StoreError| watch_spec::Error::crash("StoreError", e.to_string());
+        let store =
+            |e: crate::error::StoreError| watch_spec::Error::crash("StoreError", e.to_string());
         let Some(b) = self.db.builder(&self.profile, name).map_err(store)? else {
             return Ok("Only a watcher started with `watchers build` can be proposed.".to_owned());
         };
@@ -532,7 +566,9 @@ impl Engine {
         {
             let st = lock(&self.st);
             if st.build_count.0 == today && st.build_count.1 >= BUILDS_PER_DAY {
-                return format!("{BUILDS_PER_DAY} watcher builds today is the limit; try again tomorrow.");
+                return format!(
+                    "{BUILDS_PER_DAY} watcher builds today is the limit; try again tomorrow."
+                );
             }
         }
         let Tag::Chat {
@@ -594,7 +630,11 @@ impl Engine {
         let _ = std::fs::create_dir_all(self.workspace.join("watchers").join(name));
         {
             let mut st = lock(&self.st);
-            let used = if st.build_count.0 == today { st.build_count.1 } else { 0 };
+            let used = if st.build_count.0 == today {
+                st.build_count.1
+            } else {
+                0
+            };
             st.build_count = (today, used + 1);
         }
         let me = self.arc();
@@ -606,7 +646,15 @@ impl Engine {
         "The watcher builder (Opus) is working on {NAME}. It reports back here and then the owner gets the proposal with buttons. Nothing runs before the owner approves.".replace("{NAME}", name)
     }
 
-    async fn build(&self, name: &str, text: &str, owner_text: &str, change: bool, chat_id: i64, thread_id: i64) {
+    async fn build(
+        &self,
+        name: &str,
+        text: &str,
+        owner_text: &str,
+        change: bool,
+        chat_id: i64,
+        thread_id: i64,
+    ) {
         let Ok(Some(b)) = self.db.builder(&self.profile, name) else {
             return;
         };
@@ -623,7 +671,9 @@ impl Engine {
                 "Build the watcher `{name}`.\nThe owner's request (their own words): {owner_text}\nAmpi's summary of what they want: {text}\n\nWrite the files in watchers/{name}/, then run `watchers validate {name}`, `watchers test {name}` and `watchers propose {name}`."
             )
         };
-        let system = BUILDER_GUIDE.replace("{LIB_CATALOG}", &lib).replace("{NAME}", name);
+        let system = BUILDER_GUIDE
+            .replace("{LIB_CATALOG}", &lib)
+            .replace("{NAME}", name);
         let mut turn = Turn::new(&prompt, self.workspace.clone(), &b.session_id);
         turn.started = b.started != 0;
         turn.model = Some("opus".to_owned());
@@ -642,7 +692,11 @@ impl Engine {
                 }
                 let said = result.text.trim();
                 let reply = if said.is_empty() {
-                    result.error.clone().filter(|e| !e.is_empty()).unwrap_or_else(|| "no answer".to_owned())
+                    result
+                        .error
+                        .clone()
+                        .filter(|e| !e.is_empty())
+                        .unwrap_or_else(|| "no answer".to_owned())
                 } else {
                     said.to_owned()
                 };
@@ -652,7 +706,13 @@ impl Engine {
                 );
                 let _ = self
                     .bot
-                    .send_watch_text(&key, &format!("{prefix} \u{b7} {name}\n\n{reply}"), true, true, false)
+                    .send_watch_text(
+                        &key,
+                        &format!("{prefix} \u{b7} {name}\n\n{reply}"),
+                        true,
+                        true,
+                        false,
+                    )
                     .await;
             }
             Err(crate::runner::RunError::Cancelled) => {}
@@ -697,7 +757,10 @@ impl Engine {
                 } else {
                     "(no description)".to_owned()
                 };
-                let stem = f.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                let stem = f
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_default();
                 format!("### lib/{stem}\n{doc}")
             })
             .collect();
@@ -712,7 +775,9 @@ impl Engine {
 
     /// `write_status`: `watchers/INDEX.md` and each watcher's `STATUS.md`.
     pub async fn write_status(&self) {
-        let resp = self.tools(req(vec![("cmd", sv("watch.list"))]), 300.0).await;
+        let resp = self
+            .tools(req(vec![("cmd", sv("watch.list"))]), 300.0)
+            .await;
         if !truthy(get(&resp, "ok")) {
             return;
         }
@@ -735,7 +800,11 @@ impl Engine {
             _ => Vec::new(),
         };
         let name_of = |d: &Dict| {
-            if has(d, "name") { str_of(get(d, "name")) } else { String::new() }
+            if has(d, "name") {
+                str_of(get(d, "name"))
+            } else {
+                String::new()
+            }
         };
         infos.sort_by(|a, b| {
             let ka = (str_of(get(a, "status")) != "active", name_of(a));
@@ -743,15 +812,26 @@ impl Engine {
             ka.cmp(&kb)
         });
         for info in &infos {
-            let name = if has(info, "name") { str_of(get(info, "name")) } else { "?".to_owned() };
+            let name = if has(info, "name") {
+                str_of(get(info, "name"))
+            } else {
+                "?".to_owned()
+            };
             let w = self.watcher(&name);
-            let today = self.db.today(&self.profile, &name).unwrap_or(crate::watchdb::Today {
-                runs: 0,
-                llm: 0,
-                actions: 0,
-                failed: 0,
-            });
-            let risk = if has(info, "risk") { str_of(get(info, "risk")) } else { String::new() };
+            let today = self
+                .db
+                .today(&self.profile, &name)
+                .unwrap_or(crate::watchdb::Today {
+                    runs: 0,
+                    llm: 0,
+                    actions: 0,
+                    failed: 0,
+                });
+            let risk = if has(info, "risk") {
+                str_of(get(info, "risk"))
+            } else {
+                String::new()
+            };
             let icon = watch_spec::consts::risk_icon(&risk).unwrap_or("");
             let when = w
                 .as_ref()
@@ -787,7 +867,11 @@ impl Engine {
     fn write_watcher_status(&self, d: &Path, info: &Dict, w: Option<&Active>) {
         let name = str_of(get(info, "name"));
         let or = |k: &str, default: &str| {
-            if has(info, k) { str_of(get(info, k)) } else { default.to_owned() }
+            if has(info, k) {
+                str_of(get(info, k))
+            } else {
+                default.to_owned()
+            }
         };
         let mut lines = vec![
             format!("# {name}"),

@@ -632,10 +632,11 @@ impl Engine {
             self.mark_acting(&st.run_id, st.actions);
         }
         let mut tools: Vec<String> = tool_values.iter().map(str_of).collect();
-        if tools
-            .iter()
-            .any(|t| OUTSIDE_TOOLS.iter().any(|(_, cut)| cut.contains(&t.as_str())))
-        {
+        if tools.iter().any(|t| {
+            OUTSIDE_TOOLS
+                .iter()
+                .any(|(_, cut)| cut.contains(&t.as_str()))
+        }) {
             // (What ampi-tools itself offers, it refuses by itself.)
             let got = cancellable(
                 token,
@@ -745,8 +746,7 @@ impl Engine {
         }
         let write = is_write(op);
         let ops = Value::List(vec![obj(vec![("op", sv(op)), ("args", args.clone())])]);
-        let resp: Dict;
-        if st.test {
+        let resp: Dict = if st.test {
             if write {
                 st.previews.push(format!(
                     "would do: {op} {}",
@@ -770,11 +770,11 @@ impl Engine {
                     None => Err(PyError::value_error(op).into()),
                 };
             }
-            resp = cancellable(
+            cancellable(
                 token,
                 self.tools(req(vec![("cmd", sv("run")), ("ops", ops)]), 300.0),
             )
-            .await?;
+            .await?
         } else {
             if write {
                 st.actions += 1;
@@ -784,7 +784,7 @@ impl Engine {
                 Some(k) => format!("{}:{step}:{k}", st.run_id),
                 None => format!("{}:{step}", st.run_id),
             };
-            resp = cancellable(
+            cancellable(
                 token,
                 self.tools(
                     req(vec![
@@ -800,8 +800,8 @@ impl Engine {
                     300.0,
                 ),
             )
-            .await?;
-        }
+            .await?
+        };
         let pending = truthy(get(&resp, "approval"))
             && (!has(&resp, "status")
                 || matches!(get(&resp, "status"), Value::Str(p) if p.as_str() == Some("pending")));
@@ -866,7 +866,10 @@ impl Engine {
             ("approved", Value::Bool(true)),
         ]);
         let id = field_str(s, "id");
-        let pending = st.pending_mut().shift_remove(&py::key(&id)).and_then(take_dict);
+        let pending = st
+            .pending_mut()
+            .shift_remove(&py::key(&id))
+            .and_then(take_dict);
         if field_str(s, "type") == "script"
             && let Some(p) = pending
         {

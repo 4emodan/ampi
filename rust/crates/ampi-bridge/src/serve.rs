@@ -73,6 +73,8 @@ pub fn run(config: Config, env: &LoadEnv, undumpable: bool) -> ExitCode {
             "could not make the process non-dumpable; the bot token is visible in /proc to the same user"
         );
     }
+    #[allow(clippy::const_is_empty)]
+    // (empty since 2e; the warning stays for the next missing part)
     if !MISSING_PARTS.is_empty() {
         log::warn!(
             target: LOG,

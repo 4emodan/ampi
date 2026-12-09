@@ -29,7 +29,9 @@ use super::engine::{Engine, LOG, chars_head, lock, req, sv, take_dict};
 use crate::registry::{Registry, Who, WhoKind};
 
 /// `READ_CMDS`.
-const READ_CMDS: [&str; 8] = ["list", "show", "runs", "logs", "space", "audit", "lib", "help"];
+const READ_CMDS: [&str; 8] = [
+    "list", "show", "runs", "logs", "space", "audit", "lib", "help",
+];
 /// `PRIVATE_CMDS`: `READ_CMDS | {...}`.
 const PRIVATE_EXTRA: [&str; 6] = ["validate", "test", "build", "pause", "run", "retry"];
 /// `LIMITED_CMDS`: in a topic the owner limited: what shows or fetches what watchers see could be exactly what is off
@@ -93,8 +95,10 @@ fn int_or(v: &Value, default: i64) -> Result<i64, ()> {
         Value::Int(n) => n.to_i64().ok_or(()),
         Value::Bool(b) => Ok(i64::from(*b)),
         Value::Float(f) if f.is_finite() => Ok(*f as i64),
-        Value::Str(p) => watch_spec::py::int_of(&pytext::strs::strip(&p.to_string_lossy()).replace('_', ""))
-            .map_err(|_| ()),
+        Value::Str(p) => {
+            watch_spec::py::int_of(&pytext::strs::strip(&p.to_string_lossy()).replace('_', ""))
+                .map_err(|_| ())
+        }
         _ => Err(()),
     }
 }
@@ -199,7 +203,8 @@ impl Control {
         };
         let cmd_is = |s: &str| matches!(cmd, Value::Str(p) if p.as_str() == Some(s));
         if who.kind == WhoKind::Social
-            && (!cmd_is("run") || !matches!(get(request, "name"), Value::Str(p) if p.as_str() == Some(DM_WATCHER)))
+            && (!cmd_is("run")
+                || !matches!(get(request, "name"), Value::Str(p) if p.as_str() == Some(DM_WATCHER)))
         {
             return Some(not_ok(&format!(
                 "In social mode only `instagram dms` (the {DM_WATCHER} watcher) can be started here."
@@ -233,11 +238,7 @@ impl Control {
         let name_v = get(request, "name");
         let name: Option<String> = match name_v {
             Value::Null => None,
-            Value::Str(p)
-                if watch_spec::consts::NAME_RE
-                    .is_full_py(p)
-                    .unwrap_or(false) =>
-            {
+            Value::Str(p) if watch_spec::consts::NAME_RE.is_full_py(p).unwrap_or(false) => {
                 Some(p.to_string_lossy().into_owned())
             }
             _ => return Some(not_ok("Bad watcher name.")),
@@ -253,7 +254,10 @@ impl Control {
                 "The builder of {own} can only work on {own}."
             )));
         }
-        match self.run(engine, &str_of(cmd), request, name.as_deref(), &who).await {
+        match self
+            .run(engine, &str_of(cmd), request, name.as_deref(), &who)
+            .await
+        {
             Ended::Text(t) => Some(req(vec![("ok", Value::Bool(true)), ("text", sv(&t))])),
             Ended::Invalid(m) => Some(not_ok(&format!("Invalid: {m}"))),
             Ended::Crash => None,
@@ -299,7 +303,11 @@ impl Control {
                                 r.started,
                                 r.id,
                                 r.status,
-                                if r.test.unwrap_or(0) != 0 { " (test)" } else { "" },
+                                if r.test.unwrap_or(0) != 0 {
+                                    " (test)"
+                                } else {
+                                    ""
+                                },
                                 r.summary.clone().unwrap_or_default(),
                                 error
                             ),
@@ -348,7 +356,8 @@ impl Control {
                     .is_some_and(|w| w.spec.social())
                 {
                     return Ended::Text(
-                        "The saved data of a watcher that reads Instagram/Threads isn't shown.".to_owned(),
+                        "The saved data of a watcher that reads Instagram/Threads isn't shown."
+                            .to_owned(),
                     );
                 }
                 let got = e
@@ -442,7 +451,10 @@ impl Control {
                     Err(x) => return x.into(),
                 };
                 match watch_spec::describe(&spec, &entries) {
-                    Ok(d) => Ended::Text(format!("Valid (version {}).\n{d}", chars_head(&spec.hash, 12))),
+                    Ok(d) => Ended::Text(format!(
+                        "Valid (version {}).\n{d}",
+                        chars_head(&spec.hash, 12)
+                    )),
                     Err(x) => x.into(),
                 }
             }
@@ -451,7 +463,10 @@ impl Control {
                 let Ok(items) = int_or(get(request, "items"), 3) else {
                     return Ended::Crash;
                 };
-                match e.test(n, usize::try_from(items.clamp(1, 5)).unwrap_or(3)).await {
+                match e
+                    .test(n, usize::try_from(items.clamp(1, 5)).unwrap_or(3))
+                    .await
+                {
                     Ok(t) => Ended::Text(t),
                     Err(x) => x.into(),
                 }
@@ -472,7 +487,9 @@ impl Control {
                 };
                 let text = pytext::strs::strip(&text).to_owned();
                 if text.is_empty() || text.chars().count() > 4000 {
-                    return Ended::Text("Say what the watcher should do (up to 4000 characters).".to_owned());
+                    return Ended::Text(
+                        "Say what the watcher should do (up to 4000 characters).".to_owned(),
+                    );
                 }
                 let Some(n) = name else { return Ended::Crash };
                 Ended::Text(e.start_build(n, &text, &who.caller, truthy(get(request, "change"))))
@@ -571,21 +588,33 @@ pub async fn list_text(e: &Engine) -> String {
             .collect(),
         _ => Vec::new(),
     };
-    let name_of = |d: &Dict| if has(d, "name") { str_of(get(d, "name")) } else { String::new() };
+    let name_of = |d: &Dict| {
+        if has(d, "name") {
+            str_of(get(d, "name"))
+        } else {
+            String::new()
+        }
+    };
     infos.sort_by_key(name_of);
     let mut rows: Vec<String> = Vec::new();
     for info in &infos {
         if matches!(get(info, "status"), Value::Str(p) if p.as_str() == Some("deleted")) {
             continue;
         }
-        let name = if has(info, "name") { str_of(get(info, "name")) } else { "?".to_owned() };
+        let name = if has(info, "name") {
+            str_of(get(info, "name"))
+        } else {
+            "?".to_owned()
+        };
         let w = e.watcher(&name);
-        let today = e.db.today(&e.profile, &name).unwrap_or(crate::watchdb::Today {
-            runs: 0,
-            llm: 0,
-            actions: 0,
-            failed: 0,
-        });
+        let today =
+            e.db.today(&e.profile, &name)
+                .unwrap_or(crate::watchdb::Today {
+                    runs: 0,
+                    llm: 0,
+                    actions: 0,
+                    failed: 0,
+                });
         let when = w
             .as_ref()
             .map(|w| {
@@ -597,7 +626,11 @@ pub async fn list_text(e: &Engine) -> String {
                     .join("; ")
             })
             .unwrap_or_default();
-        let risk = if has(info, "risk") { str_of(get(info, "risk")) } else { String::new() };
+        let risk = if has(info, "risk") {
+            str_of(get(info, "risk"))
+        } else {
+            String::new()
+        };
         let icon = watch_spec::consts::risk_icon(&risk).unwrap_or("");
         let asks = if matches!(get(info, "mode"), Value::Str(p) if p.as_str() == Some("ask")) {
             " (asks each time)"
@@ -642,7 +675,13 @@ pub async fn show_text(e: &Engine, name: Option<&str>) -> String {
     let w = e.watcher(name);
     let mut lines = vec![name.to_owned()];
     if let Some(info) = &info {
-        let or = |k: &str, d: &str| if has(info, k) { str_of(get(info, k)) } else { d.to_owned() };
+        let or = |k: &str, d: &str| {
+            if has(info, k) {
+                str_of(get(info, k))
+            } else {
+                d.to_owned()
+            }
+        };
         lines.push(format!(
             "Status: {} \u{b7} mode: {} \u{b7} risk: {} \u{b7} version {}",
             str_of(get(info, "status")),
@@ -665,12 +704,14 @@ pub async fn show_text(e: &Engine, name: Option<&str>) -> String {
     {
         lines.push(text);
     }
-    let today = e.db.today(&e.profile, name).unwrap_or(crate::watchdb::Today {
-        runs: 0,
-        llm: 0,
-        actions: 0,
-        failed: 0,
-    });
+    let today =
+        e.db.today(&e.profile, name)
+            .unwrap_or(crate::watchdb::Today {
+                runs: 0,
+                llm: 0,
+                actions: 0,
+                failed: 0,
+            });
     lines.push(format!(
         "Today: {} runs, {} AI calls, {} actions, {} failed; {} queued",
         today.runs,
