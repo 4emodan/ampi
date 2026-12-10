@@ -26,8 +26,8 @@ use web_session::guard::{Access, Guard};
 use web_session::headers::{Cache, Csp, security_headers};
 
 use crate::model::{
-    Abilities, Activity, AskedFor, Decided, Done, Given, Home, Login, MODES, Overview, PHONE_MODES,
-    Phone, Scalar, Topics, Watchers,
+    Abilities, Activity, AskedFor, Decided, Done, Given, Home, Info, InfoSaved, Login, MODES,
+    Overview, PHONE_MODES, Phone, Scalar, Topics, Watchers,
 };
 use crate::rpc::{self, Reply};
 use crate::util::{self, before, first, has_duplicates, is_package, link, pairs, url};
@@ -306,6 +306,11 @@ fn notice_for(done: Option<&str>, req: Option<&str>) -> Option<Notice> {
         "removed" => good("Removed."),
         "moved" => good("Moved."),
         "answered" => good("Answered."),
+        "lost" => Some(Notice {
+            bad: true,
+            text: "Saved, but Google Maps didn't find that address: searches can't start there."
+                .to_string(),
+        }),
         "working" => good("On it. The result comes in Telegram; reload to see it here."),
         "confirming" => good("Confirm it with your fingerprint on your phone."),
         "same" => good("Nothing to change."),
@@ -738,6 +743,20 @@ async fn phone(State(app): State<Shared>, mut g: Get) -> Response {
     html(StatusCode::OK, view::phone(g.page(Nav::Setup), &p), true)
 }
 
+/// Personal info: `?e=NAME` opens an entry, `?add=KIND` an empty form.
+async fn info(State(app): State<Shared>, mut g: Get) -> Response {
+    let i: Info = match g.hub(&app, Nav::Setup, "hub.info", &[]).await {
+        Ok(i) => i,
+        Err(r) => return r,
+    };
+    let (open, add) = (g.q("e").to_string(), g.q("add").to_string());
+    html(
+        StatusCode::OK,
+        view::info(g.page(Nav::Setup), &i, &open, &add),
+        true,
+    )
+}
+
 async fn stylesheet() -> Response {
     let mut r = Response::new(Body::from(CSS));
     r.headers_mut().insert(
@@ -987,6 +1006,77 @@ async fn role(State(app): State<Shared>, p: Post) -> Response {
     }
 }
 
+/// One entry's whole form: the daemon checks every field (`f.NAME`) and whether the entry changed since.
+async fn infosave(State(app): State<Shared>, p: Post) -> Response {
+    if !p.csrf_ok {
+        return stale("/info", &[]);
+    }
+    if let Err(r) = p.only(
+        &[
+            "entry",
+            "kind",
+            "rev",
+            "name",
+            "search",
+            "revealable",
+            "default",
+        ],
+        &["f."],
+    ) {
+        return r;
+    }
+    let fields: Map<String, Value> = p
+        .pairs
+        .iter()
+        .filter_map(|(k, v)| Some((k.strip_prefix("f.")?.to_string(), json!(v))))
+        .collect();
+    let on = |k: &str| json!(p.get(k) == "1");
+    let rest = [
+        ("entry", json!(p.get("entry"))),
+        ("kind", json!(p.get("kind"))),
+        ("rev", json!(p.get("rev"))),
+        ("name", json!(p.get("name").trim())),
+        ("fields", Value::Object(fields)),
+        ("search", on("search")),
+        ("revealable", on("revealable")),
+        ("default", on("default")),
+    ];
+    match p
+        .call::<InfoSaved>(&app, Nav::Setup, "hub.infosave", &rest)
+        .await
+    {
+        Ok(s) => {
+            let done = match (s.changed, s.lost) {
+                (0, _) => "same",
+                (_, true) => "lost",
+                _ => "saved",
+            };
+            see_other(&link("/info", &[("e", &s.entry), ("done", done)]), None)
+        }
+        Err(r) => r,
+    }
+}
+
+async fn infodelete(State(app): State<Shared>, p: Post) -> Response {
+    if !p.csrf_ok {
+        return stale("/info", &[]);
+    }
+    if let Err(r) = p.only(&["entry", "rev"], &[]) {
+        return r;
+    }
+    let rest = [
+        ("entry", json!(p.get("entry"))),
+        ("rev", json!(p.get("rev"))),
+    ];
+    match p
+        .call::<Done>(&app, Nav::Setup, "hub.infodelete", &rest)
+        .await
+    {
+        Ok(_) => see_other(&link("/info", &[("done", "removed")]), None),
+        Err(r) => r,
+    }
+}
+
 async fn forget(State(app): State<Shared>, p: Post) -> Response {
     if !p.csrf_ok {
         return stale("/topics", &[]);
@@ -1191,6 +1281,9 @@ pub fn router(app: Shared) -> Router {
         .route("/adapters", get(adapters))
         .route("/setup", get(setup))
         .route("/topics", get(topics))
+        .route("/info", get(info))
+        .route("/infosave", post(infosave))
+        .route("/infodelete", post(infodelete))
         .route("/given", get(given))
         .route("/phone", get(phone))
         .route("/login", get(login_form).post(login_post))
@@ -1225,6 +1318,7 @@ pub const GET_ROUTES: &[&str] = &[
     "/adapters",
     "/setup",
     "/topics",
+    "/info",
     "/given",
     "/phone",
     "/login",
@@ -1244,6 +1338,8 @@ pub const POST_ROUTES: &[&str] = &[
     "/deliver",
     "/role",
     "/forget",
+    "/infosave",
+    "/infodelete",
     "/revoke",
     "/set",
     "/phoneset",

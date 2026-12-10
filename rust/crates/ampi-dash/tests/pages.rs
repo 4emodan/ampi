@@ -21,6 +21,10 @@ const PAGES: &[&str] = &[
     "/given",
     "/phone",
     "/request?id=130",
+    "/info",
+    "/info?e=home",
+    "/info?add=place",
+    "/info?add=card",
 ];
 
 fn hostile_set() -> Vec<String> {

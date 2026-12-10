@@ -243,6 +243,37 @@ pub struct Given {
     pub given: Vec<GivenRow>,
 }
 
+/// One entry of the owner's personal info. `fields` are the form's; a card's number is masked, its CVC absent.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct InfoEntry {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub rev: String,
+    pub default: bool,
+    pub search: bool,
+    pub revealable: bool,
+    pub fields: BTreeMap<String, String>,
+}
+
+/// `hub.info`.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Info {
+    #[serde(deserialize_with = "list")]
+    pub entries: Vec<InfoEntry>,
+}
+
+/// `hub.infosave`. `lost`: Google Maps did not find the new address.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct InfoSaved {
+    pub changed: i64,
+    pub entry: String,
+    pub lost: bool,
+}
+
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct PhoneApp {
