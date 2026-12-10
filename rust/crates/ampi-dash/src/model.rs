@@ -82,6 +82,37 @@ pub struct Pending {
     pub summary: String,
 }
 
+/// One of a request's buttons. `confirm`: high risk, so the page asks twice.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Button {
+    pub key: String,
+    pub label: String,
+    pub confirm: bool,
+}
+
+/// `hub.request`: one request in full. No buttons once it is answered.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct AskedFor {
+    pub id: i64,
+    pub at: Option<f64>,
+    pub expires: Option<f64>,
+    pub status: String,
+    pub summary: String,
+    pub reason: String,
+    pub result: String,
+    #[serde(deserialize_with = "list")]
+    pub buttons: Vec<Button>,
+}
+
+/// `hub.decide`: what became of the request.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Decided {
+    pub status: String,
+}
+
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct HomeWatcher {

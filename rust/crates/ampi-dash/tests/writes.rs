@@ -277,6 +277,83 @@ async fn each_write_makes_exactly_dash_pys_request() {
 }
 
 #[tokio::test]
+async fn a_request_is_read_in_full_and_answered() {
+    let site = Site::new(plain_daemon());
+    let r = site.get("/request?id=130").await;
+    assert_eq!(
+        site.fake.requests(),
+        vec![json!({"cmd": "hub.request", "session": SESSION, "scope": "chat", "id": 130})]
+    );
+    let doc = r.doc();
+    let forms: Vec<Vec<(String, String)>> = doc
+        .select(&sel("form[action='/ampi/decide']"))
+        .map(|f| {
+            f.select(&sel("input"))
+                .map(|i| i.value())
+                .filter(|i| i.attr("name") != Some("csrf"))
+                .map(|i| {
+                    (
+                        i.attr("name").unwrap().to_string(),
+                        i.attr("value").unwrap().to_string(),
+                    )
+                })
+                .collect()
+        })
+        .collect();
+    let pair = |k: &str, v: &str| (k.to_string(), v.to_string());
+    assert_eq!(
+        forms,
+        vec![
+            vec![pair("id", "130"), pair("choice", "all"), pair("sure", "1")],
+            vec![pair("id", "130"), pair("choice", "ask")],
+            vec![pair("id", "130"), pair("choice", "reject")],
+        ]
+    );
+    // only the high-risk one hides behind a first press
+    assert_eq!(
+        doc.select(&sel("details.twice form[action='/ampi/decide']"))
+            .count(),
+        1
+    );
+
+    for (fields, confirmed) in [
+        (vec![("id", "130"), ("choice", "all"), ("sure", "1")], true),
+        (vec![("id", "130"), ("choice", "ask")], false),
+    ] {
+        site.fake.clear();
+        let r = site.post("/decide", &fields).await;
+        assert_eq!(r.location(), "/ampi/request?id=130&done=answered");
+        assert_eq!(
+            site.fake.requests(),
+            vec![
+                json!({"cmd": "hub.decide", "session": SESSION, "id": 130, "choice": fields[1].1, "confirmed": confirmed})
+            ]
+        );
+    }
+    site.fake.clear();
+    for bad in [
+        vec![("id", "x"), ("choice", "ask")],
+        vec![("id", "130"), ("choice", "ask"), ("nonce", "1")],
+    ] {
+        let r = site.post("/decide", &bad).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    }
+    assert!(site.fake.requests().is_empty());
+    assert_eq!(
+        site.get("/request?id=x").await.status,
+        StatusCode::NOT_FOUND
+    );
+
+    for status in ["working", "confirming"] {
+        let site = Site::new(move |_| ok(json!({"status": status, "text": "t"})));
+        let r = site
+            .post("/decide", &[("id", "5"), ("choice", "approve")])
+            .await;
+        assert_eq!(r.location(), format!("/ampi/request?id=5&done={status}"));
+    }
+}
+
+#[tokio::test]
 async fn an_approval_is_reported_as_asked_with_a_digits_only_id() {
     let site = Site::new(|_| ok(json!({"changed": 0, "approval": 31})));
     let r = site

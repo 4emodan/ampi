@@ -325,6 +325,12 @@ pub fn daemon(t: &str, scope: &str) -> impl Fn(&Value) -> Reply + Send + Sync + 
                 "stopped": false, "changes": "default", "watchers": [{"scope": scope, "name": t, "status": "failing", "actions_today": 3, "last": 1_765_115_000.0}],
                 "today": {"done": 5, "failed": 1}, "recent": [action(t)]}),
             ),
+            "hub.request" => ok(
+                json!({"id": req["id"], "at": 1_765_115_000.0, "expires": 1_765_116_800.0, "kind": "watch.activate", "status": "pending", "summary": t,
+                "reason": t, "result": t, "buttons": [{"key": "all", "label": "Turn on and allow all", "confirm": true},
+                {"key": "ask", "label": "Turn on, ask each time", "confirm": false}, {"key": "reject", "label": "Reject", "confirm": false}]}),
+            ),
+            "hub.decide" => ok(json!({"status": "done", "text": t})),
             "hub.watchers" => ok(json!({"watchers": [watcher(&scope, t)]})),
             "hub.topics" => ok(
                 json!({"topics": [{"scope": "topic:p/private/12", "title": t, "where": t, "role": t, "seen": 1_765_115_000.0, "set": 0,

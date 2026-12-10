@@ -26,8 +26,8 @@ use web_session::guard::{Access, Guard};
 use web_session::headers::{Cache, Csp, security_headers};
 
 use crate::model::{
-    Abilities, Activity, Done, Given, Home, Login, MODES, Overview, PHONE_MODES, Phone, Scalar,
-    Topics, Watchers,
+    Abilities, Activity, AskedFor, Decided, Done, Given, Home, Login, MODES, Overview, PHONE_MODES,
+    Phone, Scalar, Topics, Watchers,
 };
 use crate::rpc::{self, Reply};
 use crate::util::{self, before, first, has_duplicates, is_package, link, pairs, url};
@@ -304,7 +304,10 @@ fn notice_for(done: Option<&str>, req: Option<&str>) -> Option<Notice> {
         "stopped" => good("Stopped. Every watcher waits, every change is refused."),
         "forgotten" => good("Forgotten."),
         "removed" => good("Removed."),
-        "moved" => good("Back to the main chat."),
+        "moved" => good("Moved."),
+        "answered" => good("Answered."),
+        "working" => good("On it. The result comes in Telegram; reload to see it here."),
+        "confirming" => good("Confirm it with your fingerprint on your phone."),
         "same" => good("Nothing to change."),
         "stale" => Some(Notice {
             bad: true,
@@ -579,6 +582,21 @@ async fn pulse(State(app): State<Shared>, mut g: Get) -> Response {
         Err(r) => return r,
     };
     html(StatusCode::OK, view::pulse(g.page(Nav::Pulse), &h), true)
+}
+
+/// One request in full, with its buttons (`?id=N`).
+async fn request_page(State(app): State<Shared>, mut g: Get) -> Response {
+    let Some(id) = before(g.q("id")) else {
+        return not_found().await;
+    };
+    let r: AskedFor = match g
+        .hub(&app, Nav::Pulse, "hub.request", &[("id", json!(id))])
+        .await
+    {
+        Ok(r) => r,
+        Err(r) => return r,
+    };
+    html(StatusCode::OK, view::request(g.page(Nav::Pulse), &r), true)
 }
 
 async fn log_page(State(app): State<Shared>, mut g: Get) -> Response {
@@ -869,6 +887,41 @@ async fn resume(State(app): State<Shared>, p: Post) -> Response {
     }
 }
 
+/// One of a request's buttons. The daemon checks that the request has it and still waits.
+async fn decide(State(app): State<Shared>, p: Post) -> Response {
+    if !p.csrf_ok {
+        return stale("/", &[]);
+    }
+    if let Err(r) = p.only(&["id", "choice", "sure"], &[]) {
+        return r;
+    }
+    let Some(id) = before(p.get("id")) else {
+        return Post::odd("That request could not be read; reload the page.");
+    };
+    let rest = [
+        ("id", json!(id)),
+        ("choice", json!(p.get("choice"))),
+        ("confirmed", json!(p.get("sure") == "1")),
+    ];
+    match p
+        .call::<Decided>(&app, Nav::Pulse, "hub.decide", &rest)
+        .await
+    {
+        Ok(d) => {
+            let done = match d.status.as_str() {
+                "working" => "working",
+                "confirming" => "confirming",
+                _ => "answered",
+            };
+            see_other(
+                &link("/request", &[("id", &id.to_string()), ("done", done)]),
+                None,
+            )
+        }
+        Err(r) => r,
+    }
+}
+
 async fn pause(State(app): State<Shared>, p: Post) -> Response {
     if !p.csrf_ok {
         return stale("/flows", &[]);
@@ -1131,6 +1184,8 @@ async fn phoneset(State(app): State<Shared>, p: Post) -> Response {
 pub fn router(app: Shared) -> Router {
     Router::new()
         .route("/", get(pulse))
+        .route("/request", get(request_page))
+        .route("/decide", post(decide))
         .route("/log", get(log_page))
         .route("/flows", get(flows))
         .route("/adapters", get(adapters))
@@ -1164,6 +1219,7 @@ pub fn router(app: Shared) -> Router {
 /// Every path the router answers, with the method: for the link-walk test.
 pub const GET_ROUTES: &[&str] = &[
     "/",
+    "/request",
     "/log",
     "/flows",
     "/adapters",
@@ -1183,6 +1239,7 @@ pub const POST_ROUTES: &[&str] = &[
     "/logout",
     "/stop",
     "/resume",
+    "/decide",
     "/pause",
     "/deliver",
     "/role",
