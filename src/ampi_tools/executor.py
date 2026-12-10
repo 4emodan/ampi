@@ -21,7 +21,7 @@ import logging
 import time
 from typing import Any
 
-from . import cards, ops_attach, ops_connect, ops_device, ops_feeds, ops_firefox, ops_flow, ops_meta_app, ops_phone
+from . import cards, hub_info, ops_attach, ops_connect, ops_device, ops_feeds, ops_firefox, ops_flow, ops_meta_app, ops_phone
 from . import ops_signin, ops_social, ops_wolt_app, permissions as perms, report, web_sessions
 from . import ops as _ops
 from .keeper import parse_origin, resolve_routes
@@ -727,6 +727,32 @@ class Executor:
         side = self.services.device_side
         return {"known": _json(side.known_apps) if side is not None else []}
 
+    # --- personal info in the dashboard (docs/adr/0002): the vault, the Maps lookup and the secrets are here ----------
+    # The front decides whether the pages may have it (closed while approvals need the owner's fingerprint) and asks
+    # before the call. A card's number and CVC go in and never come out: the view has the last four digits. Nothing in
+    # here logs or quotes a value: an unexpected error crosses as a fixed text, with no cause.
+
+    async def _info(self, call: Any, *args: Any) -> dict:
+        try:
+            out = call(self, *args)
+            return await out if asyncio.iscoroutine(out) else out
+        except (ToolError, asyncio.CancelledError):
+            raise
+        except Exception:
+            log.error("a personal info call failed (%s)", call.__name__)  # (no traceback: it would carry the values)
+            raise RuntimeError("the personal info call failed") from None
+
+    async def info_show(self) -> dict:
+        return await self._info(hub_info.show)
+
+    async def info_save(self, req: dict) -> dict:
+        """Adds an entry or replaces one as a whole. A new address waits here for Google Maps (8 s): the entry and the
+        revision are read before and compared again by the write itself, in the same stretch as the write."""
+        return await self._info(hub_info.save, req)
+
+    async def info_delete(self, entry: Any, rev: Any) -> dict:
+        return await self._info(hub_info.delete, {"entry": entry, "rev": rev})
+
     # --- answers that only pass through (the front checks who asks) ---------------------------------------------
 
     async def answer(self, cmd: str, request: dict) -> dict:
@@ -786,4 +812,5 @@ CALLS = frozenset({
     "unrequested", "mask", "mask_reply", "now", "execute", "device_check", "drop", "sweep", "grant", "notice",
     "unsent_notices", "report_texts", "resolve_routes", "checkout_session", "vault_facts", "email_items", "phone_ask",
     "hub_accounts", "hub_rules", "flows", "given", "revoke", "phone_known", "answer", "device_modes", "start",
+    "info_show", "info_save", "info_delete",
 })

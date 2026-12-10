@@ -97,6 +97,7 @@ def test_lost_processes_get_nothing_a_topic_has_off(topic):
 
 def test_settings_from_the_hub(topic):
     d, *_ = topic
+    d.owner_edits_ask = lambda: True  # as while approvals need the owner's fingerprint
     out = hub_data.set_(d, T, {"changes.*": ["default", "ask"], "web.*": ["default", "off"]})
     assert out["changed"] == 2 and not out["approval"]
     out = hub_data.set_(d, T, {"web.*": ["off", "default"]})
@@ -112,6 +113,7 @@ def test_settings_from_the_hub(topic):
 
 def test_a_role_from_the_hub_waits_for_approval(topic):
     d, *_ = topic
+    d.owner_edits_ask = lambda: True  # as while approvals need the owner's fingerprint
     out = run(hub_data.answer(d, "hub.role", {"scope": T, "role": "Accountant.\nNever guess\u202e."}))
     assert out["approval"] and d.permissions.role(T) == ""
     (item,) = pending(d)
@@ -126,6 +128,7 @@ def test_a_role_from_the_hub_waits_for_approval(topic):
 
 def test_one_request_for_role_and_settings(topic):
     d, *_ = topic
+    d.owner_edits_ask = lambda: True  # as while approvals need the owner's fingerprint
     put(d, web___all="off")
     run(hub_data.answer(d, "hub.role", {"scope": T, "role": "R"}))
     hub_data.set_(d, T, {"web.*": ["off", "default"]})
@@ -136,6 +139,7 @@ def test_one_request_for_role_and_settings(topic):
 
 def test_where_a_watcher_writes(topic):
     d, gm, store = topic
+    d.owner_edits_ask = lambda: True  # as while approvals need the owner's fingerprint
     with pytest.raises(ToolError):
         run(hub_data.answer(d, "hub.deliver", {"scope": SCOPE, "topic": "topic:personal/somegroup/7"}))
     assert run(hub_data.answer(d, "hub.deliver", {"scope": SCOPE, "topic": T}))["approval"]
@@ -156,6 +160,7 @@ def test_where_a_watcher_writes(topic):
 
 def test_stop_everything_and_on_again(topic):
     d, gm, _ = topic
+    d.owner_edits_ask = lambda: True  # as while approvals need the owner's fingerprint
     out = run(hub_data.answer(d, "hub.stop", {}))
     assert out["paused"] == 1 and d.keeper.watcher("personal", "sorter")["status"] == "paused"
     assert not agent(d, "gmail.star", pid=PID, id="n1")["ok"] and not agent(d, "gmail.star", id="n1")["ok"]
@@ -170,6 +175,7 @@ def test_stop_everything_and_on_again(topic):
 
 def test_a_paused_watcher_isnt_turned_on_by_stopping(topic):
     d, *_ = topic
+    d.owner_edits_ask = lambda: True  # as while approvals need the owner's fingerprint
     d.keeper.set_status("personal", "sorter", "paused")
     run(hub_data.answer(d, "hub.stop", {}))
     run(hub_data.answer(d, "hub.resume", {"everything": True}))
@@ -369,6 +375,7 @@ def test_the_topic_is_read_before_the_origin(topic):
 
 def test_stop_remembers_what_was(topic):
     d, *_ = topic
+    d.owner_edits_ask = lambda: True  # as while approvals need the owner's fingerprint
     put(d, "chat", changes___all="ask")
     hub_data.set_(d, T, {"changes.*": ["default", "off"]})
     hub_data.set_(d, T, {"changes.*": ["off", "default"]})  # waits
@@ -389,6 +396,7 @@ def test_two_requests_to_turn_on_are_one(topic):
     from test_abilities import SORTER
     from test_keeper import activate
     d, *_ = topic
+    d.owner_edits_ask = lambda: True  # as while approvals need the owner's fingerprint
     activate(d, SORTER.replace('"sorter"', '"other"'), name="other")
     both = [SCOPE, "watcher:personal/other"]
     run(hub_data.answer(d, "hub.pause", {"scopes": both}))
@@ -401,6 +409,7 @@ def test_two_requests_to_turn_on_are_one(topic):
 
 def test_an_old_role_request_doesnt_undo_a_newer_role(topic):
     d, *_ = topic
+    d.owner_edits_ask = lambda: True  # as while approvals need the owner's fingerprint
     run(hub_data.answer(d, "hub.role", {"scope": T, "role": "old"}))
     call(d, {"cmd": "topic.set", "scope": T, "role": "new"})
     (item,) = pending(d)
@@ -456,6 +465,7 @@ def test_a_second_stop_after_a_manual_change(topic):
 
 def test_a_stale_role_doesnt_spoil_the_next_request(topic):
     d, *_ = topic
+    d.owner_edits_ask = lambda: True  # as while approvals need the owner's fingerprint
     put(d, web___all="off")
     run(hub_data.answer(d, "hub.role", {"scope": T, "role": "old"}))
     call(d, {"cmd": "topic.set", "scope": T, "role": "new"})

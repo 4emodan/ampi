@@ -427,6 +427,8 @@ class Vault:
             elif flag == "revealable":
                 e["revealable"] = bool(value) and kind != "card"
         self.save(data)
+        if kind == "card":
+            register_secret(checked["number"])
         if target != name and hit:
             for r in list(self.db.execute("SELECT origin, fields FROM grants")):
                 if any(f.split(".", 1)[0] == name for f in r["fields"].split(",")):

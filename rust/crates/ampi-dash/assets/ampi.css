@@ -64,6 +64,11 @@ main { flex: 999 1 560px; min-width: 0; padding: 24px 32px 40px; }
 select, input[type="text"], input[type="search"], textarea { min-height: 40px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); max-width: 100%; }
 textarea { width: 100%; resize: vertical; }
 .check { display: inline-flex; align-items: center; gap: 6px; }
+.fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: 10px 16px; width: 100%; }
+.field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.field span { font-size: 12px; font-weight: 600; color: var(--mute); }
+.field input { width: 100%; }
+details.card > form.stack { margin-top: 16px; }
 form.inline { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 form.stack { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; }

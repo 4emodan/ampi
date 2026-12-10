@@ -38,6 +38,7 @@ def test_stricter_applies_at_once_and_reaches_the_phones_rules(phone):
 
 def test_looser_asks_in_telegram_and_applies_only_when_approved(phone):
     d, p = phone(rules=RULES)
+    d.owner_edits_ask = lambda: True  # as while approvals need the owner's fingerprint
     out = run(hub_data.answer(d, "hub.phoneset", {"changes": {WOLT: ["ask", "full"], "*": ["ask", "read"]}}))
     assert out["approval"] and out["changed"] == 1  # "*": ask -> read is stricter
     assert run(hub_data.answer(d, "hub.phone", {}))["waiting"] == {WOLT: "full"}
@@ -50,6 +51,7 @@ def test_looser_asks_in_telegram_and_applies_only_when_approved(phone):
 
 def test_a_second_request_replaces_the_first(phone):
     d, p = phone(rules=RULES)
+    d.owner_edits_ask = lambda: True  # as while approvals need the owner's fingerprint
     run(hub_data.answer(d, "hub.phoneset", {"changes": {WOLT: ["ask", "full"]}}))
     run(hub_data.answer(d, "hub.phoneset", {"changes": {"com.news": ["ask", "full"]}}))
     pending = [i for i in items(d) if "Let Ampi do more" in i["summary"]]
@@ -89,6 +91,7 @@ def test_an_approval_waiting_for_an_app_made_stricter_does_nothing(phone):
 
 def test_a_stricter_save_leaves_its_app_out_of_a_waiting_request(phone):
     d, p = phone(rules=RULES)
+    d.owner_edits_ask = lambda: True  # as while approvals need the owner's fingerprint
     run(hub_data.answer(d, "hub.phoneset", {"changes": {WOLT: ["ask", "full"], "com.news": ["ask", "full"]}}))
     run(hub_data.answer(d, "hub.phoneset", {"changes": {WOLT: ["ask", "read"], "com.other": ["ask", "full"]}}))
     (item,) = [i for i in items(d) if "Let Ampi do more" in i["summary"]]

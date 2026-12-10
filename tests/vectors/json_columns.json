@@ -17,7 +17,7 @@
     "src/ampi_tools/ops.py:1354",
     "src/ampi_tools/ops.py:1362",
     "src/ampi_tools/ops_attach.py:102",
-    "src/ampi_tools/server.py:1688"
+    "src/ampi_tools/server.py:1759"
    ],
    "search": "SQL LIKE '%\"op\": \"telegram.%' (expiry, pending count); LIKE '%\"<attach op>\"%' (file sweep); Python substring f'\"op\": \"{k}' in row['ops'] for phone./checkout.flow/checkout.submit/todoist.attach (_may_see)",
    "note": "the list of {op, args}; the search patterns depend on `\"op\": \"` with one space after the colon"
@@ -64,7 +64,7 @@
    "column": "meta",
    "writer": "src/ampi_tools/ops.py:1329",
    "also_written_at": [
-    "src/ampi_tools/server.py:775"
+    "src/ampi_tools/server.py:788"
    ],
    "dumps_kwargs": {},
    "text_searched": false,

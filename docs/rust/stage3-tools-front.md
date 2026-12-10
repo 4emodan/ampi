@@ -110,6 +110,10 @@ Where a call splits something that is atomic today:
 | phone modes: `phone_set`, `ask_device`, `_decide_device` | an approval overwrites a mode just made stricter (`set_device_modes` doesn't compare) | the front computes "now" itself from config.toml's values (in `hello`) and its own rows, and compares and writes in one lock |
 | phone modes, then `apply_modes` | a stricter mode takes effect late | one change at a time; the hub is answered only after the executor has confirmed the new modes |
 | hub `set_`, `stop`, `resume`, `ask_settings` | page is out of date | flows and labels are fetched first; everything else is one lock |
+| `hub.decide` (the dashboard answers a request): two taps on it, from the dashboard or one from Telegram | the request runs twice | nothing is awaited between reading the row and starting `decide`, and `decide` claims the request in one lock (R1, R2): the second tap finds it taken and says "already ...". Tests hold the first tap at `busy` (a watcher's request) before its claim and let the other one finish, in both orders |
+| `hub.decide`: the outcome in Telegram | the page is closed, or answered before the notice is kept | `decide` runs in a task of its own (it goes on when the page is closed); the task stores the notice before it finishes, and the page is answered when the task is done or after 10 s ("working"; the notice then comes later) |
+| `hub.infosave` waits for Google Maps for a new address (at most 8 s), inside the executor | the entry is changed, renamed or deleted meanwhile; the page is closed meanwhile | the executor reads the entry and its revision before the wait and the write (`replace_entry`, with that revision) compares it again in the same stretch as the write: the one that waited fails with "was changed meanwhile; reload" and writes nothing. Whether pages are closed (`confirm_on_phone`) is read from the config when the process starts and can't change during the wait, so the front's check before the call can't be overtaken. The front makes one call and holds no lock during it |
+| `hub.info*` while pages are closed | a call reaches the vault although the page is closed | the front checks `info_gate` before the call, in the order of today's `vault_of` (not set up first, then closed); the executor repeats only "not set up" |
 
 A split that isn't in this table is a review finding.
 
@@ -208,6 +212,8 @@ reads the finished reply as a body the front passes on unread. Watcher replies a
 | any other error | redacted only (359) |
 | `approvals.list`, `approvals.status` | the texts, "all" (1680, 1694) |
 | hub: pending requests, activity (arguments, result, details), chat requests | "all", cut to length **first** (hub_data 304, 421-423, 558) |
+| `hub.request` (summary, reason, result of one request), the reply of `hub.decide` | "all"; the three texts are masked in one call after the row is read. The notice of the outcome in Telegram is the owner's own chat: not masked |
+| `hub.info`, `hub.infosave`, `hub.infodelete` | not masked: the owner's own page. A card's number and CVC are in no reply: the executor builds the view, with the last four digits |
 | `approvals.pending`, `approvals.decide`, everything else | not masked, on purpose: the owner's own chat |
 
 What is stored in the databases is never masked. One test checks each row of this table with a stored personal value.
@@ -220,6 +226,15 @@ What is stored in the databases is never masked. One test checks each row of thi
   (`resolve_routes` for Telegram chats), `hub.*` (accounts and rules for the overview, flows, grants, the phone's apps,
   `mask`), and every `notice`. A notice is stored before the reply it belongs to goes out; a dashboard sign-in returns
   no session if its notice couldn't be stored.
+- The dashboard as the owner (ADR [0001](../adr/0001-dashboard-is-the-owner.md), [0002](../adr/0002-personal-info-in-the-dashboard.md)),
+  new commands: `hub.request` (front, one `mask`), `hub.decide` (front: `decide` in a task of its own, then `notice`),
+  `hub.info`, `hub.infosave` and `hub.infodelete`, which are three executor calls, `info_show`, `info_save` and `info_delete`
+  (in `CALLS`): the vault, the Maps lookup and `register_secret` are the executor's. The front decides whether pages
+  may have personal info at all (closed while `confirm_on_phone` is on) before the call. Edits that applied only after
+  an approval now apply at once unless `owner_edits_ask()` (the same flag, from `hello`); each change is told in Telegram
+  by `told` and one `notice`, kept before the reply goes out. Personal values are logged on neither side and are in no
+  link error text: an unexpected error in `info_*` crosses as `RuntimeError: the personal info call failed`, without its
+  cause. A `ToolError` text that names what the owner typed (an entry name, an unknown time zone) is today's, unchanged.
 - Texts that live in Python: `cards.note_of` for permission requests (957) comes with the op facts; `report.texts`
   is a call.
 - Passed through: `home.timezone`, `info.*`, `social.sessions`, `notices.ack`, `telegram.protect`,

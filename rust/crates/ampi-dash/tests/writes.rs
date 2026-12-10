@@ -173,6 +173,8 @@ async fn csrf_is_checked_before_any_daemon_call_and_stale_goes_back_to_the_page(
         ("/pause", "/ampi/flows?done=stale"),
         ("/role", "/ampi/topics?done=stale"),
         ("/revoke", "/ampi/given?done=stale"),
+        ("/infosave", "/ampi/info?done=stale"),
+        ("/infodelete", "/ampi/info?done=stale"),
         ("/phoneset", "/ampi/phone?done=stale"),
     ] {
         for body in ["csrf=wrong", "", "csrf="] {
@@ -273,6 +275,162 @@ async fn each_write_makes_exactly_dash_pys_request() {
         assert_eq!(r.location(), to, "{path}");
         assert!(r.cookies().is_empty());
         assert_eq!(site.fake.requests(), vec![want], "{path}");
+    }
+}
+
+#[tokio::test]
+async fn a_request_is_read_in_full_and_answered() {
+    let site = Site::new(plain_daemon());
+    let r = site.get("/request?id=130").await;
+    assert_eq!(
+        site.fake.requests(),
+        vec![json!({"cmd": "hub.request", "session": SESSION, "scope": "chat", "id": 130})]
+    );
+    let doc = r.doc();
+    let forms: Vec<Vec<(String, String)>> = doc
+        .select(&sel("form[action='/ampi/decide']"))
+        .map(|f| {
+            f.select(&sel("input"))
+                .map(|i| i.value())
+                .filter(|i| i.attr("name") != Some("csrf"))
+                .map(|i| {
+                    (
+                        i.attr("name").unwrap().to_string(),
+                        i.attr("value").unwrap().to_string(),
+                    )
+                })
+                .collect()
+        })
+        .collect();
+    let pair = |k: &str, v: &str| (k.to_string(), v.to_string());
+    assert_eq!(
+        forms,
+        vec![
+            vec![pair("id", "130"), pair("choice", "all"), pair("sure", "1")],
+            vec![pair("id", "130"), pair("choice", "ask")],
+            vec![pair("id", "130"), pair("choice", "reject")],
+        ]
+    );
+    // only the high-risk one hides behind a first press
+    assert_eq!(
+        doc.select(&sel("details.twice form[action='/ampi/decide']"))
+            .count(),
+        1
+    );
+
+    for (fields, confirmed) in [
+        (vec![("id", "130"), ("choice", "all"), ("sure", "1")], true),
+        (vec![("id", "130"), ("choice", "ask")], false),
+    ] {
+        site.fake.clear();
+        let r = site.post("/decide", &fields).await;
+        assert_eq!(r.location(), "/ampi/request?id=130&done=answered");
+        assert_eq!(
+            site.fake.requests(),
+            vec![
+                json!({"cmd": "hub.decide", "session": SESSION, "id": 130, "choice": fields[1].1, "confirmed": confirmed})
+            ]
+        );
+    }
+    site.fake.clear();
+    for bad in [
+        vec![("id", "x"), ("choice", "ask")],
+        vec![("id", "130"), ("choice", "ask"), ("nonce", "1")],
+    ] {
+        let r = site.post("/decide", &bad).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    }
+    assert!(site.fake.requests().is_empty());
+    assert_eq!(
+        site.get("/request?id=x").await.status,
+        StatusCode::NOT_FOUND
+    );
+
+    for status in ["working", "confirming"] {
+        let site = Site::new(move |_| ok(json!({"status": status, "text": "t"})));
+        let r = site
+            .post("/decide", &[("id", "5"), ("choice", "approve")])
+            .await;
+        assert_eq!(r.location(), format!("/ampi/request?id=5&done={status}"));
+    }
+}
+
+#[tokio::test]
+async fn personal_info_is_shown_saved_and_deleted() {
+    let site = Site::new(plain_daemon());
+    let r = site.get("/info?e=card-main").await;
+    let doc = r.doc();
+    assert_eq!(doc.select(&sel("details.card[open]")).count(), 1);
+    // a stored card's number is a hint, never a value that would be sent back
+    let number = doc.select(&sel("input[name='f.number']")).next().unwrap();
+    assert_eq!(number.value().attr("value"), Some(""));
+    assert_eq!(number.value().attr("placeholder"), Some("Visa •••• 4242"));
+    let city = doc.select(&sel("input[name='f.city']")).next().unwrap();
+    assert_eq!(city.value().attr("value"), Some("Quiet text"));
+    assert_eq!(
+        doc.select(&sel("input[name=name]"))
+            .next()
+            .unwrap()
+            .value()
+            .attr("pattern"),
+        Some(r"[a-z][a-z0-9\-]*")
+    );
+    // an entry's switches are drawn as stored; the default card has none
+    assert_eq!(doc.select(&sel("input[name=search][checked]")).count(), 1);
+    assert_eq!(
+        doc.select(&sel("input[name=revealable][checked]")).count(),
+        2
+    );
+    assert_eq!(doc.select(&sel("input[name=default]")).count(), 0);
+    let new = site.get("/info?add=card").await.doc();
+    assert_eq!(new.select(&sel("input[name=default]")).count(), 1);
+
+    site.fake.clear();
+    let r = site
+        .post(
+            "/infosave",
+            &[
+                ("entry", "home"),
+                ("kind", "place"),
+                ("rev", "r2"),
+                ("name", "home"),
+                ("f.line1", "A & B 1"),
+                ("f.city", "Ä"),
+                ("search", "1"),
+            ],
+        )
+        .await;
+    assert_eq!(r.location(), "/ampi/info?e=home&done=saved");
+    assert_eq!(
+        site.fake.requests(),
+        vec![
+            json!({"cmd": "hub.infosave", "session": SESSION, "entry": "home", "kind": "place", "rev": "r2", "name": "home",
+            "fields": {"line1": "A & B 1", "city": "Ä"}, "search": true, "revealable": false, "default": false})
+        ]
+    );
+    site.fake.clear();
+    let r = site
+        .post("/infodelete", &[("entry", "gym"), ("rev", "r9")])
+        .await;
+    assert_eq!(r.location(), "/ampi/info?done=removed");
+    assert_eq!(
+        site.fake.requests(),
+        vec![json!({"cmd": "hub.infodelete", "session": SESSION, "entry": "gym", "rev": "r9"})]
+    );
+    site.fake.clear();
+    let r = site
+        .post("/infosave", &[("kind", "note"), ("number", "1")])
+        .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    assert!(site.fake.requests().is_empty());
+
+    for (reply, done) in [
+        (json!({"changed": 0, "entry": "gym"}), "same"),
+        (json!({"changed": 1, "entry": "gym", "lost": true}), "lost"),
+    ] {
+        let site = Site::new(move |_| ok(reply.clone()));
+        let r = site.post("/infosave", &[("name", "gym")]).await;
+        assert_eq!(r.location(), format!("/ampi/info?e=gym&done={done}"));
     }
 }
 

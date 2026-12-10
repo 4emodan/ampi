@@ -28,6 +28,13 @@ RULE_FUNCTIONS = {
     "Daemon.watch_cmd": server.Daemon.watch_cmd,
     "Daemon.watch_propose": server.Daemon.watch_propose,
     "Daemon.web_cmd": server.Daemon.web_cmd,
+    "Daemon.hub_cmd": server.Daemon.hub_cmd,
+    "Daemon.hub_decide": server.Daemon.hub_decide,
+    "Daemon._hub_decide_task": server.Daemon._hub_decide_task,
+    "Daemon._hub_decided": server.Daemon._hub_decided,
+    "Daemon._hub_ended": server.Daemon._hub_ended,
+    "Daemon.owner_edits_ask": server.Daemon.owner_edits_ask,
+    "Daemon._phone_confirms": server.Daemon._phone_confirms,
     "Daemon.topic_cmd": server.Daemon.topic_cmd,
     "Daemon._uses_of": server.Daemon._uses_of,
     "Daemon._kept_tokens": server.Daemon._kept_tokens,
@@ -58,6 +65,15 @@ RULE_FUNCTIONS = {
     "hub_data.base_value": hub_data.base_value,
     "hub_data.hub_modes": hub_data.hub_modes,
     "hub_data.set_": hub_data.set_,
+    "hub_data.loosen": hub_data.loosen,
+    "hub_data.told": hub_data.told,
+    "hub_data.on_pages": hub_data.on_pages,
+    "hub_data.pending_raw": hub_data.pending_raw,
+    "hub_data.request_row": hub_data.request_row,
+    "hub_data.buttons": hub_data.buttons,
+    "hub_data.request": hub_data.request,
+    "hub_data.info_gate": hub_data.info_gate,
+    "hub_data.answer": hub_data.answer,
     "hub_data.stop": hub_data.stop,
     "hub_data.resume": hub_data.resume,
     "hub_data.pause": hub_data.pause,
@@ -69,7 +85,7 @@ RULE_FUNCTIONS = {
 }
 # Fill in with the hash printed by test_rule_functions_are_unchanged when a rule is changed on purpose, after the
 # Rust front has been changed the same way.
-RULES_HASH = "8a7efbc733effd5b503dcd83fd0530a2c187eca81c4d7727b8405cdf78d5e5c8"
+RULES_HASH = "1a16dbdaec059db07232c357f5c5cf0a1c6b690fec302f50544f90ed5afc45d6"
 
 
 def rules_hash() -> str:

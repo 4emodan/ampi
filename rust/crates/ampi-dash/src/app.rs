@@ -26,8 +26,8 @@ use web_session::guard::{Access, Guard};
 use web_session::headers::{Cache, Csp, security_headers};
 
 use crate::model::{
-    Abilities, Activity, Done, Given, Home, Login, MODES, Overview, PHONE_MODES, Phone, Scalar,
-    Topics, Watchers,
+    Abilities, Activity, AskedFor, Decided, Done, Given, Home, Info, InfoSaved, Login, MODES,
+    Overview, PHONE_MODES, Phone, Scalar, Topics, Watchers,
 };
 use crate::rpc::{self, Reply};
 use crate::util::{self, before, first, has_duplicates, is_package, link, pairs, url};
@@ -304,7 +304,15 @@ fn notice_for(done: Option<&str>, req: Option<&str>) -> Option<Notice> {
         "stopped" => good("Stopped. Every watcher waits, every change is refused."),
         "forgotten" => good("Forgotten."),
         "removed" => good("Removed."),
-        "moved" => good("Back to the main chat."),
+        "moved" => good("Moved."),
+        "answered" => good("Answered."),
+        "lost" => Some(Notice {
+            bad: true,
+            text: "Saved, but Google Maps didn't find that address: searches can't start there."
+                .to_string(),
+        }),
+        "working" => good("On it. The result comes in Telegram; reload to see it here."),
+        "confirming" => good("Confirm it with your fingerprint on your phone."),
         "same" => good("Nothing to change."),
         "stale" => Some(Notice {
             bad: true,
@@ -581,6 +589,21 @@ async fn pulse(State(app): State<Shared>, mut g: Get) -> Response {
     html(StatusCode::OK, view::pulse(g.page(Nav::Pulse), &h), true)
 }
 
+/// One request in full, with its buttons (`?id=N`).
+async fn request_page(State(app): State<Shared>, mut g: Get) -> Response {
+    let Some(id) = before(g.q("id")) else {
+        return not_found().await;
+    };
+    let r: AskedFor = match g
+        .hub(&app, Nav::Pulse, "hub.request", &[("id", json!(id))])
+        .await
+    {
+        Ok(r) => r,
+        Err(r) => return r,
+    };
+    html(StatusCode::OK, view::request(g.page(Nav::Pulse), &r), true)
+}
+
 async fn log_page(State(app): State<Shared>, mut g: Get) -> Response {
     let cap = |s: &str| s.chars().take(120).collect::<String>();
     let q = LogQuery {
@@ -718,6 +741,20 @@ async fn phone(State(app): State<Shared>, mut g: Get) -> Response {
         Err(r) => return r,
     };
     html(StatusCode::OK, view::phone(g.page(Nav::Setup), &p), true)
+}
+
+/// Personal info: `?e=NAME` opens an entry, `?add=KIND` an empty form.
+async fn info(State(app): State<Shared>, mut g: Get) -> Response {
+    let i: Info = match g.hub(&app, Nav::Setup, "hub.info", &[]).await {
+        Ok(i) => i,
+        Err(r) => return r,
+    };
+    let (open, add) = (g.q("e").to_string(), g.q("add").to_string());
+    html(
+        StatusCode::OK,
+        view::info(g.page(Nav::Setup), &i, &open, &add),
+        true,
+    )
 }
 
 async fn stylesheet() -> Response {
@@ -869,6 +906,41 @@ async fn resume(State(app): State<Shared>, p: Post) -> Response {
     }
 }
 
+/// One of a request's buttons. The daemon checks that the request has it and still waits.
+async fn decide(State(app): State<Shared>, p: Post) -> Response {
+    if !p.csrf_ok {
+        return stale("/", &[]);
+    }
+    if let Err(r) = p.only(&["id", "choice", "sure"], &[]) {
+        return r;
+    }
+    let Some(id) = before(p.get("id")) else {
+        return Post::odd("That request could not be read; reload the page.");
+    };
+    let rest = [
+        ("id", json!(id)),
+        ("choice", json!(p.get("choice"))),
+        ("confirmed", json!(p.get("sure") == "1")),
+    ];
+    match p
+        .call::<Decided>(&app, Nav::Pulse, "hub.decide", &rest)
+        .await
+    {
+        Ok(d) => {
+            let done = match d.status.as_str() {
+                "working" => "working",
+                "confirming" => "confirming",
+                _ => "answered",
+            };
+            see_other(
+                &link("/request", &[("id", &id.to_string()), ("done", done)]),
+                None,
+            )
+        }
+        Err(r) => r,
+    }
+}
+
 async fn pause(State(app): State<Shared>, p: Post) -> Response {
     if !p.csrf_ok {
         return stale("/flows", &[]);
@@ -930,6 +1002,77 @@ async fn role(State(app): State<Shared>, p: Post) -> Response {
         .await
     {
         Ok(d) => after("/topics", &[], &d, "saved"),
+        Err(r) => r,
+    }
+}
+
+/// One entry's whole form: the daemon checks every field (`f.NAME`) and whether the entry changed since.
+async fn infosave(State(app): State<Shared>, p: Post) -> Response {
+    if !p.csrf_ok {
+        return stale("/info", &[]);
+    }
+    if let Err(r) = p.only(
+        &[
+            "entry",
+            "kind",
+            "rev",
+            "name",
+            "search",
+            "revealable",
+            "default",
+        ],
+        &["f."],
+    ) {
+        return r;
+    }
+    let fields: Map<String, Value> = p
+        .pairs
+        .iter()
+        .filter_map(|(k, v)| Some((k.strip_prefix("f.")?.to_string(), json!(v))))
+        .collect();
+    let on = |k: &str| json!(p.get(k) == "1");
+    let rest = [
+        ("entry", json!(p.get("entry"))),
+        ("kind", json!(p.get("kind"))),
+        ("rev", json!(p.get("rev"))),
+        ("name", json!(p.get("name").trim())),
+        ("fields", Value::Object(fields)),
+        ("search", on("search")),
+        ("revealable", on("revealable")),
+        ("default", on("default")),
+    ];
+    match p
+        .call::<InfoSaved>(&app, Nav::Setup, "hub.infosave", &rest)
+        .await
+    {
+        Ok(s) => {
+            let done = match (s.changed, s.lost) {
+                (0, _) => "same",
+                (_, true) => "lost",
+                _ => "saved",
+            };
+            see_other(&link("/info", &[("e", &s.entry), ("done", done)]), None)
+        }
+        Err(r) => r,
+    }
+}
+
+async fn infodelete(State(app): State<Shared>, p: Post) -> Response {
+    if !p.csrf_ok {
+        return stale("/info", &[]);
+    }
+    if let Err(r) = p.only(&["entry", "rev"], &[]) {
+        return r;
+    }
+    let rest = [
+        ("entry", json!(p.get("entry"))),
+        ("rev", json!(p.get("rev"))),
+    ];
+    match p
+        .call::<Done>(&app, Nav::Setup, "hub.infodelete", &rest)
+        .await
+    {
+        Ok(_) => see_other(&link("/info", &[("done", "removed")]), None),
         Err(r) => r,
     }
 }
@@ -1131,11 +1274,16 @@ async fn phoneset(State(app): State<Shared>, p: Post) -> Response {
 pub fn router(app: Shared) -> Router {
     Router::new()
         .route("/", get(pulse))
+        .route("/request", get(request_page))
+        .route("/decide", post(decide))
         .route("/log", get(log_page))
         .route("/flows", get(flows))
         .route("/adapters", get(adapters))
         .route("/setup", get(setup))
         .route("/topics", get(topics))
+        .route("/info", get(info))
+        .route("/infosave", post(infosave))
+        .route("/infodelete", post(infodelete))
         .route("/given", get(given))
         .route("/phone", get(phone))
         .route("/login", get(login_form).post(login_post))
@@ -1164,11 +1312,13 @@ pub fn router(app: Shared) -> Router {
 /// Every path the router answers, with the method: for the link-walk test.
 pub const GET_ROUTES: &[&str] = &[
     "/",
+    "/request",
     "/log",
     "/flows",
     "/adapters",
     "/setup",
     "/topics",
+    "/info",
     "/given",
     "/phone",
     "/login",
@@ -1183,10 +1333,13 @@ pub const POST_ROUTES: &[&str] = &[
     "/logout",
     "/stop",
     "/resume",
+    "/decide",
     "/pause",
     "/deliver",
     "/role",
     "/forget",
+    "/infosave",
+    "/infodelete",
     "/revoke",
     "/set",
     "/phoneset",

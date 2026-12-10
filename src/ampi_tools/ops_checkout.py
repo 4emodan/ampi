@@ -589,8 +589,8 @@ async def describe_save_place(s: Services, a: dict) -> str:
         lines.append(f"  Company: {clean(r['company'], 120)}")
     lines.append("  Location: found on Google Maps (searches near it will work)" if r.get("location")
                  else "  Location: not found (forms will work; Maps/Wolt searches near it won't)")
-    lines.append("Ampi can then use it by name (forms, Maps, Wolt) without seeing it again; you can remove it with "
-                 "`ampi-tools info-delete` on the server.")
+    lines.append("Ampi can then use it by name (forms, Maps, Wolt) without seeing it again; you can remove it in "
+                 "the dashboard (Setup, Info).")
     return "\n".join(lines)
 
 

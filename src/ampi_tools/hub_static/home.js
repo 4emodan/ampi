@@ -26,7 +26,7 @@
     out.append(el("h2", {}, "Latest"), el("div", { class: "panel" }, ...(h.recent.length ? h.recent.map((r) =>
       row(`${r.label}${r.items > 1 ? ` ×${r.items}` : ""}`, `${r.name} · ${when(r.at)} · ${r.status}`)) : [el("p", { class: "empty" }, "Nothing yet.")])));
     if (!h.stopped) {
-      out.append(el("h2", {}, "Emergency"), el("div", { class: "panel" }, row("Stop everything", "Pauses every watcher and refuses every change in your chats. Turning it on again needs your Approve in Telegram.",
+      out.append(el("h2", {}, "Emergency"), el("div", { class: "panel" }, row("Stop everything", "Pauses every watcher and refuses every change in your chats. It stays so until you turn it on again here.",
         twice("Stop everything", "Press again to stop", async () => { const r = await api("POST", "api/stop", {}); await load(); say(`Stopped. ${r.paused} watcher(s) paused.`); }, "danger"))));
     }
   });

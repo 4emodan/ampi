@@ -82,7 +82,8 @@ ADMIN = {"approvals.pending", "approvals.notified", "approvals.decide", "notices
          "web.link", "web.out", "topic.get", "topic.set", "topic.deliver"}
 # The hub (the same user as this service; Ampi and the bridge run as another).
 HUB = {"hub.overview", "hub.activity", "hub.abilities", "hub.watchers", "hub.set", "hub.home", "hub.topics", "hub.role", "hub.pause",
-       "hub.resume", "hub.stop", "hub.forget", "hub.deliver", "hub.given", "hub.revoke", "hub.phone", "hub.phoneset"}
+       "hub.resume", "hub.stop", "hub.forget", "hub.deliver", "hub.given", "hub.revoke", "hub.phone", "hub.phoneset",
+       "hub.request", "hub.decide", "hub.info", "hub.infosave", "hub.infodelete"}
 WATCHER_ONLY = {"youtube.ids", "youtube.show", "gmail.meta"} | ops_social.WATCHER_ONLY
 ACTIVATE_CHOICES = [{"key": "all", "label": "✅ Turn on and allow all"},
                     {"key": "ask", "label": "▶️ Turn on, ask each time"},
@@ -100,6 +101,7 @@ OUTSIDE = "Not asked by you in chat: outside content (emails, messages, pages) m
 PROPOSALS_PER_WATCHER_DAY = 6
 CONFIRM_WAIT = 180  # seconds the owner has for the fingerprint on their own phone ([device] confirm_on_phone)
 CONFIRM_POLL = 5
+HUB_DECIDE_WAIT = 10  # seconds the dashboard waits for an answered request; what takes longer is reported in Telegram
 PROPOSALS_PENDING_CAP = 5
 RISK_ICON = ws.RISK_ICON
 DASH_USER = "ampidash"  # the dashboard on the web
@@ -263,6 +265,7 @@ class Daemon:
             self.x.device_modes_now(self._device_rows())
         self._proposed: dict[tuple[str, str], list[float]] = {}  # when each watcher was proposed (a looping builder)
         self._confirming: dict[int, asyncio.Task] = {}  # approvals waiting for the owner's fingerprint on their phone
+        self._hub_decides: set[asyncio.Task] = set()  # requests answered in the dashboard, being carried out
         self._asking: set[int] = set()  # being shown on the phone right now (a second tap waits for that)
         self._files = asyncio.Lock()  # gmail.download (see connection)
         self._paying: set[tuple[str, str]] = set()
@@ -318,7 +321,7 @@ class Daemon:
             if cmd in HUB:
                 if uid < 0 or uid != os.geteuid():
                     raise ToolError("only for the Ampi hub")
-                return await hub_data.answer(self, cmd, request)
+                return await self.hub_cmd(cmd, request)
             if cmd in ADMIN and not await self.trusted(pid):
                 raise ToolError("only the owner can answer approval requests (Telegram buttons)")
             if cmd in ("web.link", "web.out"):  # (ADMIN: the bridge, for the owner's /dashboard)
@@ -830,14 +833,71 @@ class Daemon:
         if cmd == "web.logout":
             self.web.logout(req["session"])
             return {"ok": True}
+        return await self.hub_cmd(cmd, req)
+
+    async def hub_cmd(self, cmd: str, req: dict) -> dict:
+        """One page or change of the dashboard. The owner hears of every change in Telegram."""
+        if cmd == "hub.decide":
+            return await self.hub_decide(req)  # (answered and reported by itself)
         out = await hub_data.answer(self, cmd, req)
-        if out.get("changed") and self.has_tg:
-            what = {"hub.set": f"made stricter for {perms.words(str(req.get('scope')))}", "hub.stop": "changed: everything stopped",
-                    "hub.phoneset": "made stricter on Ampi's phone",
-                    "hub.pause": "watcher(s) paused", "hub.revoke": "permission removed", "hub.forget": "topic forgotten",
-                    "hub.deliver": "watcher sends to the main chat again"}.get(cmd, "changed")
-            await self.x.notice(f"🔒 Dashboard: {out['changed']} {what}.")
+        if out.get("changed") and self.has_tg:  # (stored before the reply goes out)
+            await self.x.notice(hub_data.told(self, cmd, req, out))
         return out
+
+    def owner_edits_ask(self) -> bool:
+        """The dashboard counts as the owner, so their edits there don't ask. Except while approvals need their fingerprint:
+        that is set when their Telegram may be open on Ampi's phone, and the dashboard's sign-in link comes through it."""
+        return self._phone_confirms()
+
+    async def hub_decide(self, req: dict) -> dict:
+        """The owner answers a request in the dashboard: one of its buttons, through `decide` like a tap in Telegram."""
+        row = hub_data.request_row(self, req.get("id"))
+        aid, key = int(row["id"]), req.get("choice")
+        if row["status"] != "pending":
+            return {"ok": True, "status": row["status"], "text": f"Request #{aid} is already {row['status']}."}
+        if key not in [b["key"] for b in hub_data.buttons(row)]:
+            raise ToolError("that isn't one of this request's buttons; reload the page")
+        own = json.loads(row.get("choices") or "null")
+        # (Nothing is awaited between reading the row and starting `decide`; `decide` itself claims the request in one
+        # stretch, so a second tap, here or in Telegram, finds it taken: R1, and the claim is the guard.)
+        task = asyncio.create_task(self._hub_decide_task(
+            aid, json.loads(row.get("meta") or "{}").get("where"),
+            self.decide(aid, key != "reject", row.get("nonce") or "", row.get("message_id"),
+                        always=not own and key == "always", choice=key if own else None,
+                        confirmed=req.get("confirmed") is True)))
+        self._hub_decides.add(task)  # (it goes on when the page is closed)
+        task.add_done_callback(self._hub_ended)
+        done, _ = await asyncio.wait({task}, timeout=HUB_DECIDE_WAIT)
+        if not done:
+            return {"ok": True, "status": "working", "text": "Being carried out; the result comes in Telegram."}
+        return await self._mask_obj(task.result(), "all")
+
+    def _hub_ended(self, task: asyncio.Task) -> None:
+        self._hub_decides.discard(task)
+        if not task.cancelled():
+            task.exception()  # (retrieved: it was reported by `_hub_decide_task`, and the page may be gone)
+
+    async def _hub_decide_task(self, aid: int, where: Any, decided: Any) -> dict:
+        """`decide`, then the outcome in Telegram too (stored before the page is answered), where the request's own
+        message still has its buttons."""
+        try:
+            resp = await decided
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            if not isinstance(e, ToolError):
+                log.error("request #%s, answered in the dashboard, failed", aid, exc_info=e)
+            await self._hub_decided(aid, where, {"ok": False, "error": (await self.x.mask(str(e), None, True))["value"]})
+            raise
+        await self._hub_decided(aid, where, resp)
+        return resp
+
+    async def _hub_decided(self, aid: int, where: Any, resp: dict) -> None:
+        if not self.has_tg or resp.get("status") == "confirming" or resp.get("need_confirm") or resp.get("keep"):
+            return  # (nothing was decided yet)
+        mark = {"done": "✅ Done", "rejected": "❌ Rejected", "failed": "⚠️ Failed"}.get(resp.get("status"), "⚠️")
+        text = f"{mark} (request #{aid}, answered in the dashboard)\n{resp.get('text') or resp.get('error') or ''}"
+        await self.x.notice(text[:3500], list(where) if isinstance(where, list) and len(where) == 2 else None)
 
     @staticmethod
     def _scope(origin: str) -> str:
@@ -894,7 +954,7 @@ class Daemon:
                              if p.delivery(perms.watcher_scope(w["profile"], w["name"])) == scope]}
 
     def ask_settings(self, scope: str, changes: dict[str, list[str]], extra: dict | None = None) -> int:
-        """Anything looser asks in Telegram, whoever sent it here."""
+        """Asks in Telegram for something looser (while owner_edits_ask)."""
         replaced: list[int] = []
         self.approvals.expire()
         for row in self.approvals.recent(100):  # one request per page: what still waits is in the new one too

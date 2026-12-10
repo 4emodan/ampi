@@ -132,8 +132,10 @@ def test_the_service_may_do_nothing_without_a_session_and_nothing_else_with_one(
         assert ask({**c, "session": s, "changes": {}})["ok"] == (c["cmd"] in ("hub.activity", "hub.abilities", "hub.watchers", "hub.home", "hub.topics",
                                                                               "hub.given", "hub.phone")) or c["cmd"] in ("hub.overview", "hub.stop", "hub.resume", "hub.deliver"), c
     d.permissions.apply("chat", {"changes.*": ["off", "default"]}, "t")
-    assert ask({"cmd": "hub.set", "scope": SCOPE, "session": s, "changes": {"gmail.star": ["default", "off"], "gmail.archive": ["default", "report"]}})["approval"]
-    assert d.permissions.all(SCOPE) == {"gmail.star": "off"} and "stricter" in store.unsent_notices()[-1]["text"]
+    assert ask({"cmd": "hub.set", "scope": SCOPE, "session": s, "changes": {"gmail.star": ["default", "off"], "gmail.archive": ["default", "report"]}})["changed"] == 2
+    assert d.permissions.all(SCOPE) == {"gmail.star": "off", "gmail.archive": "report"}
+    told = store.unsent_notices()[-1]["text"]
+    assert "gmail.star: default → off" in told and "gmail.archive: default → report" in told
     for cmd in ("web.login", "web.logout", "hub.overview"):
         assert not ask({"cmd": cmd, "session": s, "key": s}, uid=1000)["ok"]
     assert ask({"cmd": "web.logout", "session": s})["ok"] and not ask({"cmd": "hub.watchers", "session": s})["ok"]

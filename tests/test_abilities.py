@@ -228,6 +228,7 @@ def test_a_watcher_without_an_adapter(env):
 
 def test_stricter_at_once_looser_after_approval(env):
     d, gm, _ = env
+    d.owner_edits_ask = lambda: True  # as while approvals need the owner's fingerprint
     out = hub_data.set_(d, SCOPE, {"gmail.star": ["default", "report"], "gmail.send": ["default", "off"]})
     assert out["changed"] == 1 and out["approval"]
     assert d.permissions.all(SCOPE) == {"gmail.send": "off"}
@@ -245,6 +246,7 @@ def test_stricter_at_once_looser_after_approval(env):
 
 def test_a_stale_settings_request_changes_nothing(env):
     d, *_ = env
+    d.owner_edits_ask = lambda: True  # as while approvals need the owner's fingerprint
     hub_data.set_(d, SCOPE, {"gmail.star": ["default", "report"]})
     d.permissions.apply(SCOPE, {"gmail.star": ["default", "off"]}, "t")
     (item,) = pending(d)
@@ -399,6 +401,7 @@ def test_ask_isnt_offered_where_the_answer_is_needed():
 
 def test_a_second_request_keeps_the_first(env):
     d, *_ = env
+    d.owner_edits_ask = lambda: True  # as while approvals need the owner's fingerprint
     hub_data.set_(d, SCOPE, {"gmail.star": ["default", "report"]})
     hub_data.set_(d, SCOPE, {"gmail.archive": ["default", "report"]})
     (item,) = pending(d)

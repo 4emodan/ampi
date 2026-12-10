@@ -7,8 +7,8 @@ use leptos::prelude::*;
 use leptos::tachys::view::RenderHtml;
 
 use crate::model::{
-    Abilities, Action, Activity, Given, Home, MODES, Overview, PHONE_MODES, Phone, Topics, Watcher,
-    mode_word,
+    Abilities, Action, Activity, AskedFor, Given, Home, Info, InfoEntry, MODES, Overview,
+    PHONE_MODES, Phone, Topics, Watcher, mode_word,
 };
 use crate::util::{link, profile_of, url, when};
 
@@ -255,6 +255,7 @@ fn setup_tabs(on: &str) -> AnyView {
     let tabs = [
         ("setup", "/setup", "Overview"),
         ("topics", "/topics", "Topics"),
+        ("info", "/info", "Info"),
         ("given", "/given", "Given"),
         ("phone", "/phone", "Phone"),
     ];
@@ -415,7 +416,7 @@ const PULSE_TOUR: Tour = &[
     ),
     (
         "Waiting on you.",
-        "Requests wait for your Approve in Telegram. Deciding on the web is not on offer.",
+        "Open a request to read all of it and answer it, here or in Telegram. Requests from social mode stay in Telegram.",
     ),
     (
         "Last 24 hours.",
@@ -423,7 +424,7 @@ const PULSE_TOUR: Tour = &[
     ),
     (
         "Hold.",
-        "Stop everything pauses every watcher and refuses every change in your chats. Turning it on again asks you in Telegram.",
+        "Stop everything pauses every watcher and refuses every change in your chats, until you turn it on again here.",
     ),
     (
         "Log.",
@@ -464,8 +465,9 @@ pub fn pulse(c: &Chrome, h: &Home) -> String {
                     .unwrap_or_default();
                 row(
                     format!("#{} · {}", p.id, first),
-                    format!("asked {}{} · Approve in Telegram", when(p.at, now), until),
-                    ().into_any(),
+                    format!("asked {}{}", when(p.at, now), until),
+                    view! { <a class="btn" href=link("/request", &[("id", &p.id.to_string())])>"Review"</a> }
+                        .into_any(),
                 )
             })
             .collect_view()
@@ -537,6 +539,88 @@ pub fn pulse(c: &Chrome, h: &Home) -> String {
         }
     );
     document(c, "Pulse", &verdict(h), sub, PULSE_TOUR, body.into_any())
+}
+
+// ---- One request ----------------------------------------------------------------------------------------
+
+const REQUEST_TOUR: Tour = &[
+    (
+        "Read first.",
+        "Everything Ampi asks for, in full. Text she quotes may be written by others.",
+    ),
+    (
+        "Answer.",
+        "The same buttons as in Telegram. High risk asks twice.",
+    ),
+    (
+        "Once.",
+        "A request is answered once, here or there. The outcome is reported in Telegram too.",
+    ),
+];
+
+pub fn request(c: &Chrome, r: &AskedFor) -> String {
+    let id = r.id.to_string();
+    let buttons = r
+        .buttons
+        .iter()
+        .map(|b| {
+            let mut fields = vec![("id", id.clone()), ("choice", b.key.clone())];
+            if b.confirm {
+                fields.push(("sure", "1".to_string()));
+                return twice(
+                    c,
+                    "/decide",
+                    &fields,
+                    &b.label,
+                    &format!("High risk. Yes: {}", b.label),
+                );
+            }
+            let class = if b.key == "reject" { "danger" } else { "" };
+            button_form(c, "/decide", &fields, &b.label, class)
+        })
+        .collect_view();
+    let reason = if r.reason.is_empty() {
+        ().into_any()
+    } else {
+        section(
+            "Why",
+            None,
+            view! { <pre>{r.reason.clone()}</pre> }.into_any(),
+        )
+    };
+    let outcome = if r.result.is_empty() {
+        ().into_any()
+    } else {
+        section(
+            "Result",
+            None,
+            view! { <pre>{r.result.clone()}</pre> }.into_any(),
+        )
+    };
+    let body = view! {
+        {outcome}
+        {section("The request", None, view! { <pre>{r.summary.clone()}</pre> }.into_any())}
+        {reason}
+        <div class="actions">{buttons}<a class="btn" href=url("/")>"Back"</a></div>
+    };
+    let state = match r.status.as_str() {
+        "pending" if r.buttons.is_empty() => "waiting for your fingerprint",
+        "pending" => "waiting for you",
+        "approved" => "being carried out",
+        s => s,
+    };
+    let until = match r.expires {
+        Some(e) if r.status == "pending" => format!(", until {}", when(Some(e), c.now)),
+        _ => String::new(),
+    };
+    document(
+        c,
+        "Request",
+        &format!("Request #{id}"),
+        format!("{state} · asked {}{until}", when(r.at, c.now)),
+        REQUEST_TOUR,
+        body.into_any(),
+    )
 }
 
 // ---- Log ----------------------------------------------------------------------------------------------
@@ -620,6 +704,7 @@ pub fn log(c: &Chrome, a: &Activity, watchers: &[Watcher], q: &LogQuery) -> Stri
                             <span class="note">{when(r.at, now)}</span>
                         </summary>
                         <pre>{r.summary.clone()}</pre>
+                        <p><a class="btn" href=link("/request", &[("id", &r.id.to_string())])>"Open"</a></p>
                     </details>
                 }
             })
@@ -682,13 +767,10 @@ const FLOWS_TOUR: Tour = &[
         "One card per watcher.",
         "Status, what starts it, which tools its AI step has, its daily limits and what you allowed with buttons.",
     ),
-    (
-        "Pause, turn on.",
-        "Pausing is at once. Turning on waits for your Approve in Telegram.",
-    ),
+    ("Pause, turn on.", "Pausing and turning on happen at once."),
     (
         "Where its messages go.",
-        "The main chat, or a topic of its own private chat. A topic needs your Approve too.",
+        "The main chat, or a topic of its own private chat.",
     ),
     (
         "The graph.",
@@ -791,7 +873,7 @@ const ADAPTERS_TOUR: Tour = &[
     ),
     (
         "Looser waits for you.",
-        "Making something stricter happens at once. Making it looser waits for your Approve in Telegram.",
+        "What you save applies at once, looser or stricter. Telegram tells you what changed.",
     ),
     (
         "Save per adapter.",
@@ -1032,8 +1114,8 @@ const SETUP_TOUR: Tour = &[
         "Accounts, what Ampi may do, what runs by itself, and where each thing is changed.",
     ),
     (
-        "Topics, Given, Phone.",
-        "The tabs hold the things you can change here: roles, standing permissions and Ampi's phone.",
+        "Topics, Info, Given, Phone.",
+        "The tabs hold the things you can change here: roles, your personal info, standing permissions and Ampi's phone.",
     ),
     (
         "The rest.",
@@ -1083,7 +1165,7 @@ const TOPICS_TOUR: Tour = &[
     ),
     (
         "Role.",
-        "Your instructions for Ampi in that topic. A new role waits for your Approve in Telegram.",
+        "Your instructions for Ampi in that topic. A new role applies at once.",
     ),
     (
         "Limits.",
@@ -1147,6 +1229,206 @@ pub fn topics(c: &Chrome, t: &Topics) -> String {
         "Topics",
         "Where she works, and how.".to_string(),
         TOPICS_TOUR,
+        body.into_any(),
+    )
+}
+
+const INFO_TOUR: Tour = &[
+    (
+        "What she knows of you.",
+        "You, your places, cards and notes, each under a short name. She uses “me” and “home” when you don't name one, and fills forms from here once you approve.",
+    ),
+    (
+        "Places.",
+        "A new address is looked up on Google Maps, unless you type a location. Home's timezone sets your schedules.",
+    ),
+    (
+        "Cards.",
+        "Number and CVC go in and never come out, to Ampi or to this page. Leave them empty to keep them.",
+    ),
+    (
+        "May ask to see it.",
+        "She can ask for the text of an entry, and you approve each time. Off: it can still go into forms you approve.",
+    ),
+    (
+        "Rename, delete.",
+        "Both drop the entry's site permissions. Watchers that use the old name lose it.",
+    ),
+];
+
+/// The personal info types, with the word on their Add button.
+const KINDS: [(&str, &str); 4] = [
+    ("person", "Person"),
+    ("place", "Place"),
+    ("card", "Card"),
+    ("note", "Note"),
+];
+
+/// One labelled text field of an entry (`f.NAME`). Nothing here is for the browser to remember.
+fn info_field(e: &InfoEntry, name: &str, label: &str, max: &str, hint: &str) -> AnyView {
+    let secret = e.kind == "card" && matches!(name, "number" | "cvc");
+    let stored = e.fields.get(name).cloned().unwrap_or_default();
+    let (value, hint) = match (secret, e.rev.is_empty()) {
+        (true, false) if name == "number" => (String::new(), stored),
+        (true, false) => (String::new(), "stored".to_string()),
+        (true, true) => (String::new(), hint.to_string()),
+        (false, _) => (stored, hint.to_string()),
+    };
+    view! {
+        <label class="field">
+            <span>{label.to_string()}</span>
+            <input type="text" name=format!("f.{name}") value=value maxlength=max.to_string() placeholder=hint autocomplete="off"/>
+        </label>
+    }
+    .into_any()
+}
+
+fn info_switch(name: &str, label: &str, on: bool) -> AnyView {
+    view! {
+        <label class="check">
+            <input type="checkbox" name=name.to_string() value="1" checked=on/>
+            {label.to_string()}
+        </label>
+    }
+    .into_any()
+}
+
+/// The form of one entry; an empty `rev` means a new one.
+fn info_form(c: &Chrome, e: &InfoEntry) -> AnyView {
+    let new = e.rev.is_empty();
+    let fields: &[(&str, &str, &str, &str)] = match e.kind.as_str() {
+        "person" => &[
+            ("name", "Full name", "120", ""),
+            ("email", "Email", "200", ""),
+            ("phone", "Phone", "30", "+358 40 1234567"),
+            ("birthday", "Birthday", "10", "YYYY-MM-DD"),
+        ],
+        "place" => &[
+            ("company", "Company", "120", ""),
+            ("line1", "Street address", "120", ""),
+            ("line2", "Apartment, floor", "120", ""),
+            ("postal", "Postal code", "12", ""),
+            ("city", "City", "80", ""),
+            ("region", "Region", "80", ""),
+            ("country", "Country", "2", "FI"),
+            ("location", "Location", "40", "60.1699,24.9384"),
+            ("timezone", "Timezone", "60", "Europe/Helsinki"),
+        ],
+        "card" => &[
+            ("label", "Label", "60", "Groceries"),
+            ("number", "Card number", "25", ""),
+            ("exp", "Expires", "7", "MM/YY"),
+            ("cvc", "CVC", "4", ""),
+            ("holder", "Name on the card", "120", ""),
+        ],
+        _ => &[],
+    };
+    let inputs = fields
+        .iter()
+        .map(|(n, l, max, hint)| info_field(e, n, l, max, hint))
+        .collect_view();
+    let note = if e.kind == "note" {
+        let text = e.fields.get("text").cloned().unwrap_or_default();
+        view! { <textarea name="f.text" maxlength="500" rows="3" aria-label="Note">{text}</textarea> }
+            .into_any()
+    } else {
+        ().into_any()
+    };
+    let switches = match e.kind.as_str() {
+        "card" if e.default => ().into_any(),
+        "card" => info_switch("default", "Pay with this one by default", false),
+        kind => {
+            let search = if kind == "place" {
+                info_switch("search", "Searches and routes may start here", e.search)
+            } else {
+                ().into_any()
+            };
+            view! { {search} {info_switch("revealable", "Ampi may ask to see it", e.revealable)} }
+                .into_any()
+        }
+    };
+    let delete = if new {
+        ().into_any()
+    } else {
+        twice(
+            c,
+            "/infodelete",
+            &[("entry", e.name.clone()), ("rev", e.rev.clone())],
+            "Delete",
+            "Yes, delete it",
+        )
+    };
+    view! {
+        <form method="post" action=url("/infosave") class="stack" autocomplete="off">
+            <input type="hidden" name="csrf" value=c.csrf.clone()/>
+            {hiddens(&[("entry", e.name.clone()), ("kind", e.kind.clone()), ("rev", e.rev.clone())])}
+            <div class="fields">
+                <label class="field">
+                    <span>"Short name"</span>
+                    <input type="text" name="name" value=e.name.clone() maxlength="31" required=true pattern="[a-z][a-z0-9\\-]*"
+                        placeholder="gym" title="Lowercase letters, digits and -" autocomplete="off"/>
+                </label>
+                {inputs}
+            </div>
+            {note}
+            {switches}
+            <button class="btn primary" type="submit">{if new { "Add" } else { "Save" }}</button>
+        </form>
+        <div class="actions">{delete}</div>
+    }
+    .into_any()
+}
+
+pub fn info(c: &Chrome, i: &Info, open: &str, add: &str) -> String {
+    let adding = KINDS.iter().find(|(k, _)| *k == add).map(|(k, word)| {
+        let e = InfoEntry {
+            kind: k.to_string(),
+            search: true,
+            revealable: true,
+            ..Default::default()
+        };
+        section(
+            &format!("New {}", word.to_lowercase()),
+            None,
+            info_form(c, &e),
+        )
+    });
+    let buttons = KINDS
+        .iter()
+        .map(|(k, word)| view! { <a class="btn" href=link("/info", &[("add", k)])>{format!("+ {word}")}</a> })
+        .collect_view();
+    let list = if i.entries.is_empty() {
+        nothing("She knows nothing about you. Mysterious.")
+    } else {
+        i.entries
+            .iter()
+            .map(|e| {
+                let mut tags = vec![tag(e.kind.clone(), false)];
+                if e.default {
+                    tags.push(tag("default".to_string(), false));
+                }
+                view! {
+                    <details class="card" open=e.name == open>
+                        <summary><b>{e.name.clone()}</b>{tags}</summary>
+                        {info_form(c, e)}
+                    </details>
+                }
+            })
+            .collect_view()
+            .into_any()
+    };
+    let body = view! {
+        {setup_tabs("info")}
+        <div class="tools">{buttons}</div>
+        {adding}
+        {list}
+    };
+    document(
+        c,
+        "Info",
+        "Info",
+        "What she may fill in for you.".to_string(),
+        INFO_TOUR,
         body.into_any(),
     )
 }

@@ -292,6 +292,7 @@ def phone_set(d, changes):
 
 def test_an_approval_cant_overwrite_a_phone_mode_just_made_stricter(phone):  # noqa: F811
     d, p = phone(rules=RULES)
+    d.owner_edits_ask = lambda: True  # as while approvals need the owner's fingerprint (as main's own tests do)
     out = go(phone_set(d, {WOLT: ["ask", "full"]}))  # looser: asks in Telegram
     (item,) = [i for i in d.approvals.unnotified() if "Let Ampi do more" in i["summary"]]
 

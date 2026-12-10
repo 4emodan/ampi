@@ -325,6 +325,12 @@ pub fn daemon(t: &str, scope: &str) -> impl Fn(&Value) -> Reply + Send + Sync + 
                 "stopped": false, "changes": "default", "watchers": [{"scope": scope, "name": t, "status": "failing", "actions_today": 3, "last": 1_765_115_000.0}],
                 "today": {"done": 5, "failed": 1}, "recent": [action(t)]}),
             ),
+            "hub.request" => ok(
+                json!({"id": req["id"], "at": 1_765_115_000.0, "expires": 1_765_116_800.0, "kind": "watch.activate", "status": "pending", "summary": t,
+                "reason": t, "result": t, "buttons": [{"key": "all", "label": "Turn on and allow all", "confirm": true},
+                {"key": "ask", "label": "Turn on, ask each time", "confirm": false}, {"key": "reject", "label": "Reject", "confirm": false}]}),
+            ),
+            "hub.decide" => ok(json!({"status": "done", "text": t})),
             "hub.watchers" => ok(json!({"watchers": [watcher(&scope, t)]})),
             "hub.topics" => ok(
                 json!({"topics": [{"scope": "topic:p/private/12", "title": t, "where": t, "role": t, "seen": 1_765_115_000.0, "set": 0,
@@ -332,6 +338,15 @@ pub fn daemon(t: &str, scope: &str) -> impl Fn(&Value) -> Reply + Send + Sync + 
                 {"scope": "topic:p/private/13", "title": "", "where": t, "role": "", "seen": null, "set": 0, "changes": "default", "off": [], "watchers": [],
                  "private": true, "waiting": {}}]}),
             ),
+            "hub.info" => ok(json!({"entries": [
+                {"name": "me", "type": "person", "rev": "r1", "default": false, "search": false, "revealable": true,
+                 "fields": {"name": t, "email": "a@b.example", "phone": "", "birthday": ""}},
+                {"name": "home", "type": "place", "rev": "r2", "default": false, "search": true, "revealable": false,
+                 "fields": {"company": t, "line1": t, "city": t, "country": "FI", "location": "1,2", "timezone": "Europe/Helsinki"}},
+                {"name": "card-main", "type": "card", "rev": "r3", "default": true, "search": false, "revealable": false,
+                 "fields": {"label": t, "number": "Visa •••• 4242", "exp": "12/39", "holder": t}},
+                {"name": t, "type": "note", "rev": "r4", "default": false, "search": false, "revealable": true, "fields": {"text": t}}]})),
+            "hub.infosave" => ok(json!({"changed": 1, "entry": req["name"], "lost": false})),
             "hub.given" => ok(
                 json!({"given": [{"kind": "telegram", "key": [-1_001_234_567_890_i64, t], "what": t, "until": 1_765_116_000.0},
                 {"kind": "site", "key": [t, t], "what": t, "until": null}, {"kind": "watcher", "key": [5], "what": t, "until": null}]}),

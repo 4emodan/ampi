@@ -122,3 +122,22 @@ def test_the_owners_own_chat_is_not_masked(d):
     d.approvals.add([{"op": "todoist.add", "args": {"content": "x"}}], f"Send a note to {EMAIL}", None)
     items = go(d.handle({"cmd": "approvals.pending"}, BRIDGE))["items"]
     assert EMAIL in items[0]["summary"]
+
+
+# --- hub.request (a request in full) and hub.decide (its answer): "all" (the rows new with docs/adr/0001) ------------------------
+
+def test_the_dashboards_request_and_answer_are_masked_to_the_strictest_level(d):
+    aid = d.approvals.add([{"op": "todoist.add", "args": {"content": "x"}}], f"Add a task for {EMAIL}", None)
+    d.approvals.db.execute("UPDATE approvals SET reason=? WHERE id=?", (f"because of {EMAIL}", aid))
+    d.approvals.db.commit()
+    page = go(hub_data.answer(d, "hub.request", {"id": aid}))
+    assert page["ok"] and page["status"] == "pending" and page["buttons"]
+    assert EMAIL not in json.dumps(page, ensure_ascii=False) and page["summary"] and page["reason"]
+    assert d.approvals.get(aid)["summary"].count(EMAIL) == 1  # (stored as it was)
+
+    async def decided(*args, **kw):
+        return {"ok": True, "status": "done", "text": f"Added for {EMAIL}"}
+
+    d.decide = decided
+    out = go(d.hub_cmd("hub.decide", {"id": aid, "choice": "approve"}))
+    assert out["status"] == "done" and out["text"] and EMAIL not in json.dumps(out, ensure_ascii=False)
