@@ -165,10 +165,11 @@ def write_config(home: Path, text: str, unit: str = UNIT) -> None:
 
 
 def start_daemon(ct: ContractEnv, targets: Targets, config: str = "", wrap: list[str] | None = None, unit: str | None = UNIT,
-                 stale_socket: bool = False, **env_extra: str | None) -> ToolsDaemon:
+                 stale_socket: bool = False, command: list[str] | None = None, **env_extra: str | None) -> ToolsDaemon:
     """Starts the daemon with its home and socket under ct.root, no credentials, the fake systemctl first on PATH, and the
     Telegram writer socket pointed at a path that does not exist. `wrap`: a command put in front of the daemon's.
-    unit=None: no trusted_unit in config.toml (the daemon's default unit then). stale_socket: a file is in the way."""
+    unit=None: no trusted_unit in config.toml (the daemon's default unit then). stale_socket: a file is in the way.
+    command: starts this in place of the target's (the deferred tests start a wrapper that fakes Gmail and Todoist)."""
     home = ct.root / "tools-home"
     home.mkdir()
     if unit is None:
@@ -180,7 +181,7 @@ def start_daemon(ct: ContractEnv, targets: Targets, config: str = "", wrap: list
         sock.write_text("left behind by a crashed daemon")
     env = ct.env(AMPI_TOOLS_HOME=home, AMPI_TOOLS_SOCKET=sock, TG_WRITER_SOCKET=ct.root / "no-tg-writer.sock",
                  **ct.fake_tool_env, **env_extra)
-    proc = ct.start([*(wrap or []), *targets.tools], "tools", env=env)
+    proc = ct.start([*(wrap or []), *(command or targets.tools)], "tools", env=env)
     proc.wait_socket(sock, timeout=30)
     return ToolsDaemon(ct, proc, sock, home)
 
