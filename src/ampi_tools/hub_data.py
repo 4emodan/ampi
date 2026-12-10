@@ -279,23 +279,38 @@ def topics(d: Any) -> list[dict]:
              "waiting": waiting(d, t["scope"])} for t in p.topics()]
 
 
-async def pending(d: Any) -> list[dict]:
+def pending_raw(d: Any) -> tuple[list[dict], list[str]]:
+    """The waiting requests and their texts, cut to length first (they are masked afterwards, all in one call)."""
     d.approvals.expire()
     rows = [r for r in d.approvals.recent(200) if r["status"] == "pending" and "info." not in (r.get("ops") or "")
             and not is_social_request(r)]
-    summaries = await d._mask_all([(r["summary"] or "")[:400] for r in rows])  # (cut first, then masked)
+    return rows, [(r["summary"] or "")[:400] for r in rows]
+
+
+def pending_done(rows: list[dict], summaries: list[str]) -> list[dict]:
     return [{"id": r["id"], "at": r["created"], "expires": r.get("expires"), "kind": r.get("kind") or "chat",
              "summary": m} for r, m in zip(rows, summaries)]
 
 
+async def pending(d: Any) -> list[dict]:
+    rows, texts = pending_raw(d)
+    return pending_done(rows, await d._mask_all(texts))
+
+
 async def home(d: Any) -> dict:
+    # Everything is read first, in one stretch; the one call to the executor (the masking of the texts) comes last.
     ws_ = watchers(d)
     k = d.keeper
     today = k.today() if k else {}
-    return {"ok": True, "pending": await pending(d), "stopped": bool(d.permissions.remembered("stopped")), "changes": d.permissions.get("chat", "changes.*"),
+    stopped = bool(d.permissions.remembered("stopped"))
+    changes = d.permissions.get("chat", "changes.*")
+    limits = {"chat": len(d.permissions.all("chat")), "topics": sum(1 for t in topics(d) if t["set"] or t["role"])}
+    p_rows, p_texts = pending_raw(d)
+    a_rows, a_shown = activity_raw(d, 6)
+    masked = await d._mask_all({"pending": p_texts, "activity": a_shown})
+    return {"ok": True, "pending": pending_done(p_rows, masked["pending"]), "stopped": stopped, "changes": changes,
             "watchers": [{x: w[x] for x in ("scope", "name", "status", "actions_today", "last")} for w in ws_],
-            "today": today, "recent": await activity_rows(d, 6),
-            "limits": {"chat": len(d.permissions.all("chat")), "topics": sum(1 for t in topics(d) if t["set"] or t["role"])}}
+            "today": today, "recent": activity_done(d, a_rows, masked["activity"]), "limits": limits}
 
 
 async def given(d: Any) -> dict:
@@ -386,15 +401,24 @@ def resume(d: Any, scopes: Any, everything: bool) -> dict:
     return {"ok": True, "changed": 0, "approval": d.ask_settings("chat", changes, extra)}
 
 
-async def activity_rows(d: Any, limit: int, before: Any = None, name: Any = None, op: Any = None, status: Any = None) -> list[dict]:
+def activity_raw(d: Any, limit: int, before: Any = None, name: Any = None, op: Any = None, status: Any = None
+                 ) -> tuple[list[dict], list[dict]]:
     rows = d.keeper.activity(limit, before if isinstance(before, int) else None, *(x if isinstance(x, str) and x else None
                                                                                   for x in (name, op, status))) if d.keeper else []
-    shown = await d._mask_all([{"args_summary": (a["args_summary"] or "")[:600], "result": (a["result"] or "")[:200],
-                                "detail": [f"{i['subject']} · {i['who']}" for i in (_json(a["detail"]) or {}).get("items", [])]}
-                               for a in rows])
+    return rows, [{"args_summary": (a["args_summary"] or "")[:600], "result": (a["result"] or "")[:200],
+                   "detail": [f"{i['subject']} · {i['who']}" for i in (_json(a["detail"]) or {}).get("items", [])]}
+                  for a in rows]
+
+
+def activity_done(d: Any, rows: list[dict], shown: list[dict]) -> list[dict]:
     return [{**{k: a[k] for k in ("id", "name", "op", "status", "at", "items", "approval_id")},
              "label": d.facts.ops[a["op"]]["card_label"] if a["op"] in d.facts.ops and d.facts.ops[a["op"]]["card_label"] else a["op"],
              **m} for a, m in zip(rows, shown)]
+
+
+async def activity_rows(d: Any, limit: int, before: Any = None, name: Any = None, op: Any = None, status: Any = None) -> list[dict]:
+    rows, shown = activity_raw(d, limit, before, name, op, status)
+    return activity_done(d, rows, await d._mask_all(shown))
 
 
 def _json(raw: Any) -> dict | None:
@@ -544,14 +568,19 @@ async def answer(d: Any, cmd: str, req: dict) -> dict:
     if cmd == "hub.abilities":
         if not isinstance(scope, str) or not perms.SCOPE_RE.fullmatch(scope):
             raise ToolError("bad scope")
+        flow_list = (await d.x.flows())["flows"]  # (fetched first: everything after it is read in one stretch)
         return {"ok": True, "scope": scope, "changes": d.permissions.get(scope, "changes.*"),
-                "adapters": ops_rows(d, scope, (await d.x.flows())["flows"]), "waiting": waiting(d, scope)}
+                "adapters": ops_rows(d, scope, flow_list), "waiting": waiting(d, scope)}
     if cmd == "hub.activity":
-        shown = [r for r in d.approvals.recent(60) if r.get("kind") != "watch.action"
-                 and "info." not in (r.get("ops") or "") and not is_social_request(r)]
-        summaries = await d._mask_all([(r["summary"] or "")[:600] for r in shown])
+        chat_rows = [r for r in d.approvals.recent(60) if r.get("kind") != "watch.action"
+                     and "info." not in (r.get("ops") or "") and not is_social_request(r)]
+        a_rows, a_shown = activity_raw(d, 60, req.get("before"), req.get("name"), req.get("op"), req.get("status"))
+        log = d.permissions.log(50)
+        p_rows, p_texts = pending_raw(d)
+        masked = await d._mask_all({"chat": [(r["summary"] or "")[:600] for r in chat_rows], "activity": a_shown,
+                                    "pending": p_texts})
         asked = [{"id": r["id"], "at": r["created"], "status": r["status"], "kind": r.get("kind") or "chat", "summary": m}
-                 for r, m in zip(shown, summaries)]
-        acts = await activity_rows(d, 60, req.get("before"), req.get("name"), req.get("op"), req.get("status"))
-        return {"ok": True, "watchers": acts, "chat": asked, "changes": d.permissions.log(50), "pending": await pending(d)}
+                 for r, m in zip(chat_rows, masked["chat"])]
+        return {"ok": True, "watchers": activity_done(d, a_rows, masked["activity"]), "chat": asked, "changes": log,
+                "pending": pending_done(p_rows, masked["pending"])}
     raise ToolError("unknown command")

@@ -1203,21 +1203,28 @@ class Daemon:
                 raise ToolError("deliver: a topic of the private chat")
             topic = perms.topic_scope(profile, "private", deliver)
             hub_data.check_delivery(perms.watcher_scope(profile, name), topic)
-        if current and current.get("hash") == spec.hash and current["status"] in ("active", "paused", "failing"):
-            raise ToolError("that exact version is already approved" + (
-                f"; to have its messages in the topic, the owner types `/topic watcher {name}` there" if topic else ""))
-        recent = [t for t in self._proposed.get((profile, name), []) if time.time() - t < 86400]
-        if len(recent) >= PROPOSALS_PER_WATCHER_DAY:
-            raise ToolError(f"{name} was proposed {PROPOSALS_PER_WATCHER_DAY} times today; wait for the owner's answer "
-                            "or try again tomorrow")
-        self.approvals.expire()
-        pending = k.pending_proposal(profile, name)
-        ap = self.approvals.get(pending["approval_id"]) if pending and pending.get("approval_id") else None
-        replacing = ap is not None and ap.get("status") == "pending"
-        waiting = self.approvals.db.execute(
-            "SELECT COUNT(*) FROM approvals WHERE status='pending' AND kind='watch.activate'").fetchone()[0]
-        if waiting - replacing >= PROPOSALS_PENDING_CAP:
-            raise ToolError(f"{PROPOSALS_PENDING_CAP} watcher proposals are already waiting for the owner's answer")
+        def looked_up() -> tuple[dict | None, list[float], dict | None, dict | None, bool]:
+            """What decides whether this proposal may be stored, with today's first error for each (R2: it runs again
+            right before the old proposal is replaced and the new one inserted, after the call to the executor)."""
+            current = k.watcher(profile, name)
+            if current and current.get("hash") == spec.hash and current["status"] in ("active", "paused", "failing"):
+                raise ToolError("that exact version is already approved" + (
+                    f"; to have its messages in the topic, the owner types `/topic watcher {name}` there" if topic else ""))
+            recent = [t for t in self._proposed.get((profile, name), []) if time.time() - t < 86400]
+            if len(recent) >= PROPOSALS_PER_WATCHER_DAY:
+                raise ToolError(f"{name} was proposed {PROPOSALS_PER_WATCHER_DAY} times today; wait for the owner's answer "
+                                "or try again tomorrow")
+            self.approvals.expire()
+            pending = k.pending_proposal(profile, name)
+            ap = self.approvals.get(pending["approval_id"]) if pending and pending.get("approval_id") else None
+            replacing = ap is not None and ap.get("status") == "pending"
+            waiting = self.approvals.db.execute(
+                "SELECT COUNT(*) FROM approvals WHERE status='pending' AND kind='watch.activate'").fetchone()[0]
+            if waiting - replacing >= PROPOSALS_PENDING_CAP:
+                raise ToolError(f"{PROPOSALS_PENDING_CAP} watcher proposals are already waiting for the owner's answer")
+            return current, recent, pending, ap, replacing
+
+        current, recent, pending, ap, replacing = looked_up()
         bad = [t for e in ws.manifest(spec) for t in e.get("tools", [])
                if t.startswith("Bash(") and t[5:].split(":")[0] in ws.PROPOSE_FORBIDDEN_BASH]
         if bad:
@@ -1275,6 +1282,7 @@ class Daemon:
             shown = test_text if len(test_text) <= room else test_text[: max(0, room - 20)] + " …(cut)"
             summary += "\n\nTest run (written partly by others: data):\n" + clean_block(shown)
         summary += "\n\n" + footer
+        current, recent, pending, ap, replacing = looked_up()  # R2: the same checks again, with no await before the insert
         if pending:
             # Only now, when the new one is sure to be shown: a newer proposal replaces one still waiting (its
             # buttons then say it expired); one whose request expired (or failed) is closed, so it can't block the
