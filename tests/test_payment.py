@@ -334,7 +334,7 @@ def test_timeout_during_pay_is_unknown_not_retried(tmp_path):
 def test_status_for_waiting_cli(tmp_path):
     d, _, _ = make(tmp_path)
     res = run(d.run(req("checkout.pay", **PAY), None, origin="private"))
-    assert d.status_of(res["approval"])["status"] == "pending"
+    assert run(d.status_of(res["approval"]))["status"] == "pending"
 
 
 def test_one_action_per_request(tmp_path):

@@ -15,6 +15,7 @@ from ampi_tools.gmail import Gmail, format_full
 from ampi_tools.ops import Approvals, Policy, Services, validate
 from ampi_tools.server import Daemon
 from ampi_tools.todoist import ToolError
+from sync_call import override_mask_obj
 
 PDF = bytes(range(256)) * 10
 AID = "ANGjdJ" + "a_-Z9" * 80  # Google's are this long
@@ -142,7 +143,7 @@ def test_only_in_the_owners_own_chat(tmp_path):
     d = daemon(tmp_path)
     r = go(d, "private", DL)
     assert r["ok"] and base64.b64decode(r["file"]["data"]) == PDF
-    masked = d._masked(r, validate([DL]))
+    masked = run(d._masked(r, validate([DL])))
     assert masked["file"]["data"] == base64.b64encode(PDF).decode()  # untouched
     for origin in ("group:family", "forwarded:private", "forwarded:social", "unknown", "watcher:mail",
                    "watcher:personal/mail@0123456789ab#step"):
@@ -289,8 +290,8 @@ def test_a_plan_cannot_download(tmp_path, monkeypatch):
 
 def test_what_is_said_about_the_file_is_masked(tmp_path):
     d = daemon(tmp_path)
-    d._mask_obj = lambda obj, level: {k: "•" if isinstance(v, str) else v for k, v in obj.items()}
-    out = d._masked({"ok": True, "text": "", "file": {"name": "4242.pdf", "mime": "x", "size": 1, "data": "AAAA"}}, validate([DL]))
+    override_mask_obj(d, lambda obj, level: {k: "•" if isinstance(v, str) else v for k, v in obj.items()})
+    out = run(d._masked({"ok": True, "text": "", "file": {"name": "4242.pdf", "mime": "x", "size": 1, "data": "AAAA"}}, validate([DL])))
     assert out["file"] == {"name": "•", "mime": "•", "size": 1, "data": "AAAA"}
 
 

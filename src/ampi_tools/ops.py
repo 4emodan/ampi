@@ -1315,7 +1315,7 @@ class Approvals:
         self.db.execute("UPDATE approvals SET status='expired' WHERE status='pending' AND nonce IS NULL")
         self.db.commit()
 
-    def add(self, ops: list[dict], summary: str, reason: str | None, grants: list[dict] | None = None, *,
+    def add(self, ops: "list[dict] | str", summary: str, reason: str | None, grants: list[dict] | None = None, *,
             kind: str | None = None, choices: list[dict] | None = None, confirm_keys: list[str] | None = None,
             ttl: float | None = None, idem_key: str | None = None, meta: dict | None = None,
             card: dict | None = None) -> int:
@@ -1323,7 +1323,7 @@ class Approvals:
         cur = self.db.execute(
             "INSERT INTO approvals (created, ops, summary, reason, nonce, grants, kind, choices, confirm_keys, expires, "
             "idem_key, meta, card) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (now, json.dumps(ops), summary, reason, secrets.token_hex(8),
+            (now, ops if isinstance(ops, str) else json.dumps(ops), summary, reason, secrets.token_hex(8),
              json.dumps(grants) if grants else None, kind, json.dumps(choices) if choices else None,
              json.dumps(confirm_keys) if confirm_keys else None, now + ttl if ttl else None, idem_key,
              json.dumps(meta) if meta else None, json.dumps(card) if card else None),

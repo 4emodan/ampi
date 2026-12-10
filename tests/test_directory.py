@@ -11,6 +11,7 @@ from ampi_tools import info_cli
 from ampi_tools import watch_spec as ws
 from ampi_tools.todoist import ToolError
 from ampi_tools.vault import Vault
+from sync_call import run, places_for, add_places
 
 CARD2 = "5555555555554444"
 
@@ -125,23 +126,23 @@ def test_places_only_for_private_chat(tmp_path):
     side.vault.set_entry("home", "place", {"location": "35.18,33.38"})
     side.vault.set_flag("home", "search", True)
     add_work_and_card(side.vault)  # every place is searchable by default
-    assert d.places_for("private") == {"home": "35.18000,33.38000", "work": "35.17000,33.36000"}
+    assert places_for(d, "private") == {"home": "35.18000,33.38000", "work": "35.17000,33.36000"}
     side.vault.set_flag("work", "search", False)
-    assert d.places_for("private") == {"home": "35.18000,33.38000"}
+    assert places_for(d, "private") == {"home": "35.18000,33.38000"}
     for origin in ("group:clipboard", "forwarded:private", "unknown", "watcher:old-style"):
-        assert d.places_for(origin) == {}
+        assert places_for(d, origin) == {}
 
 
 def test_replies_mask_coordinates_everywhere_and_values_in_maps(tmp_path):
     d, side, _ = make(tmp_path)
     side.vault.set_entry("home", "place", {"location": "35.18561,33.38230"})
-    out = d._masked({"ok": True, "text": "pin at 35.1857, 33.3820 and card " + CARD}, [{"op": "gmail.read"}])
+    out = run(d._masked({"ok": True, "text": "pin at 35.1857, 33.3820 and card " + CARD}, [{"op": "gmail.read"}]))
     assert "35.18" not in out["text"] and CARD not in out["text"] and "[place]" in out["text"]
-    out = d._masked({"ok": True, "text": "near " + PROFILE["email"]}, [{"op": "maps.search"}])
+    out = run(d._masked({"ok": True, "text": "near " + PROFILE["email"]}, [{"op": "maps.search"}]))
     assert PROFILE["email"] not in out["text"]
-    out = d._masked({"ok": True, "text": "from " + PROFILE["email"]}, [{"op": "gmail.read"}])
+    out = run(d._masked({"ok": True, "text": "from " + PROFILE["email"]}, [{"op": "gmail.read"}]))
     assert PROFILE["email"] in out["text"]  # her own emails stay readable
-    out = d._masked({"ok": True, "text": PROFILE["email"]}, [{"op": "info.collect"}])
+    out = run(d._masked({"ok": True, "text": PROFILE["email"]}, [{"op": "info.collect"}]))
     assert PROFILE["email"] in out["text"]  # the approved reveal
 
 
@@ -217,11 +218,11 @@ def test_watcher_spec_uses_and_payment_caps_are_shown():
 def test_upgraded_vault_keeps_the_env_home_area(tmp_path):
     d, side, _ = make(tmp_path)  # set_profile: home has only an address, like a migrated vault
     d.services.env_home = "35.18,33.38"
-    assert d.places_for("private") == {"home": "35.18,33.38"}
+    assert places_for(d, "private") == {"home": "35.18,33.38"}
     side.vault.set_entry("home", "place", {"location": "35.1,33.3"})
-    assert d.places_for("private") == {"home": "35.10000,33.30000"}  # its own location wins
+    assert places_for(d, "private") == {"home": "35.10000,33.30000"}  # its own location wins
     side.vault.set_flag("home", "search", False)
-    assert d.places_for("private") == {}  # switched off stays off
+    assert places_for(d, "private") == {}  # switched off stays off
 
 
 def test_unreadable_vault_is_never_overwritten(tmp_path):
@@ -245,11 +246,11 @@ def test_compat_commands_keep_their_old_meaning(tmp_path):
 
 def test_masking_levels(tmp_path):
     d, side, _ = make(tmp_path)
-    out = d._masked({"ok": True, "text": "Cafe in Helsinki near Mannerheimintie 1 A 2"}, [{"op": "maps.search"}])
+    out = run(d._masked({"ok": True, "text": "Cafe in Helsinki near Mannerheimintie 1 A 2"}, [{"op": "maps.search"}]))
     assert "Helsinki" in out["text"] and "Mannerheimintie 1 A 2" not in out["text"]
-    out = d._masked({"ok": True, "text": "chat id -1001234567896"}, [{"op": "telegram.chats"}])
+    out = run(d._masked({"ok": True, "text": "chat id -1001234567896"}, [{"op": "telegram.chats"}]))
     assert "-1001234567896" in out["text"]  # a Luhn-valid chat id isn't a card
-    out = d._masked({"ok": True, "items": [{"snippet": "card " + CARD}]}, [{"op": "gmail.meta"}])
+    out = run(d._masked({"ok": True, "items": [{"snippet": "card " + CARD}]}, [{"op": "gmail.meta"}]))
     assert CARD not in json.dumps(out)
     out = run(d.handle({"cmd": "run", "ops": [{"op": "checkout.open", "args": {"url": "https://x.example/" + CARD}}]}, 1))
     assert CARD not in json.dumps(out)
@@ -281,7 +282,7 @@ def test_named_places_in_maps(tmp_path):  # (Wolt searches near the address pick
     add_work_and_card(side.vault)
     side.vault.set_entry("mom", "place", {"location": "34.68,33.04"})
     ops = [{"op": "wolt.venues", "args": {"query": "sushi"}}]
-    d._add_places(ops, "private")
+    add_places(d, ops, "private")
     assert ops[0]["args"] == {"query": "sushi"}
     from ampi_tools import ops_maps
     from ampi_tools.ops import Services
@@ -293,7 +294,7 @@ def test_named_places_in_maps(tmp_path):  # (Wolt searches near the address pick
             self.calls.append((o, dst))
             return {"routes": [{"duration": "600s", "distanceMeters": 4000}]}
     m = M()
-    places = d.places_for("private")
+    places = places_for(d, "private")
     out = run(ops_maps.maps_route(Services(maps_client=m), {"origin": "work", "destination": "mom",
                                                             "places_allowed": places}))
     assert m.calls[-1] == ("35.17000,33.36000", "34.68000,33.04000") and "from work to mom" in out
@@ -318,7 +319,7 @@ def test_ampi_saves_a_place_after_approval(tmp_path):
     assert out["status"] == "done" and "Saved the place “gym”" in out["text"]
     e = side.vault.entry("gym")
     assert e["fields"]["location"] == "35.16000,33.35000" and e.get("search")
-    assert d.places_for("private")["gym"] == "35.16000,33.35000"
+    assert places_for(d, "private")["gym"] == "35.16000,33.35000"
     # Replacing an address drops the old location unless a new one is found, and says it replaces
     d.services.maps_client = None
     res = run(d.run(req("info.save_place", entry="gym", street="New Road 1", city="Limassol", country="CY"), None,

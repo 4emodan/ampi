@@ -45,6 +45,7 @@ from .ops import (
 )
 from . import web_sessions
 from . import cards, hub_data, permissions as perms, report, watch_spec as ws
+from .executor import Busy, Executor, ExecutorCrash
 from .keeper import (
     ACTIVATE_TTL, ALL_WATCHERS_PENDING_CAP, DEFAULT_ACTION_TTL, MAX_ACTION_TTL, ORIGIN_RE, WATCHER_PENDING_CAP, Keeper,
     actual_route, b64decode_files, b64encode_files, parse_origin, resolve_routes, route_fits,
@@ -105,6 +106,44 @@ SETTINGS_TTL = 1800
 log = logging.getLogger("ampi-tools")
 
 PidCheck = Callable[[int], Awaitable[bool]]
+
+
+class Facts:
+    """What the rules read of the integrations' tables: the executor's first message (`hello["facts"]`), not the modules."""
+
+    def __init__(self, data: dict):
+        self.ops: dict[str, dict] = data["ops"]
+        self.always_critical = frozenset(data["always_critical"])
+        self.telegram_writes = tuple(data["telegram_writes"])
+        self.device_writes = frozenset(data["device_writes"])
+        self.phone_writes = frozenset(data["phone_writes"])
+        self.checkout_private = frozenset(data["checkout_private"])
+        self.browserless = frozenset(data["browserless"])
+        self.watcher_only = frozenset(data["watcher_only"])
+        self.phone_ttl = data["phone_ttl"]
+        self.connect_ttl = data["connect_ttl"]
+        self.device = data["device"]
+
+    def label(self, op: str) -> str:
+        o = self.ops[op]
+        return o["card_label"] or o["label"]
+
+    def note(self, op: str) -> str:
+        return self.ops[op]["note"]
+
+    def critical(self, op: str, policy: Policy) -> bool:
+        """Policy.critical, from the tables the executor sent."""
+        if op in self.always_critical or op in policy.require_approval:
+            return True
+        return self.ops[op]["critical"] and op not in policy.auto_approve
+
+
+class Masked(dict):
+    """A reply the executor masked already (a run that was executed): not masked a second time."""
+
+
+# The ops of which one request waits at a time (their requests expire with the checkout side's clock).
+WAITS_ONE = frozenset({"checkout.flow", "checkout.pay", "checkout.submit", "signin.connect"})
 
 
 def _int(v: Any) -> int:
@@ -201,9 +240,12 @@ def dash_uid() -> int:
 
 
 class Daemon:
-    def __init__(self, services: Services, approvals: Approvals, policy: Policy, trusted: PidCheck,
+    def __init__(self, services: Services | None, approvals: Approvals, policy: Policy, trusted: PidCheck,
                  runs: RunRegistry | None = None, keeper: Keeper | None = None,
-                 permissions: Permissions | None = None, web: web_sessions.WebSessions | None = None):
+                 permissions: Permissions | None = None, web: web_sessions.WebSessions | None = None,
+                 executor: Any = None, hello: dict | None = None):
+        """`services`: only for the executor built here when none is given (and `reconnect`, which isn't ported). The
+        rules reach the integrations through `self.x` alone."""
         self.web = web or web_sessions.WebSessions()
         self.services = services
         self.approvals = approvals
@@ -212,9 +254,12 @@ class Daemon:
         self.runs = runs or RunRegistry()
         self.keeper = keeper
         self.permissions = permissions or Permissions(":memory:")
-        if services.device_side is not None:  # the modes set in the hub's Phone page, over config.toml's
-            ops_device.apply_modes(services.device_side, self.permissions.device_modes())
-        self._tg_lock = asyncio.Lock()
+        local = executor is None
+        self.x = Executor(services, policy) if local else executor
+        self._hello = hello if hello is not None else self.x.hello()
+        self.facts = Facts(self._hello["facts"])
+        if local:  # the modes set in the hub's Phone page, over config.toml's
+            self.x.device_modes_now(self._device_rows())
         self._proposed: dict[tuple[str, str], list[float]] = {}  # when each watcher was proposed (a looping builder)
         self._confirming: dict[int, asyncio.Task] = {}  # approvals waiting for the owner's fingerprint on their phone
         self._asking: set[int] = set()  # being shown on the phone right now (a second tap waits for that)
@@ -223,19 +268,53 @@ class Daemon:
         self._limits: dict[str, dict] = {}  # snapshot hash -> its [limits]
 
     @property
+    def hello(self) -> dict:
+        """The executor's first message. In one process it is read live (what the tests give `services` after the
+        Daemon exists counts); over a link it is the message that came."""
+        live = getattr(self.x, "hello", None)
+        return live() if callable(live) and self.services is not None else self._hello
+
+    async def start(self) -> None:
+        """Before the socket opens (over a link): the executor refuses every `device.*` change until it has the hub's modes."""
+        await self.x.device_modes(self._device_rows())
+
+    def _device_rows(self) -> dict:
+        return {app: [mode, base] for app, (mode, base) in self.permissions.device_modes().items()}
+
+    @property
     def tg_store(self) -> TelegramStore | None:
-        side = self.services.telegram_side
+        """(Only `reconnect`, which isn't ported and reaches `services` itself, uses it.)"""
+        side = self.services.telegram_side if self.services is not None else None
         return side.store if side is not None else None
+
+    @property
+    def has_tg(self) -> bool:
+        return bool(self.hello["telegram"])
+
+    @property
+    def _tg_lock(self) -> asyncio.Lock:  # (the executor's: the tests hold it to make a write wait)
+        return self.x._tg_lock
+
+    def _policy_critical(self, op: str) -> bool:
+        return self.facts.critical(op, self.policy)
+
+    async def allowed(self, approval: int) -> None:
+        """The executor's question: is what goes on after this approval still allowed (raises when it isn't)?"""
+        self.still_allowed(approval)
+
+    async def asked(self, approval: int) -> float:
+        """The executor's question: when was approval N asked for?"""
+        return float((self.approvals.get(approval) or {}).get("created") or time.time())
 
     async def handle(self, request: dict, pid: int, uid: int = -1) -> dict:
         try:
             cmd = request.get("cmd")
             if uid >= 0 and uid == dash_uid():
-                return self.web_cmd(cmd, request)  # (nothing else for that user)
+                return await self.web_cmd(cmd, request)  # (nothing else for that user)
             if cmd in HUB:
                 if uid < 0 or uid != os.geteuid():
                     raise ToolError("only for the Ampi hub")
-                return hub_data.answer(self, cmd, request)
+                return await hub_data.answer(self, cmd, request)
             if cmd in ADMIN and not await self.trusted(pid):
                 raise ToolError("only the owner can answer approval requests (Telegram buttons)")
             if cmd in ("web.link", "web.out"):  # (ADMIN: the bridge, for the owner's /dashboard)
@@ -244,60 +323,43 @@ class Daemon:
                 self.web.logout()
                 return {"ok": True}
             if cmd == "run":
-                ops = validate(request.get("ops"))
-                # The watchers' YouTube ops use their own reserve of quota and requests; only the bridge has it.
-                if any(o["op"] in WATCHER_ONLY for o in ops) and not await self.trusted(pid):
-                    raise ToolError("youtube.ids/youtube.show are for watchers; use `youtube feed` / `youtube video`")
                 # Where the request really comes from: the claude run it descends from (never what it says). The topic first: a
                 # process that is cut off from its run in between is then "unknown", never a run without a topic.
                 topic = self.runs.topic_of(pid)
                 origin = self.runs.origin_of(pid)
-                # The bridge's own reads (its watchers' checks) aren't a chat's.
-                own = origin == "unknown" and not any(ws.is_write(o["op"]) for o in ops) and await self.trusted(pid)
-                resp = self._masked(await self.run(ops, request.get("reason"), request.get("origin"), origin, own, topic), ops)
-                if origin == SOCIAL_ORIGIN and isinstance(resp.get("text"), str):
-                    resp["text"] = clip(resp["text"])
-                return resp
-            if cmd == "home.timezone":
-                # Only the bridge (schedules); Ampi never asks for it.
-                side = self.services.checkout_side
-                tz = side.vault.home().get("timezone") if side is not None else None
-                return {"ok": True, "timezone": tz}
-            if cmd in ("info.overview", "info.revoke_grant"):
-                # /info in the owner's Telegram chat (through the bridge): masked entries, and removing site grants.
-                side = self.services.checkout_side
-                if side is None:
-                    raise ToolError("personal info isn't set up")
-                if cmd == "info.revoke_grant":
-                    origin, fields = request.get("origin"), request.get("fields")
-                    if not isinstance(origin, str) or not isinstance(fields, str):
-                        raise ToolError("origin and fields")
-                    n = side.vault.db.execute("DELETE FROM grants WHERE origin=? AND fields=?", (origin, fields)).rowcount
-                    return {"ok": True, "removed": n}
-                return {"ok": True, "lines": side.vault.masked(),
-                        "grants": [{"origin": r["origin"], "fields": r["fields"], "expires": r["expires"]}
-                                   for r in side.vault.grants()]}
-            if cmd == "social.sessions":
-                # Which web sessions exist (no names, no state): the instagram/threads commands pick their ops by it.
-                return {"ok": True, **{k: bool(c is not None and c.configured()) for k, c in (
-                    ("instagram", self.services.igweb_client), ("threads", self.services.thweb_client))}}
+                made = await self.x.validate(ops=request.get("ops"))
+                job, ops = made["job"], made["view"]
+                try:
+                    # The watchers' YouTube ops use their own reserve of quota and requests; only the bridge has it.
+                    if any(o["op"] in self.facts.watcher_only for o in ops) and not await self.trusted(pid):
+                        raise ToolError("youtube.ids/youtube.show are for watchers; use `youtube feed` / `youtube video`")
+                    # The bridge's own reads (its watchers' checks) aren't a chat's.
+                    own = origin == "unknown" and not any(ws.is_write(o["op"]) for o in ops) and await self.trusted(pid)
+                    resp = await self._run_job(job, ops, request.get("reason"), request.get("origin"), origin, own, topic)
+                    if not isinstance(resp, Masked):
+                        resp = (await self.x.mask_reply(resp, [o["op"] for o in ops], origin == SOCIAL_ORIGIN))["reply"]
+                    return resp
+                finally:
+                    await self.x.end(job)
+            if cmd in ("home.timezone", "info.overview", "info.revoke_grant", "social.sessions", "device.quiet"):
+                # Passed through: only the bridge asks (the three that are ADMIN); the answers are the executor's.
+                return (await self.x.answer(cmd, request))["reply"]
             if cmd == "approvals.list":
-                return {"ok": True, "text": self.list_text(self.runs.origin_of(pid))}
+                return {"ok": True, "text": await self.list_text(self.runs.origin_of(pid))}
             if cmd == "approvals.status":
                 row = self.approvals.get(_int(request.get("id")))
                 if row is not None and not self._may_see(row, self.runs.origin_of(pid)) and not await self.trusted(pid):
                     raise ToolError("no such request")
-                return self.status_of(_int(request.get("id")))
+                return await self.status_of(_int(request.get("id")))
             if cmd == "approvals.pending":
-                store = self.tg_store
                 return {"ok": True, "items": self.approvals.unnotified(),
-                        "notices": store.unsent_notices() if store else []}
+                        "notices": (await self.x.unsent_notices())["notices"] if self.has_tg else []}
             if cmd == "approvals.notified":
                 self.approvals.mark_notified(_int(request.get("id")), _opt_int(request.get("message_id")))
                 return {"ok": True}
             if cmd == "notices.ack":
-                if self.tg_store:
-                    self.tg_store.ack_notice(_int(request.get("id")))
+                if self.has_tg:
+                    await self.x.answer(cmd, {"id": _int(request.get("id"))})
                 return {"ok": True}
             if cmd == "approvals.decide":
                 choice = request.get("choice")
@@ -334,34 +396,75 @@ class Daemon:
                 return {"ok": True}
             if isinstance(cmd, str) and cmd.startswith("topic."):
                 return self.topic_cmd(cmd, request)
-            if cmd == "device.quiet":
-                # The bridge, before it handles anything from the owner: how long since Ampi last acted on its phone
-                # (where the owner's Telegram may be signed in).
-                side = self.services.device_side
-                return {"ok": True, "since": side.quiet_for() if side is not None else None,
-                        "last": side.last_act or None if side is not None else None, "configured": side is not None}
             if cmd == "telegram.protect":
                 ids = request.get("ids")
                 if not isinstance(ids, list) or not all(isinstance(i, int) and not isinstance(i, bool) for i in ids):
                     raise ToolError("ids must be numbers")
-                if self.tg_store:
-                    self.tg_store.set_protected(ids, request.get("complete") is not False)
-                    bots = request.get("bots")
-                    if isinstance(bots, list) and all(isinstance(i, int) and not isinstance(i, bool) for i in bots):
-                        self.tg_store.add_own_bots(bots)  # tg-reader hears it from keep_telling_tg_reader
+                if self.has_tg:
+                    await self.x.answer(cmd, {"ids": ids, "complete": request.get("complete"), "bots": request.get("bots")})
                 return {"ok": True}
             raise ToolError(f"unknown command {cmd!r}")
         except ToolError as e:
             # Errors can quote pages, shops or places: mask them like the strictest reply.
-            return {"ok": False, "error": self._mask_obj(redact(e), "all")}
+            return {"ok": False, "error": (await self.x.mask(str(e), "all", True))["value"]}
         except Exception as e:  # never let one request take the daemon down
             log.exception("request failed")
-            return {"ok": False, "error": redact(f"{type(e).__name__}: {e}")}
+            text = str(e) if isinstance(e, ExecutorCrash) else f"{type(e).__name__}: {e}"
+            return {"ok": False, "error": (await self.x.mask(text, None, True))["value"]}
 
     async def run(self, ops: list[dict], reason: Any, claimed_origin: Any = None, origin: str = "unknown",
                   own: bool = False, topic: str | None = None, asker: str = "") -> dict:
-        """`asker`: this service itself, and why. `origin` is where the request really came from ("private", "group:…", "watcher:…" or "unknown");
+        """`ops`: parsed already (what `reconnect` and the tests have; `handle` gets its job from `validate`)."""
+        made = await self.x.adopt(ops)
+        try:
+            resp = await self._run_job(made["job"], made["view"], reason, claimed_origin, origin, own, topic, asker)
+        finally:
+            await self.x.end(made["job"])
+        return resp
+
+    def _kept_tokens(self) -> list[str]:
+        """The files that requests still waiting (or approved) are waiting for."""
+        self.approvals.expire()
+        return sorted(ops_attach.kept_tokens([text for (text,) in self.approvals.db.execute(
+            "SELECT ops FROM approvals WHERE status IN ('pending', 'approved') AND "
+            f"ops LIKE '%\"{ops_attach.OP}\"%'")]))
+
+    def _uses_of(self, origin: str) -> list[str] | None:
+        """What a watcher's spec says it may use (for the places of a search); None when it isn't an active watcher."""
+        parsed = parse_origin(origin)
+        if parsed is None or self.keeper is None:
+            return None
+        try:
+            w = self.keeper.active(parsed[0], parsed[1], parsed[2])
+        except ToolError:
+            return None
+        return next((e.get("uses", []) for e in self.keeper.manifest(w) if e.get("kind") == "uses"), [])
+
+    def _check_caps(self, telegram: bool) -> None:
+        """Today's limit of waiting requests (checked again right before a request is recorded: R2)."""
+        if self.approvals.pending_count() >= MAX_PENDING:
+            raise ToolError(f"{MAX_PENDING} requests are already waiting for the owner; wait for their answer")
+        if telegram and self.approvals.pending_count(telegram=True) >= TG_PENDING_CAP:
+            raise ToolError(f"{TG_PENDING_CAP} Telegram requests are already waiting for the owner; wait for "
+                            "their answer")
+
+    def _check_waiting(self, ops: list[dict], now: float) -> None:
+        """One payment, one button press, one booking, one account connection at a time (R2: again before the insert)."""
+        op = ops[0]["op"]
+        if op == "checkout.flow" and self._pending_pay_at("checkout.flow", now):
+            raise ToolError("a booking is already waiting for the owner's answer")
+        if op == "checkout.pay" and self._pending_pay_at("checkout.pay", now):
+            raise ToolError("a payment is already waiting for the owner's answer")
+        if op == "checkout.submit" and self._pending_pay_at("checkout.submit", now):
+            raise ToolError("a button press is already waiting for the owner's answer")
+        if op == "signin.connect" and self._pending_pay_at("signin.connect", now):
+            raise ToolError("connecting an account is already waiting for the owner's answer")
+
+    async def _run_job(self, job: int, ops: list[dict], reason: Any, claimed_origin: Any = None, origin: str = "unknown",
+                       own: bool = False, topic: str | None = None, asker: str = "") -> dict:
+        """`origin` is where the request really came from ("private", "group:…", "watcher:…" or "unknown");
         `claimed_origin` is what the caller said, used only to label approvals from unknown processes."""
+        tgw = self.facts.telegram_writes
         # Instagram/Threads web-session reads: only social-mode conversations; direct messages: never through here.
         check_social_origin(ops, origin, "run")
         scope = topic or self._scope(origin)
@@ -369,17 +472,7 @@ class Daemon:
             self.permissions.refuse(scope, ops)
             if origin == "unknown":
                 self.permissions.refuse_lost(ops)
-        ops_phone.check_phone(ops, origin)
-        ops_device.check_who(ops, origin, own and all(o["op"] == "device.events" for o in ops))
-        ops_wolt_app.check(self.services, ops, origin)
-        ops_meta_app.check(self.services, ops, origin)
-        ops_feeds.check(ops, origin)
-        ops_firefox.check(self.services, ops, origin)
-        ops_signin.check(ops, origin)
-        ops_attach.check(ops, origin)
-        if any(o["op"].startswith(("checkout.", "signin.")) and o["op"] not in ops_connect.BROWSERLESS for o in ops):
-            await ops_flow.free(self.services)
-        ops_flow.check_busy(self.services, ops)
+        await self.x.checks(job, origin, own)
         if any(o["op"] == "gmail.download" for o in ops):
             # A stranger's file lands in the workspace: only when the owner asked in their own chat.
             if origin != "private":
@@ -395,122 +488,93 @@ class Daemon:
                 profile, name, hash12, step = parsed
                 if step is None:
                     raise ToolError("watcher actions go through the watcher engine")
-                return await self.watcher_action(profile, name, hash12, step, ops, reason, None,
+                return await self.watcher_action(profile, name, hash12, step, job, ops, reason, None,
                                                  DEFAULT_ACTION_TTL, None, agent=True)
-        if any(o["op"] in CHECKOUT_PRIVATE for o in ops):
+        if any(o["op"] in self.facts.checkout_private for o in ops):
             # Personal info, the checkout browser and payments: only the owner's own chat, never a group, watcher,
             # forwarded message or unknown process (not even with approval).
             if origin != "private":
                 raise ToolError("personal info, the checkout browser and payments are only for the owner's own chat")
             if len(ops) > 1:
                 raise ToolError("one checkout or personal-info action per request")
-            if ops[0]["op"] == "checkout.pay" and self._pending_pay():
+            if ops[0]["op"] == "checkout.pay" and await self._pending_now():
                 raise ToolError("a payment is already waiting for the owner's answer")
-            if ops[0]["op"] == "checkout.submit" and self._pending_pay("checkout.submit"):
+            if ops[0]["op"] == "checkout.submit" and await self._pending_now("checkout.submit"):
                 raise ToolError("a button press is already waiting for the owner's answer")
-            if ops[0]["op"] == "checkout.flow" and self._pending_pay("checkout.flow"):
+            if ops[0]["op"] == "checkout.flow" and await self._pending_now("checkout.flow"):
                 raise ToolError("a booking is already waiting for the owner's answer")
-        if any(o["op"] in ops_phone.WRITES for o in ops) and origin != "private":
+        if any(o["op"] in self.facts.phone_writes for o in ops) and origin != "private":
             if self.approvals.pending_count() >= MAX_PENDING:  # (again below: nothing is even looked at before this)
                 raise ToolError(f"{MAX_PENDING} requests are already waiting for the owner; wait for their answer")
-            ops_phone.defer(ops, origin)
-        if ops[0]["op"] == "signin.connect" and self._pending_pay("signin.connect"):
+        if ops[0]["op"] == "signin.connect" and await self._pending_now("signin.connect"):
             raise ToolError("connecting an account is already waiting for the owner's answer")
-        if any(o["op"] == ops_attach.OP for o in ops):
+        attaching = any(o["op"] == ops_attach.OP for o in ops)
+        if attaching:
             if self.approvals.pending_count() >= MAX_PENDING:
                 raise ToolError(f"{MAX_PENDING} requests are already waiting for the owner; wait for their answer")
-            ops_attach.sweep(self.services, self.approvals)
-        asked = [{"op": o["op"], "args": {k: v for k, v in o["args"].items() if k != "data"}} for o in ops]  # as they came: what they do is judged by these
-        self._add_places(ops, origin)
-        ops = await pre_resolve(self.services, ops)
-        for o in ops:
-            if o["op"] == "telegram.revoke":
-                o["args"]["origin_checked"] = origin
-        telegram = [o for o in ops if o["op"] in WRITE_OPS]
+        asked = ops  # as they came: what they do is judged by these
+        ops = (await self.x.resolve_run(job, origin, self._uses_of(origin) if origin != "private" else None,
+                                        self._kept_tokens() if attaching else []))["view"]
+        telegram = [o for o in ops if o["op"] in tgw]
         if len(telegram) > 1:  # caps and the duplicate guard are per message: one per request
             raise ToolError("one Telegram write per request (send them one at a time)")
         # A process outside any known run could be one a watcher left behind: its changes ask.
         critical = origin == "unknown" and any(ws.is_write(o["op"]) for o in ops)
         critical = critical or any(self.permissions.mode(scope, o["op"], o["args"]) == "ask" for o in asked)
-        for o in ops:
-            if o["op"] == "checkout.fill":
+        for i, o in enumerate(ops):
+            op = o["op"]
+            if op == "checkout.fill":
                 # Profile fields on a site the owner allowed (30-day grant) go straight in; otherwise ask.
                 critical = critical or not o["args"]["resolved"].get("granted") \
-                    or o["op"] in self.policy.require_approval
-            elif o["op"] in WRITE_OPS:
-                ask = needs_approval(self.services, o, origin)  # also refuses "never" chats
-                if ask or o["op"] in self.policy.require_approval:
+                    or op in self.policy.require_approval
+            elif op in tgw:
+                ask = (await self.x.fact(job, "needs_approval", i, origin))["value"]  # also refuses "never" chats
+                if ask or op in self.policy.require_approval:
                     critical = True
-            elif o["op"] in ops_device.WRITES:
-                critical = critical or ops_device.check(self.services, o, origin) or o["op"] in self.policy.require_approval
-            elif o["op"] == "telegram.mark_read":
+            elif op in self.facts.device_writes:
+                critical = critical or (await self.x.fact(job, "device_check", i, origin))["value"] \
+                    or op in self.policy.require_approval
+            elif op == "telegram.mark_read":
                 # Unread badges are how the owner notices messages: only the owner's own chat clears them freely.
-                critical = critical or origin != "private" or o["op"] in self.policy.require_approval
-            elif o["op"] in ops_phone.WRITES:
-                critical = critical or ops_phone.asks_owner(o, origin) or o["op"] in self.policy.require_approval
-            elif origin == SOCIAL_ORIGIN and OPS[o["op"]].critical:
+                critical = critical or origin != "private" or op in self.policy.require_approval
+            elif op in self.facts.phone_writes:
+                critical = critical or ops_phone.asks_owner(o, origin) or op in self.policy.require_approval
+            elif origin == SOCIAL_ORIGIN and self.facts.ops[op]["critical"]:
                 critical = True  # no relaxations for a run that reads strangers' text
-            elif o["op"] == "todoist.add" and origin == "private":
+            elif op == "todoist.add" and origin == "private":
                 # The owner's own chat: no asking for a new task, in a shared project either (unless they set it to ask).
-                await shares_with_others(self.services, o)  # (a project that doesn't exist refuses the whole request)
-                critical = critical or self.policy.critical(o["op"])
-            elif self.policy.critical(o["op"]) or await shares_with_others(self.services, o):
+                await self.x.fact(job, "shares_with_others", i)  # (a project that doesn't exist refuses the whole request)
+                critical = critical or self._policy_critical(op)
+            elif self._policy_critical(op) or (await self.x.fact(job, "shares_with_others", i))["value"]:
                 critical = True
         if critical:
-            if self.approvals.pending_count() >= MAX_PENDING:
-                raise ToolError(f"{MAX_PENDING} requests are already waiting for the owner; wait for their answer")
+            self._check_caps(False)
             if telegram:
-                for o in telegram:
-                    check_approval_size(o)
-                if self.approvals.pending_count(telegram=True) >= TG_PENDING_CAP:
-                    raise ToolError(f"{TG_PENDING_CAP} Telegram requests are already waiting for the owner; wait for "
-                                    "their answer")
-            ops = await prepare(self.services, ops)
-            summary = await summarize(self.services, ops, self.policy)
-            actions, who = summary, None
-            if origin.startswith(("group:", "watcher:", "forwarded:")):
-                who = ("a social-mode conversation (Instagram/Threads content)" if origin == SOCIAL_ORIGIN
-                       else "a forwarded message in your chat" if origin.startswith("forwarded:") else origin)
-            elif origin == "unknown":
-                if isinstance(claimed_origin, str) and claimed_origin.strip():
-                    who = claimed_origin
-                elif telegram:
-                    who = "a process outside any known chat run"
-            if who:
-                # Not the owner typing in chat: a run that read outside content (or an unknown process).
-                summary = (f"⚠ Asked for by {clean(who, 80)} while handling outside content, not by you in "
-                           f"chat.\n{summary}")
+                await self.x.approval_size(job)
+                self._check_caps(True)
+            fin = await self.x.finalize(job, origin, claimed_origin, asker, reason)
+            ops, summary = fin["view"], fin["summary"]
             # (A standing permission holds everywhere: none is offered where the owner set limits.)
             always_ask = self.permissions.restricted(scope) \
                 or any(self.permissions.mode(scope, o["op"], o["args"]) == "ask" for o in asked)
-            grants = grant_offer(self.services, ops, origin) if telegram and not always_ask else None
-            if ops[0]["op"] == "checkout.fill" and not always_ask:  # "✅ + always here": these fields on this exact site, 30 days
-                r = ops[0]["args"]["resolved"]
-                grants = [{"kind": "site", "origin": r["origin"], "fields": r["fields"]}]
-            if ops[0]["op"] in ("checkout.fill", "checkout.pay", "checkout.submit"):
-                # Keep the session open while the owner decides (the controller caps it at 30 minutes).
-                with contextlib.suppress(ToolError):
-                    await self.services.checkout_side.client.call(
-                        {"cmd": "hold", "session": ops[0]["args"]["resolved"]["session"],
-                         "until": ops[0]["args"]["resolved"]["expires"]})
-            reason = clean(reason, 300) if isinstance(reason, str) and reason.strip() else None
-            if ops[0]["op"] == "checkout.flow" and self._pending_pay("checkout.flow"):
-                raise ToolError("a booking is already waiting for the owner's answer")
-            if ops[0]["op"] == "checkout.pay" and self._pending_pay():  # again: another may have arrived meanwhile
-                raise ToolError("a payment is already waiting for the owner's answer")
-            if ops[0]["op"] == "checkout.submit" and self._pending_pay("checkout.submit"):
-                raise ToolError("a button press is already waiting for the owner's answer")
-            card = cards.make_card(ops, actions, who or asker or ("Ampi, in your chat" if origin == "private" else
-                                                         "an unidentified process"), OUTSIDE if who else None)
-            # A phone action approved much later would do something else than meant (an alarm for tomorrow, a timer).
-            ttl = ops_phone.APPROVAL_TTL if any(o["op"] in ops_phone.WRITES | ops_device.WRITES | {"device.adopt"}
-                                                for o in ops) else \
-                ops_connect.APPROVAL_TTL if ops[0]["op"] == "signin.connect" else None
-            approval_id = self.approvals.add(ops, summary, reason, grants, meta={"origin": origin, "scope": scope, **self._where(scope)},
-                                             card=card, ttl=ttl)
-            for o in telegram:
-                if o["op"] == "telegram.send":  # the duplicate guard also sees requests that are waiting
-                    note_requested(self.services, o)
+            grants = None if always_ask else fin["grants"]
+            # (The checkout side's clock is only asked for the ops that wait one at a time.)
+            now = (await self.x.now())["now"] if ops[0]["op"] in WAITS_ONE else 0.0
+            self._check_waiting(ops, now)
+            sends = any(o["op"] == "telegram.send" for o in ops)
+            if sends:  # the duplicate guard also sees requests that are waiting: checked and noted in one step (R5)
+                await self.x.requested(job)
+            try:
+                # R2: every limit again, with no await between it and the insert it protects.
+                self._check_caps(bool(telegram))
+                self._check_waiting(ops, now)
+                approval_id = self.approvals.add(
+                    fin["ops"], summary, fin["reason"], grants,
+                    meta={"origin": origin, "scope": scope, **self._where(scope)}, card=fin["card"], ttl=fin["ttl"])
+            except BaseException:
+                if sends:
+                    await self.x.unrequested(job)
+                raise
             log.info("approval #%s requested: %s", approval_id, [o["op"] for o in ops])
             return {
                 "ok": True,
@@ -524,134 +588,19 @@ class Daemon:
                 ),
             }
         if not own:
-            self.permissions.refuse(scope, asked)  # (time passed)
-        if telegram:
-            for o in telegram:
-                o["args"]["resolved"]["auto"] = True
-            # One automatic write at a time, so the caps can't be raced past; a short wait keeps the caller's
-            # deadline, and a request that never got its turn sent nothing.
-            try:
-                await asyncio.wait_for(self._tg_lock.acquire(), 10)
-            except asyncio.TimeoutError:
-                raise ToolError("another Telegram message is being sent; nothing was sent, try again shortly") from None
-            try:
-                ok, text, extra = await execute(self.services, ops)
-            finally:
-                self._tg_lock.release()
-        else:
-            ok, text, extra = await execute(self.services, ops)
-        return {"ok": ok, "text": text, **extra} if ok else {"ok": False, "error": text}
+            self.permissions.refuse(scope, asked)  # (time passed) R4: the last check, directly before `execute`
+        done = await self.x.execute(job, mode="auto", mask={"clip": origin == SOCIAL_ORIGIN})
+        return Masked(done["reply"])
 
-    def _masked(self, resp: dict, ops: list[dict]) -> dict:
-        """Every reply to Ampi: card numbers and coordinates near the owner's places are masked everywhere; Maps, Wolt,
-        checkout and payment replies also mask every stored personal value. (`info collect` is the one reply meant
-        to carry values, after the owner approved; cards are never in it.)"""
-        if any(o["op"] == "info.collect" for o in ops):
-            return resp
-        if any(o["op"].startswith(("checkout.", "payment.", "signin.")) for o in ops):
-            level = "all"
-        elif any(o["op"].startswith(("maps.", "wolt.")) for o in ops):
-            level = "places"  # places in the owner's city stay readable: street, full address, email, phone, names
-        else:
-            level = "light"
-        jpeg = resp.pop("jpeg", None) if any(o["op"] == "device.screenshot" for o in ops) else None
-        if jpeg is not None:  # a picture can't be masked (cards show at most their last digits on screens)
-            return {**self._mask_obj(resp, level), "jpeg": jpeg}
-        file = resp.pop("file", None) if any(o["op"] == "gmail.download" for o in ops) else None
-        masked = self._mask_obj(resp, level)
-        if file is None:
-            return masked
-        # What is in it can't be masked; what is said about it is.
-        return {**masked, "file": {**self._mask_obj({k: v for k, v in file.items() if k != "data"}, level), "data": file.get("data")}}
+    async def _masked(self, resp: dict, ops: list[dict]) -> dict:
+        return (await self.x.mask_reply(resp, [o["op"] for o in ops]))["reply"]
 
-    def _locations(self) -> list[tuple[float, float]]:
-        vault = getattr(self.services.checkout_side, "vault", None)
-        locs = vault.locations() if vault is not None else []
-        env_home = getattr(self.services, "env_home", None)
-        if env_home:
-            ll = latlng(env_home)
-            if ll:
-                locs.append((ll["latitude"], ll["longitude"]))
-        return locs
+    async def _mask_obj(self, obj: Any, level: str) -> Any:
+        return (await self.x.mask(obj, level))["value"]
 
-    def _mask_obj(self, obj: Any, level: str) -> Any:
-        """Masks every string in a reply. light: the stored card numbers (not every Luhn-valid run: chat ids and
-        timestamps look like that) and coordinates of the owner's places; places/all: personal values too."""
-        side = self.services.checkout_side
-        mask_any = getattr(side, "mask_any", None)
-        vault = getattr(side, "vault", None)
-        cards = vault.card_numbers() if vault is not None else []
-        locs = self._locations()
-
-        def one(t: str) -> str:
-            if mask_any is not None and level != "light":
-                t = mask_any(t, level=level)
-            t = mask_cards(t, cards)
-            return mask_coords(t, locs) if locs else t
-
-        def walk(x: Any) -> Any:
-            if isinstance(x, str):
-                return one(x)
-            if isinstance(x, list):
-                return [walk(v) for v in x]
-            if isinstance(x, dict):
-                return {k: walk(v) for k, v in x.items()}
-            return x
-        return walk(obj)
-
-    def places_for(self, origin: str) -> dict[str, str]:
-        """Places a request may use for searches ({name: "lat,lng"}): the owner's private chat gets the places with
-        searches switched on; a watcher only those it declares in `uses`; groups, forwarded messages and unknown
-        processes none (a few routes from "home" would pinpoint it)."""
-        side = self.services.checkout_side
-        places = dict(side.vault.search_places()) if side is not None else {}
-        env_home = getattr(self.services, "env_home", None)
-        home = side.vault.entry("home") if side is not None else None
-        # The env setting stands in until the home entry has a location of its own (an upgraded vault's home has
-        # only the address); a home with a location but searches switched off stays off.
-        if env_home and "home" not in places and not (home and (home["fields"].get("location") or not home.get("search", True))):
-            places["home"] = env_home
-        if origin == "private":
-            return places
-        parsed = parse_origin(origin)
-        if parsed is not None and self.keeper is not None:
-            try:
-                w = self.keeper.active(parsed[0], parsed[1], parsed[2])
-            except ToolError:
-                return {}
-            uses = next((e.get("uses", []) for e in self.keeper.manifest(w) if e.get("kind") == "uses"), [])
-            names = {u.split(".", 1)[0] for u in uses if u.endswith(".location") or "." not in u}
-            return {n: v for n, v in places.items() if n in names}
-        return {}
-
-    def _refresh_timezone(self) -> None:
-        """Route and calendar times use home's timezone as it is now (the owner may change it in the hub without a
-        restart)."""
-        maps, side = getattr(self.services, "maps_client", None), self.services.checkout_side
-        google = getattr(self.services, "google_client", None)
-        if (maps is None and google is None) or side is None:
-            return
-        try:
-            tz = zone(side.vault.home().get("timezone") or getattr(self.services, "env_tz", "UTC"))
-        except (ToolError, ValueError):
-            return
-        for client in (maps, google):
-            if client is not None:
-                client.tz = tz
-
-    def _add_places(self, ops: list[dict], origin: str) -> None:
-        for o in ops:
-            if o["op"] == "feeds.new":  # (what's new is per reader: the owner's chat, or one watcher)
-                o["args"]["reader"] = ops_feeds.reader_of(origin)
-        if any(o["op"].startswith("calendar.") for o in ops):
-            self._refresh_timezone()
-        if not any(o["op"].startswith("maps.") for o in ops):
-            return
-        self._refresh_timezone()
-        places = self.places_for(origin)
-        for o in ops:
-            if o["op"].startswith("maps."):
-                o["args"]["places_allowed"] = places
+    async def _mask_all(self, obj: Any) -> Any:
+        """The strictest masking ("all") of every string in what the hub and the approvals' lists show."""
+        return (await self.x.mask(obj, "all"))["value"]
 
     async def decide(self, approval_id: int, approve: bool, nonce: str, message_id: int | None,
                      always: bool = False, choice: str | None = None, confirmed: bool = False,
@@ -684,61 +633,57 @@ class Daemon:
         if current.get("kind") == "settings.change":
             return self._decide_settings(current, approve)
         if current.get("kind") == "device.modes":
-            return self._decide_device(current, approve)
+            return await self._decide_device(current, approve)
         if current.get("kind"):
             raise ToolError("unknown kind of request")
         grants = json.loads(current.get("grants") or "null")
         if always and not (approve and grants):
             raise ToolError("this request has no “always” option")
         if approve:
-            await ops_flow.free(self.services)
-            ops_flow.check_busy(self.services, json.loads(current["ops"]))
+            await self.x.free()
+            await self.x.busy(stored=current["ops"])
         item = self.approvals.claim(approval_id, "approved" if approve else "rejected")
         if item is None:
             state = (self.approvals.get(approval_id) or {}).get("status", "unknown")
             return {"ok": True, "status": state, "text": f"Request #{approval_id} is already {state}."}
         if not approve:
             log.info("approval #%s rejected", approval_id)
-            ops_attach.drop(self.services, json.loads(item["ops"]))
+            await self.x.drop(item["ops"])
             return {"ok": True, "status": "rejected", "text": "Rejected; nothing was done."}
         ok, text, status = False, "interrupted", "failed"
         try:
-            ops = json.loads(item["ops"])
-            try:  # (switched off while the request waited)
-                meta = json.loads(current.get("meta") or "{}")
-                scope = str(meta.get("scope") or self._scope(str(meta.get("origin") or "")))
-                self.permissions.refuse(scope, ops)
-                for o in ops:  # an app on Ampi's phone made stricter (the hub's Phone page) since it was asked
-                    if o["op"] in ops_device.WRITES and self.services.device_side is not None:
-                        ops_device.check(self.services, o, "private")
+            stored = item["ops"]
+            meta = json.loads(current.get("meta") or "{}")
+            scope = str(meta.get("scope") or self._scope(str(meta.get("origin") or "")))
+            try:  # (switched off while the request waited, or an app on Ampi's phone made stricter)
+                await self.x.device_check(stored)
+                self.permissions.refuse(scope, json.loads(stored))  # R4: the last check, directly before `execute`
+                done = await self.x.execute(stored=stored, mode="approved", approval_id=approval_id)
             except ToolError as e:
                 text = f"Not done: {e}"
                 return {"ok": True, "status": "failed", "text": text}
-            for o in ops:  # ops that hand something back to Ampi later (info.reveal) key it by the request
-                o["args"]["approval_id"] = approval_id
-            ok, text, _ = await execute(self.services, ops)
+            ok, text = done["success"], done["text"]
             status = "done" if ok else "failed"
         finally:
             self.approvals.finish(approval_id, status, text)
             log.info("approval #%s %s", approval_id, status)
-            ops_attach.drop(self.services, json.loads(item["ops"]))
+            await self.x.drop(item["ops"])
         if always and (self.permissions.restricted(scope) or any(self.permissions.mode(scope, o["op"]) == "ask" for o in json.loads(item["ops"]))):
             always = False  # set to ask each time meanwhile
-        if always and ok and grants and grants[0].get("kind") == "site":
-            g = grants[0]  # from the stored request, never from the button
-            self.services.checkout_side.vault.grant(g["origin"], g["fields"])
-            text += f"\nFrom now on (30 days) filling {', '.join(g['fields'])} on {g['origin']} doesn't ask."
-            log.info("approval #%s approved with a site permission", approval_id)
-        elif always and ok and self.tg_store:
-            for g in grants:  # from the stored request, never from the button
-                self.tg_store.grant(int(g["peer_id"]), g["action"], g["title"])
-            text += f"\nFrom now on (30 days) sending there doesn't need your approval: {grants[0]['title']}."
-            log.info("approval #%s approved with a standing permission", approval_id)
+        if always and ok and grants:
+            given = (await self.x.grant(grants))["kind"]  # from the stored request, never from the button
+            if given == "site":
+                g = grants[0]
+                text += f"\nFrom now on (30 days) filling {', '.join(g['fields'])} on {g['origin']} doesn't ask."
+                log.info("approval #%s approved with a site permission", approval_id)
+            elif given == "telegram":
+                text += f"\nFrom now on (30 days) sending there doesn't need your approval: {grants[0]['title']}."
+                log.info("approval #%s approved with a standing permission", approval_id)
         return {"ok": True, "status": status, "text": text}
 
     def _phone_confirms(self) -> bool:
-        side = self.services.device_side
-        return bool(side is not None and side.rules.confirm_on_phone)
+        dev = self.hello["device"]
+        return bool(dev is not None and dev["confirm_on_phone"])
 
     async def _ask_phone(self, current: dict, args: tuple) -> dict:
         aid = int(current["id"])
@@ -765,8 +710,8 @@ class Daemon:
         text = text if len(text) <= 3500 else text[:3480] + " …(cut)"
         self._asking.add(aid)
         try:
-            await ops_phone.ask(self.services, "confirm.ask", {"token": token, "title": f"Approve request #{aid}?",
-                                                                "text": text, "wait": CONFIRM_WAIT})
+            await self.x.phone_ask("confirm.ask", {"token": token, "title": f"Approve request #{aid}?",
+                                                   "text": text, "wait": CONFIRM_WAIT})
         except ToolError as e:
             # Nothing happened: the buttons stay, so the owner can tap again once the phone is back.
             return {"ok": False, "keep": True, "error": f"this needs your fingerprint on your phone, and it couldn't be "
@@ -788,7 +733,7 @@ class Daemon:
             if (self.approvals.get(aid) or {}).get("status") != "pending":
                 return  # answered or expired meanwhile
             try:
-                data, _ = await ops_phone.ask(self.services, "confirm.result", {"token": token})
+                data = (await self.x.phone_ask("confirm.result", {"token": token}))["data"]
             except ToolError:
                 continue  # the phone is away for a moment
             state = str(data.get("state") or "unknown")
@@ -813,9 +758,9 @@ class Daemon:
                         "nothing was done.")
         except Exception as e:  # noqa: BLE001 (the owner hears of it either way)
             log.exception("approval #%s after the phone", aid)
-            text = f"⚠️ Request #{aid}: {redact(str(e))[:300]}"
-        if self.tg_store:
-            self.tg_store.notice(text[:3500], where)
+            text = f"⚠️ Request #{aid}: {(await self.x.mask(str(e), None, True))['value'][:300]}"
+        if self.has_tg:
+            await self.x.notice(text[:3500], list(where) if where else None)
 
     def _remember_confirming(self, aid: int, on: bool) -> None:
         """Kept in the request, so a restart in between can tell the owner (its card has no buttons any more)."""
@@ -858,14 +803,15 @@ class Daemon:
             raise ToolError("the watcher keeper isn't set up")
         return self.keeper
 
-    def web_cmd(self, cmd: Any, req: dict) -> dict:
+    async def web_cmd(self, cmd: Any, req: dict) -> dict:
         """The dashboard service: signing in with the owner's one-time link, and then the hub's pages."""
         if cmd == "web.login":
-            if not self.tg_store:
+            if not self.has_tg:
                 raise ToolError("the dashboard can't tell the owner about a sign-in now")
             session = self.web.login(req.get("key"))
-            if self.tg_store:
-                self.tg_store.notice("🔓 Someone signed in to the dashboard with your link. Not you? Send /dashboard off")
+            # (Stored before the session goes out: a sign-in whose notice couldn't be kept returns none.)
+            if not (await self.x.notice("🔓 Someone signed in to the dashboard with your link. Not you? Send /dashboard off"))["stored"]:
+                raise ToolError("the dashboard can't tell the owner about a sign-in now")
             log.info("dashboard: signed in")
             return {"ok": True, "session": session}
         if cmd not in HUB and cmd != "web.logout":
@@ -874,13 +820,13 @@ class Daemon:
         if cmd == "web.logout":
             self.web.logout(req["session"])
             return {"ok": True}
-        out = hub_data.answer(self, cmd, req)
-        if out.get("changed") and self.tg_store:
+        out = await hub_data.answer(self, cmd, req)
+        if out.get("changed") and self.has_tg:
             what = {"hub.set": f"made stricter for {perms.words(str(req.get('scope')))}", "hub.stop": "changed: everything stopped",
                     "hub.phoneset": "made stricter on Ampi's phone",
                     "hub.pause": "watcher(s) paused", "hub.revoke": "permission removed", "hub.forget": "topic forgotten",
                     "hub.deliver": "watcher sends to the main chat again"}.get(cmd, "changed")
-            self.tg_store.notice(f"🔒 Dashboard: {out['changed']} {what}.")
+            await self.x.notice(f"🔒 Dashboard: {out['changed']} {what}.")
         return out
 
     @staticmethod
@@ -954,7 +900,7 @@ class Daemon:
                 replaced.append(row["id"])
         lines = [f"Change what {perms.words(scope)} may do:" if changes else f"Change for {perms.words(scope)}:"]
         for op, (old, new) in changes.items():
-            note = "" if op.endswith(".*") or op.startswith("flow:") else f" ({cards.note_of(op)})"
+            note = "" if op.endswith(".*") or op.startswith("flow:") else f" ({self.facts.note(op)})"
             lines.append(f"• {op}: {old} → {new}{note}")
         lines += hub_data.extra_lines(self, extra or {})
         summary = "\n".join(lines)
@@ -990,7 +936,7 @@ class Daemon:
                 "level": "high", "risks": ["“full”: changes without asking in your own chat", "Approve only if you just changed this yourself"]}
         return self.approvals.add([], summary, None, kind="device.modes", ttl=SETTINGS_TTL, meta={"changes": changes}, card=card)
 
-    def _decide_device(self, current: dict, approve: bool) -> dict:
+    async def _decide_device(self, current: dict, approve: bool) -> dict:
         item = self.approvals.claim(current["id"], "approved" if approve else "rejected")
         if item is None:
             state = (self.approvals.get(current["id"]) or {}).get("status", "unknown")
@@ -1001,12 +947,13 @@ class Daemon:
             try:
                 changes = json.loads(item["meta"])["changes"]
                 hub_data.check_phone_changes(self, changes)
+                # (Compared and written with no await between: the mode "now" is the front's own, from config.toml's
+                # values and its own rows, so an approval can't overwrite a mode just made stricter.)
                 if any(hub_data.phone_now(self, a) != c[0] for a, c in changes.items()):
                     raise ToolError("changed meanwhile; nothing was changed now")
-                side = self.services.device_side
                 self.permissions.set_device_modes(changes, f"hub, approved in Telegram (#{current['id']})",
-                                                  {a: ops_device.base_value(side, a) for a in changes})
-                ops_device.apply_modes(self.services.device_side, self.permissions.device_modes())
+                                                  {a: hub_data.base_value(self, a) for a in changes})
+                await self.x.device_modes(self._device_rows())
             except ToolError as e:
                 status, text = "failed", str(e)
         self.approvals.finish(current["id"], status, text)
@@ -1032,16 +979,16 @@ class Daemon:
         self.approvals.finish(current["id"], status, text)
         return {"ok": True, "status": status, "text": text}
 
-    def send_reports(self) -> int:
+    async def send_reports(self) -> int:
         """What watchers did without asking, as notices (kept until Telegram took them)."""
-        if self.keeper is None or self.tg_store is None:
+        if self.keeper is None or not self.has_tg:
             return 0
         n = 0
         for profile, name, rows in self.keeper.due_reports():
             try:
                 where = perms.private_thread(self.permissions.delivery(perms.watcher_scope(profile, name)))
-                for text in report.texts(name, rows):
-                    self.tg_store.notice(text, where)
+                for text in (await self.x.report_texts(name, rows))["texts"]:
+                    await self.x.notice(text, list(where) if where else None)
                     n += 1
             except Exception:  # (tried again at the next round, without holding up the others)
                 log.exception("report of %s failed", name)
@@ -1052,11 +999,11 @@ class Daemon:
     async def keep_reporting(self) -> None:
         while True:
             try:
-                self.send_reports()
+                await self.send_reports()
             except Exception:
                 log.exception("reports failed")
             try:
-                ops_attach.sweep(self.services, self.approvals)
+                await self.x.sweep(self._kept_tokens())
             except Exception:
                 log.exception("removing files nobody waits for failed")
             await asyncio.sleep(30)
@@ -1102,7 +1049,7 @@ class Daemon:
         meta = json.loads(current.get("meta") or "{}")
         approve = choice in ("approve", "watcher")
         if approve:
-            ops_flow.check_busy(self.services, json.loads(current["ops"]))
+            await self.x.busy(stored=current["ops"])
         item = self.approvals.claim(current["id"], "approved" if approve else "rejected")
         audit = k.audit_for_approval(current["id"])
         if item is None:
@@ -1135,10 +1082,12 @@ class Daemon:
             k.audit_update(audit["id"], "approved")
         ok, text, status = False, "interrupted", "failed"
         try:
-            ops = json.loads(item["ops"])
-            for o in ops:
-                o["args"]["approval_id"] = current["id"]
-            ok, text, _ = await execute(self.services, ops)
+            try:
+                done = await self.x.execute(stored=item["ops"], mode="approved", approval_id=current["id"])
+            except ToolError as e:  # (a scenario started since the request was asked: nothing was done)
+                ok, text = False, f"Not done: {e}"
+            else:
+                ok, text = done["success"], done["text"]
             status = "done" if ok else "failed"
         finally:
             self.approvals.finish(current["id"], status, text)
@@ -1228,9 +1177,14 @@ class Daemon:
             if isinstance(ttl, bool) or not isinstance(ttl, (int, float)) or not 60 <= ttl <= MAX_ACTION_TTL:
                 raise ToolError("ttl_seconds must be between 60 and 3 days")
             run_id = req.get("run") if isinstance(req.get("run"), str) else None
-            ops = validate(req.get("ops"))
-            return self._masked(await self.watcher_action(parsed[0], parsed[1], parsed[2], step, ops, req.get("reason"),
-                                                          idem, float(ttl), run_id, agent=False), ops)
+            made = await self.x.validate(ops=req.get("ops"))
+            job, ops = made["job"], made["view"]
+            try:
+                resp = await self.watcher_action(parsed[0], parsed[1], parsed[2], step, job, ops, req.get("reason"),
+                                                 idem, float(ttl), run_id, agent=False)
+                return (await self.x.mask_reply(resp, [o["op"] for o in ops]))["reply"]
+            finally:
+                await self.x.end(job)
         raise ToolError(f"unknown command {cmd!r}")
 
     async def watch_propose(self, profile: str, name: str, req: dict) -> dict:
@@ -1268,7 +1222,7 @@ class Daemon:
                if t.startswith("Bash(") and t[5:].split(":")[0] in ws.PROPOSE_FORBIDDEN_BASH]
         if bad:
             raise ToolError(f"{bad[0]} runs other commands; not for a watcher's AI step")
-        entries = await resolve_routes(self.services, ws.manifest(spec))
+        entries = (await self.x.resolve_routes(ws.manifest(spec)))["entries"]
         level, _ = ws.risk(entries)
         request = req.get("request") if isinstance(req.get("request"), str) else ""
         requester = req.get("requester") if isinstance(req.get("requester"), str) else ""
@@ -1372,9 +1326,8 @@ class Daemon:
         sites = {e["route"].get("site") for e in declared if isinstance(e["route"].get("site"), str)}
         if not sites:
             raise ToolError(f"{o['op']} isn't declared with a fixed site for this watcher step")
-        side = self.services.checkout_side
-        if side is None:
-            raise ToolError("the checkout browser isn't set up")
+        # (refuses when there is no checkout browser)
+        st = (await self.x.checkout_session(status=o["op"] != "checkout.open"))["status"]
         if o["op"] == "checkout.open":
             if o["args"].get("engine"):
                 raise ToolError("a watcher uses the default browser engine")
@@ -1384,16 +1337,15 @@ class Daemon:
             if u.scheme != "https" or site not in sites:
                 raise ToolError(f"this watcher may only open {', '.join(sorted(sites))}")
             return site
-        st = await side.client.call({"cmd": "status"})
         rec = k.checkout_sessions.get(st.get("session") or "")
         if not rec or rec[:2] != (profile, name) or rec[2] not in sites:
             raise ToolError("the checkout session wasn't opened by this watcher on its site")
         return rec[2]
 
-    async def watcher_action(self, profile: str, name: str, hash12: str, step: str, ops: list[dict], reason: Any,
+    async def watcher_action(self, profile: str, name: str, hash12: str, step: str, job: int, ops: list[dict], reason: Any,
                              idem_key: str | None, ttl: float, run_id: str | None, agent: bool) -> dict:
-        """One payment of a watcher at a time, so its weekly/monthly counts can't be raced."""
-        ops_flow.check_busy(self.services, ops)
+        """One payment of a watcher at a time, so its weekly/monthly counts can't be raced. `ops`: the view of `job`."""
+        await self.x.busy(job)
         paying = any(o["op"] == "checkout.pay" for o in ops)
         key = (profile, name)
         if paying:
@@ -1401,28 +1353,35 @@ class Daemon:
                 raise ToolError("another payment of this watcher is in progress")
             self._paying.add(key)
         try:
-            return await self._watcher_action(profile, name, hash12, step, ops, reason, idem_key, ttl, run_id, agent)
+            return await self._watcher_action(profile, name, hash12, step, job, ops, reason, idem_key, ttl, run_id, agent)
         finally:
             if paying:
                 self._paying.discard(key)
 
-    async def _watcher_action(self, profile: str, name: str, hash12: str, step: str, ops: list[dict], reason: Any,
-                             idem_key: str | None, ttl: float, run_id: str | None, agent: bool) -> dict:
+    def _check_watcher_caps(self, who: str) -> None:
+        """The watcher's own cap of waiting requests, and the cap of all watchers (R2: again before the insert)."""
+        if self.approvals.watcher_pending(who) >= WATCHER_PENDING_CAP:
+            raise ToolError(f"{WATCHER_PENDING_CAP} requests of this watcher are already waiting for the owner")
+        if self.approvals.watcher_pending() >= ALL_WATCHERS_PENDING_CAP:
+            raise ToolError(f"{ALL_WATCHERS_PENDING_CAP} watcher requests are already waiting for the owner")
+
+    async def _watcher_action(self, profile: str, name: str, hash12: str, step: str, job: int, ops: list[dict], reason: Any,
+                              idem_key: str | None, ttl: float, run_id: str | None, agent: bool) -> dict:
         """An action of a watcher (engine adapter step / script action, or an agent step's Claude run)."""
+        tgw = self.facts.telegram_writes
         k = self._keeper()
         w = k.active(profile, name, hash12)
         h = w["hash"]
         origin = f"watcher:{profile}/{name}@{h[:12]}"
         # Direct messages: only a watcher's own (engine) step; an agent step's tool call is a plain `run`.
         check_social_origin(ops, origin, "run" if agent else "watch.run")
-        ops_meta_app.check(self.services, ops, origin)
+        await self.x.meta_check(job, origin)
         for o in ops:
             if o["op"] in ws.NOT_FOR_WATCHERS:
                 raise ToolError(f"{o['op']} isn't available to watchers")
         scope = perms.watcher_scope(profile, name)
         self.permissions.refuse(scope, ops)
         if not any(ws.is_write(o["op"]) for o in ops):
-            self._add_places(ops, f"watcher:{profile}/{name}@{h[:12]}")
             if not agent:
                 # Engine reads too must be in the approved spec (an adapter step, or declared by the script step),
                 # so a script can't quietly read the mailbox and pass it on.
@@ -1430,9 +1389,9 @@ class Daemon:
                 missing = [o["op"] for o in ops if o["op"] not in listed]
                 if missing:
                     raise ToolError(f"step {step} of watcher {name} didn't declare {', '.join(missing)}; refused")
-            ops = await pre_resolve(self.services, ops)
-            ok, text, extra = await execute(self.services, ops)
-            return {"ok": ok, "text": text, **extra} if ok else {"ok": False, "error": text}
+            await self.x.resolve_read(job, origin, self._uses_of(origin))
+            self.permissions.refuse(scope, ops)  # R4: the last check, directly before `execute`
+            return (await self.x.execute(job, mode="auto"))["reply"]
         if len(ops) != 1:
             raise ToolError("one change per request from a watcher (send them one at a time)")
         if idem_key:
@@ -1450,13 +1409,14 @@ class Daemon:
         site = None
         if op.startswith("checkout."):
             site = await self._checkout_gate(k, profile, name, o, declared)
-            if op == "checkout.pay" and self._pending_pay():
+            if op == "checkout.pay" and await self._pending_now():
                 raise ToolError("a payment is already waiting for the owner's answer")
-        ops = await pre_resolve(self.services, ops)
+        ops = (await self.x.resolve_write(job))["view"]
         o = ops[0]
-        if op in WRITE_OPS:
-            needs_approval(self.services, o, origin)  # refuses "never" and protected chats; the answer itself is ours
-        ops = await prepare(self.services, ops)
+        if op in tgw:
+            await self.x.fact(job, "needs_approval", 0, origin)  # refuses "never" and protected chats; the answer itself is ours
+        prepared = await self.x.prepare(job)
+        ops, ops_text = prepared["view"], prepared["ops"]
         o = ops[0]
         route = actual_route(op, o["args"], raw_args)
         if op.startswith("checkout."):
@@ -1467,27 +1427,27 @@ class Daemon:
         if declared and not fits and not agent:
             raise ToolError(f"{op} from step {step} would go somewhere the watcher didn't declare; refused")
         force_ask = False
-        if op in ops_device.WRITES:
+        if op in self.facts.device_writes:
             # The owner's mode for that app: "ask" asks even an approved watcher; "off" and "read" refuse.
-            force_ask = ops_device.check(self.services, o, "watcher", watcher=True)
+            force_ask = (await self.x.fact(job, "device_check", 0, "watcher", watcher=True))["value"]
         if op in ("checkout.fill", "checkout.pay"):
             # Personal info only as its spec declares (`uses`), shown in its approval.
             uses_entry = next((e for e in k.manifest(w) if e.get("kind") == "uses"), None)
-            vault = self.services.checkout_side.vault if self.services.checkout_side else None
-            allowed = set()
-            for u in (uses_entry or {}).get("uses", []):
-                allowed.add(u if "." not in u or vault is None else vault.canonical(u))
+            fills = (o["args"].get("resolved") or {}).get("fills") or []
+            vf = await self.x.vault_facts((uses_entry or {}).get("uses", []), sorted({f["field"].split(".", 1)[0] for f in fills}))
+            allowed = set(vf["canonical"])
             # Watchers approved before `uses` existed keep working as approved (their fills still ask or use grants).
             approved_at = float(w.get("approved") or 0)
-            for f in (o["args"].get("resolved") or {}).get("fills") or []:
-                e = vault.entry(f["field"].split(".", 1)[0]) if vault is not None else None
-                if e and float(e.get("created") or 0) > approved_at:
+            for f in fills:
+                created = vf["created"].get(f["field"].split(".", 1)[0])
+                if created is not None and created > approved_at:
                     force_ask = True  # e.g. card-main deleted and re-added: the approval was for the old one
-            for f in ((o["args"].get("resolved") or {}).get("fills") or []) if uses_entry is not None else []:
+            for f in fills if uses_entry is not None else []:
                 entry = f["field"].split(".", 1)[0]
                 if entry not in allowed and f["field"] not in allowed:
                     raise ToolError(f"watcher {name} didn't declare {f['field']} in `uses`; refused")
         amount = None
+        lim = None
         if op == "checkout.pay":
             r = o["args"].get("resolved") or {}
             amount = str(r.get("amount"))
@@ -1508,7 +1468,7 @@ class Daemon:
         # Engine actions must fit a declared entry; an agent's undeclared action may be covered by a runtime grant
         # ("Allow for this watcher": that exact op and destination, this step, this version).
         granted = (bool(fits) or agent) and k.granted(profile, name, h, step, op, route) and not force_ask
-        if granted and await shares_with_others(self.services, o):
+        if granted and (await self.x.fact(job, "shares_with_others", 0))["value"]:
             granted = False  # a shared Todoist project or a public playlist: other people see it, so ask (as in chat)
         # `fits` / declared actions keep their own rules; "ask each time" watchers still ask.
         mode = self.permissions.mode(scope, op, raw_args)
@@ -1516,7 +1476,7 @@ class Daemon:
         opted = "report" in self.permissions.all(scope).values()  # then the checks cover what was approved with it too
         many = len(id_list(o["args"])) if op in perms.REPORTABLE and op != "gmail.draft" else 0
         if mode == "report" and op in perms.REPORTABLE and op not in self.policy.require_approval:
-            granted = granted or (many <= perms.MAX_ITEMS and self.tg_store is not None)
+            granted = granted or (many <= perms.MAX_ITEMS and self.has_tg)
         by_report = granted and not before
         if (agent or by_report) and (opted or not fits) and perms.unguards(op, raw_args):
             granted = by_report = False
@@ -1530,25 +1490,36 @@ class Daemon:
         if granted and many and (reports or hiding):
             if many > perms.MAX_ITEMS and free:
                 raise ToolError(f"at most {perms.MAX_ITEMS} emails per request; split it")
-            items = await perms.email_items(self.services, id_list(o["args"]))
-            if hiding:
-                perms.check_hiding(op, items, id_list(o["args"]), k.clock())
+            # (the hiding check runs there, with the items it fetched, and can only refuse)
+            items = (await self.x.email_items(id_list(o["args"]), {"op": op, "now": k.clock()} if hiding else None))["items"]
         try:
-            summary = await summarize(self.services, ops, self.policy)
+            summary = (await self.x.summarize(job))["text"]
         except ToolError:
             if not granted or not reports:
                 raise
             summary = f"1 action(s): 1× {op}\n• {op} {many or ''}".rstrip()
         if granted:
-            # (No await between these checks and the audit row that counts.)
+            # R2, R4 and the audit row in one stretch (no await between the checks and the row that counts).
             k.active(profile, name, hash12)
             if self.permissions.mode(scope, op, raw_args) != mode:
                 raise ToolError("the owner is changing this watcher's permissions; try again")
+            if idem_key:
+                seen = k.audit_by_key(idem_key)  # (another request with the same key got in meanwhile)
+                if seen:
+                    return self._replay(seen)
+            if k.actions_today(profile, name) >= self._limits_of(h)["actions_per_day"]:
+                raise ToolError(f"watcher {name} reached its daily action limit")
+            if op == "checkout.pay":
+                if k.pays_this_week(profile, name) >= int(lim["per_week"]):
+                    raise ToolError(f"this watcher's purchases for the week ({lim['per_week']}) are used up")
+                if lim.get("per_month") is not None and k.pays_this_month(profile, name) >= int(lim["per_month"]):
+                    raise ToolError(f"this watcher's purchases for the month ({lim['per_month']}) are used up")
             if many and free and (mode == "report" or hiding):
                 if op == "gmail.trash" and k.items_today(profile, name, op) + many > perms.TRASH_PER_DAY:
                     raise ToolError(f"{perms.TRASH_PER_DAY} emails a day go to the trash without asking; leave the rest")
                 if k.items_today(profile, name) + many > perms.ITEMS_PER_DAY:
                     raise ToolError("the daily limit of emails changed without asking is reached; leave the rest")
+            self.permissions.refuse(scope, ops)  # R4: the last check, directly before `execute`
             audit_id = k.audit_add(profile, name, h, run_id, step, op, summary, idem_key, "auto", amount, many or None,
                                    {"as": perms.strongest(op, raw_args), "change": perms.change_text(op, raw_args), "items": [
                                        {"subject": i["subject"], "who": f"from {i['from']}"} for i in items]} if items else
@@ -1556,80 +1527,92 @@ class Daemon:
                                                          f"to {raw_args.get('to') or 'the sender it answers'}"}]}
                                    if op == "gmail.draft" else None, reports)
             try:
-                if op in WRITE_OPS:
-                    o["args"]["resolved"]["auto"] = True
-                    try:
-                        await asyncio.wait_for(self._tg_lock.acquire(), 10)
-                    except asyncio.TimeoutError:
-                        k.audit_update(audit_id, "failed", "busy")
-                        raise ToolError("another Telegram message is being sent; nothing was sent, try again shortly") from None
-                    try:
-                        ok, text, extra = await execute(self.services, ops)
-                    finally:
-                        self._tg_lock.release()
-                else:
-                    ok, text, extra = await execute(self.services, ops)
+                try:
+                    done = await self.x.execute(job, mode="auto")
+                except Busy as e:
+                    k.audit_update(audit_id, "failed", "busy")
+                    raise ToolError(str(e)) from None
+                except ToolError as e:  # (a scenario started since the request was looked at: nothing was done)
+                    k.audit_update(audit_id, "failed", str(e))
+                    raise
             except ToolError:
                 raise
             except BaseException:
                 k.audit_update(audit_id, "unknown", "interrupted")
                 raise
+            ok, text = done["success"], done["text"]
+            extra = {kk: v for kk, v in done["reply"].items() if kk not in ("ok", "text", "error")}
             k.audit_update(audit_id, "done" if ok else "failed", text)
             if ok and op == "checkout.open":
-                st = await self.services.checkout_side.client.call({"cmd": "status"})
+                st = (await self.x.checkout_session())["status"]
                 if st.get("session"):
                     k.checkout_sessions[st["session"]] = (profile, name, site)
-            if ok and w["risk"] == "high" and self.tg_store and not routine and not reports:
-                self.tg_store.notice(f"🔴 Watcher “{name}” did: {summary.split(chr(10), 2)[min(1, summary.count(chr(10)))][:300]}",
-                                     perms.private_thread(self.permissions.delivery(scope)))
+            if ok and w["risk"] == "high" and self.has_tg and not routine and not reports:
+                where = perms.private_thread(self.permissions.delivery(scope))
+                await self.x.notice(f"🔴 Watcher “{name}” did: {summary.split(chr(10), 2)[min(1, summary.count(chr(10)))][:300]}",
+                                    list(where) if where else None)
             out = {"ok": ok, "text": text, "audit_id": audit_id, **extra} if ok else \
                 {"ok": False, "error": text, "audit_id": audit_id}
             return out
         if op == "checkout.open":
             raise ToolError("opening the checkout from a watcher needs \"allow all\" or a grant for this step")
         who = f"{profile}/{name}"
-        if self.approvals.watcher_pending(who) >= WATCHER_PENDING_CAP:
-            raise ToolError(f"{WATCHER_PENDING_CAP} requests of this watcher are already waiting for the owner")
-        if self.approvals.watcher_pending() >= ALL_WATCHERS_PENDING_CAP:
-            raise ToolError(f"{ALL_WATCHERS_PENDING_CAP} watcher requests are already waiting for the owner")
-        if op in WRITE_OPS:
-            check_approval_size(o)
+        self._check_watcher_caps(who)
+        if op in tgw:
+            await self.x.approval_size(job)
         risk = w["risk"] or "?"
         note = "" if fits else "\n(Not in the watcher's approved list: an AI step decided this.)"
-        card = cards.make_card(
-            ops, summary, f"watcher {name}, {'AI step' if agent else 'step'} {step}",
+        card = (await self.x.card(
+            job, summary, f"watcher {name}, {'AI step' if agent else 'step'} {step}",
             "An AI step chose this after reading outside content, which could have misled it" if agent else OUTSIDE,
-            ["" if fits else "Not on the list of actions you approved for this watcher"])
+            ["" if fits else "Not on the list of actions you approved for this watcher"]))["card"]
         summary = (f"⚠ Asked for by watcher “{name}” ({RISK_ICON.get(risk, '')} {risk} risk, step {step}) while "
                    f"handling outside content, not by you in chat.{note}\n{summary}")
         if op in ("checkout.fill", "checkout.pay"):
-            with contextlib.suppress(ToolError):
-                await self.services.checkout_side.client.call(
-                    {"cmd": "hold", "session": o["args"]["resolved"]["session"], "until": o["args"]["resolved"]["expires"]})
+            await self.x.hold(job)
         reason = clean(reason, 300) if isinstance(reason, str) and reason.strip() else None
         info = ws.WRITE_OPS.get(op)
         pinnable = bool(route) and all(v not in (None, "*") for v in route.values())
         pinnable = pinnable and mode != "ask"
         choices = ACTION_CHOICES if pinnable else ONCE_CHOICES
-        approval_id = self.approvals.add(
-            ops, summary, reason, kind="watch.action", choices=choices, ttl=ttl, idem_key=idem_key,
-            confirm_keys=["watcher"] if pinnable and info is not None and info.level == "high" else None,
-            meta={"watcher": who, "profile": profile, "name": name, "hash": h, "step": step, "op": op, "route": route,
-                  **self._where(self.permissions.delivery(scope))}, card=card)
-        if op == "telegram.send":
-            note_requested(self.services, o)
-        audit_id = k.audit_add(profile, name, h, run_id, step, op, summary, idem_key, "requested", amount)
-        k.audit_update(audit_id, "requested", approval_id=approval_id)
+        now = (await self.x.now())["now"] if op == "checkout.pay" else 0.0
+        sends = op == "telegram.send"
+        if sends:  # the duplicate guard also sees requests that are waiting: checked and noted in one step (R5)
+            await self.x.requested(job)
+        replay = None
+        try:
+            # R2 and R3: every limit again, then the approval, its audit row and the link between them, with no await.
+            self._check_watcher_caps(who)
+            if op == "checkout.pay" and self._pending_pay_at("checkout.pay", now):
+                raise ToolError("a payment is already waiting for the owner's answer")
+            k.active(profile, name, hash12)
+            seen = k.audit_by_key(idem_key) if idem_key else None
+            if seen:
+                replay = self._replay(seen)
+            else:
+                approval_id = self.approvals.add(
+                    ops_text, summary, reason, kind="watch.action", choices=choices, ttl=ttl, idem_key=idem_key,
+                    confirm_keys=["watcher"] if pinnable and info is not None and info.level == "high" else None,
+                    meta={"watcher": who, "profile": profile, "name": name, "hash": h, "step": step, "op": op, "route": route,
+                          **self._where(self.permissions.delivery(scope))}, card=card)
+                audit_id = k.audit_add(profile, name, h, run_id, step, op, summary, idem_key, "requested", amount)
+                k.audit_update(audit_id, "requested", approval_id=approval_id)
+        except BaseException:
+            if sends:
+                await self.x.unrequested(job)
+            raise
+        if replay is not None:
+            if sends:
+                await self.x.unrequested(job)
+            return replay
         return {"ok": True, "approval": approval_id, "audit_id": audit_id, "text": (
             f"⏳ Not done yet: this needs the owner's approval (request #{approval_id}); it expires in "
             f"{int(ttl // 60)} min.\n" + summary)}
 
-    def _expire_checkout(self) -> None:
+    def _expire_checkout_at(self, now: float) -> None:
         """Fill/pay requests are only good for 10 minutes (and their session): mark older ones expired, so a request
         the owner never answered doesn't block new ones or count as waiting."""
         self.approvals.expire()
-        side = self.services.checkout_side
-        now = side.clock() if side is not None else time.time()
         for row_id, ops in self.approvals.db.execute("SELECT id, ops FROM approvals WHERE status='pending'").fetchall():
             for o in json.loads(ops):
                 r = o.get("args", {}).get("resolved") if o.get("op") in (
@@ -1638,6 +1621,9 @@ class Daemon:
                     self.approvals.db.execute("UPDATE approvals SET status='expired' WHERE id=? AND status='pending'",
                                               (row_id,))
         self.approvals.db.commit()
+
+    async def _expire_checkout(self) -> None:
+        self._expire_checkout_at((await self.x.now())["now"])
 
     def reconnect(self, account: str, text: str) -> None:
         """A site refused the login kept for it: the owner gets the question whether to connect it again, or else is told."""
@@ -1665,19 +1651,27 @@ class Daemon:
         meta = json.loads(row.get("meta") or "{}")
         self.permissions.refuse(str(meta.get("scope") or self._scope(str(meta.get("origin") or ""))), json.loads(row.get("ops") or "[]"))
 
-    def _pending_pay(self, op: str = "checkout.pay") -> bool:
-        self._expire_checkout()
+    def _pending_pay_at(self, op: str, now: float) -> bool:
+        self._expire_checkout_at(now)
         rows = self.approvals.db.execute("SELECT ops FROM approvals WHERE status='pending'").fetchall()
         return any(o["op"] == op for (ops,) in rows for o in json.loads(ops))
 
-    def status_of(self, approval_id: int) -> dict:
+    async def _pending_now(self, op: str = "checkout.pay") -> bool:
+        return self._pending_pay_at(op, (await self.x.now())["now"])
+
+    def _pending_pay(self, op: str = "checkout.pay") -> bool:
+        """For `reconnect` only (which isn't ported and reaches `services` itself): with the checkout side's clock."""
+        side = self.services.checkout_side
+        return self._pending_pay_at(op, side.clock() if side is not None else time.time())
+
+    async def status_of(self, approval_id: int) -> dict:
         """For a CLI waiting on its own request: pending / approved / done / failed / rejected / expired, and the
         result text (never contains vault values: those ops scrub their results)."""
-        self._expire_checkout()
+        await self._expire_checkout()
         row = self.approvals.get(approval_id)
         if row is None:
             raise ToolError("no such request")
-        return {"ok": True, "status": row["status"], "text": self._mask_obj((row.get("result") or "")[:2000], "all")}
+        return {"ok": True, "status": row["status"], "text": await self._mask_all((row.get("result") or "")[:2000])}
 
     @staticmethod
     def _may_see(row: dict, origin: str) -> bool:
@@ -1687,15 +1681,15 @@ class Daemon:
             return False
         return is_social_request(row) == (origin == SOCIAL_ORIGIN)
 
-    def list_text(self, origin: str = "unknown") -> str:
+    async def list_text(self, origin: str = "unknown") -> str:
         rows = [r for r in self.approvals.recent(100) if self._may_see(r, origin)][:10]
         if not rows:
             return "No approval requests yet."
-        return self._mask_obj("\n".join(
+        return await self._mask_all("\n".join(
             f"#{r['id']} {r['status']}: {r['summary'].splitlines()[0][:150]}"
             + (f"\n   result: {r['result'][:200]}" if r.get("result") else "")
             for r in rows
-        ), "all")
+        ))
 
     async def _while_there(self, request: dict, pid: int, rd: asyncio.StreamReader) -> dict | None:
         """A sign-in asks the owner on their phone: it ends when the command that wanted it is gone (None). Everything else
@@ -1878,46 +1872,71 @@ def build_services(client: httpx.AsyncClient, home: Path) -> Services:
     return services
 
 
-async def _serve(home: Path) -> None:
+async def build_executor(home: Path, client: httpx.AsyncClient) -> tuple[Executor, Policy]:
+    """The integrations, with their own clients, stores and background work: everything that holds a token or a
+    browser. The rules (Daemon) never see any of it."""
     policy, unit = load_policy(home / "config.toml")
+    services = build_services(client, home)
+    log.info("todoist: %s, gmail: %s, youtube: %s, google: %s", "on" if services.todoist_client else "off",
+             "on" if services.gmail_client and services.gmail_client.auth.configured() else "off",
+             services.youtube.status(), services.google_client.status())
+    store = TelegramStore(home / "telegram.sqlite3")
+    services.telegram_side = TelegramSide(TgWriterClient(store), store, load_telegram_rules(home / "config.toml"))
+    for web in (services.igweb_client, services.thweb_client):
+        web.auth.notify = store.notice  # one fixed-text notice when a session pauses
+    services.checkout_side = CheckoutSide(CheckoutClient(), Vault(home), load_payment_rules(home / "config.toml"))
+    services.phone_client = ops_phone.PhoneClient()
+    services.signin_client = ops_signin.SigninClient()
+    services.device_side = load_device(home / "config.toml")
+    services.connector = ops_connect.Connector(store.notice)
+    services.flows = ops_flow.Flows(home / "flows", ops_flow.Journal(home / "flows.sqlite3"))
+    return Executor(services, policy, unit=unit, web_url=web_sessions.home_url(home / "config.toml")), policy
+
+
+async def run_front(home: Path, x: Any, hello: dict, on_ready: Any = None) -> None:
+    """The rules, with their own stores (approvals, watchers, permissions): talks to the integrations through `x` only
+    (the executor itself in one process, a link to it in two)."""
+    policy = Policy(frozenset(hello["policy"]["auto_approve"]), frozenset(hello["policy"]["require_approval"]))
+    approvals = Approvals(home / "approvals.sqlite3")
+    daemon = Daemon(None, approvals, policy, systemd_main_pid_check(hello["trusted_unit"]), keeper=Keeper(home / "watch.sqlite3"),
+                    permissions=Permissions(home / "permissions.sqlite3"), web=web_sessions.WebSessions(hello["web_url"]),
+                    executor=x, hello=hello)
+    if on_ready is not None:
+        on_ready(daemon)  # (the link's own end answers the executor's questions with it)
+    await daemon.start()  # the hub's modes first: until the executor has them it refuses every change on the phone
+    for approval_id in approvals.recover():
+        if daemon.has_tg:
+            await x.notice(f"⚠️ Request #{approval_id} was approved, but the tools service stopped while running it; "
+                           "the outcome is unknown. Check before asking again.")
+    for aid in daemon.lost_confirmations():
+        if daemon.has_tg:
+            await x.notice(f"⚠️ Request #{aid} was waiting for your fingerprint when the tools restarted; nothing was done. "
+                           "Ask again if you still want it.")
+    await x.start()
+    reporter = asyncio.create_task(daemon.keep_reporting())  # noqa: F841
+    server = await serve_socket(daemon, socket_path())
+    log.info("listening on %s", socket_path())
+    async with server:
+        await server.serve_forever()
+
+
+async def _serve(home: Path) -> None:
+    """One process: the executor's calls are plain awaits (nothing is scheduled for them)."""
     async with httpx.AsyncClient() as client:
-        services = build_services(client, home)
-        log.info("todoist: %s, gmail: %s, youtube: %s, google: %s", "on" if services.todoist_client else "off",
-                 "on" if services.gmail_client and services.gmail_client.auth.configured() else "off",
-                 services.youtube.status(), services.google_client.status())
-        store = TelegramStore(home / "telegram.sqlite3")
-        services.telegram_side = TelegramSide(TgWriterClient(store), store, load_telegram_rules(home / "config.toml"))
-        for web in (services.igweb_client, services.thweb_client):
-            web.auth.notify = store.notice  # one fixed-text notice when a session pauses
-        services.checkout_side = CheckoutSide(CheckoutClient(), Vault(home), load_payment_rules(home / "config.toml"))
-        services.phone_client = ops_phone.PhoneClient()
-        services.signin_client = ops_signin.SigninClient()
-        services.device_side = load_device(home / "config.toml")
-        services.connector = ops_connect.Connector(store.notice)
-        services.flows = ops_flow.Flows(home / "flows", ops_flow.Journal(home / "flows.sqlite3"))
-        approvals = Approvals(home / "approvals.sqlite3")
-        for approval_id in approvals.recover():
-            store.notice(f"⚠️ Request #{approval_id} was approved, but the tools service stopped while running it; "
-                         "the outcome is unknown. Check before asking again.")
-        daemon = Daemon(services, approvals, policy, systemd_main_pid_check(unit), keeper=Keeper(home / "watch.sqlite3"),
-                        permissions=Permissions(home / "permissions.sqlite3"),
-                        web=web_sessions.WebSessions(web_sessions.home_url(home / "config.toml")))
-        for aid in daemon.lost_confirmations():
-            store.notice(f"⚠️ Request #{aid} was waiting for your fingerprint when the tools restarted; nothing was done. "
-                         "Ask again if you still want it.")
-        services.connector.allowed = daemon.still_allowed
-        services.connector.asked = lambda n: float((approvals.get(n) or {}).get("created") or time.time())
-        renewer = asyncio.create_task(ops_connect.keep_renewed(services))  # noqa: F841
-        if daemon.web.url:
-            certs = asyncio.create_task(web_sessions.watch_cert(daemon.web.url, store.notice))  # noqa: F841
-        reporter = asyncio.create_task(daemon.keep_reporting())  # noqa: F841
-        refresher = asyncio.create_task(refresh_meta_tokens(services))  # noqa: F841 (runs for the daemon's life)
-        teller = asyncio.create_task(keep_telling_tg_reader(services))  # noqa: F841
-        freeing = asyncio.create_task(ops_flow.free(services, 3))  # noqa: F841 # a session a scenario had open when the service stopped
-        server = await serve_socket(daemon, socket_path())
-        log.info("listening on %s", socket_path())
-        async with server:
-            await server.serve_forever()
+        x, _ = await build_executor(home, client)
+        hello = x.hello()
+        await run_front(home, x, hello, on_ready=x.wire_front)
+
+
+async def _execute(home: Path) -> None:
+    """`ampi-tools execute`: only the integrations, serving the link that the front started this process with."""
+    from . import link
+    sock = link.take_link_socket()
+    reader, writer = await asyncio.open_unix_connection(sock=sock, limit=link.LIMIT)
+    async with httpx.AsyncClient() as client:
+        x, _ = await build_executor(home, client)
+        await link.serve_link(x, reader, writer)
+    sys.exit(1)  # the front went away: nothing left to serve
 
 
 async def _gmail_login(home: Path) -> None:
@@ -2189,7 +2208,7 @@ def _geocode(address: str) -> str:
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="ampi-tools", description="Todoist, Gmail and YouTube for the assistant")
-    parser.add_argument("command", choices=["serve", "gmail-login", "youtube-login", "google-login", "threads-login",
+    parser.add_argument("command", choices=["serve", "execute", "gmail-login", "youtube-login", "google-login", "threads-login",
                                             "instagram-login", "vault-set", "vault-show",
                                             "vault-clear", "check", "info-show", "info-set", "info-delete",
                                             "info-default-card", "info-search", "info-reveal", "hub", "permissions-set",
@@ -2259,7 +2278,7 @@ def main(argv: list[str] | None = None) -> None:
     if args.command == "google-login":
         asyncio.run(_google_login(home, args.write))
         return
-    runner = {"serve": _serve, "gmail-login": _gmail_login, "check": _check}[args.command]
+    runner = {"serve": _serve, "execute": _execute, "gmail-login": _gmail_login, "check": _check}[args.command]
     asyncio.run(runner(home))
 
 

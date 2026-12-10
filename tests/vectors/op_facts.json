@@ -1,0 +1,1828 @@
+{
+ "always_critical": [
+  "checkout.flow",
+  "checkout.pay",
+  "checkout.submit",
+  "device.adopt",
+  "gmail.send",
+  "gmail.send_draft",
+  "gmail.trash",
+  "igapp.comment",
+  "igapp.send",
+  "igweb.comment",
+  "igweb.delete_comment",
+  "igweb.follow",
+  "igweb.like",
+  "igweb.unfollow",
+  "igweb.unlike",
+  "info.reveal",
+  "info.save_place",
+  "instagram.delete_comment",
+  "instagram.reply",
+  "signin.connect",
+  "thapp.publish",
+  "thapp.reply",
+  "threads.delete",
+  "threads.publish",
+  "thweb.follow",
+  "thweb.like",
+  "thweb.unfollow",
+  "thweb.unlike",
+  "todoist.attach",
+  "todoist.comment",
+  "todoist.delete",
+  "wolt.order",
+  "youtube.remove",
+  "youtube.subscribe",
+  "youtube.unsubscribe"
+ ],
+ "browserless": [
+  "signin.connect",
+  "signin.connections",
+  "signin.disconnect"
+ ],
+ "checkout_private": [
+  "checkout.back",
+  "checkout.choose",
+  "checkout.click",
+  "checkout.close",
+  "checkout.fill",
+  "checkout.flow",
+  "checkout.flows",
+  "checkout.open",
+  "checkout.pay",
+  "checkout.snapshot",
+  "checkout.submit",
+  "checkout.type",
+  "info.collect",
+  "info.fields",
+  "info.reveal",
+  "info.revoke",
+  "info.save_place",
+  "payment.log"
+ ],
+ "connect_ttl": 86400,
+ "device": {
+  "app_re": "[A-Za-z][A-Za-z0-9_]{0,60}(\\.[A-Za-z0-9_]{1,60}){1,8}",
+  "modes": [
+   "off",
+   "read",
+   "ask",
+   "full"
+  ],
+  "never": [
+   "com.arlosoft.macrodroid",
+   "com.google.android.apps.bard",
+   "com.google.android.apps.googleassistant",
+   "com.google.android.googlequicksearchbox",
+   "com.ifttt.ifttt",
+   "com.joaomgcd.autoinput",
+   "com.joaomgcd.autonotification",
+   "com.llamalab.automate",
+   "com.samsung.android.bixby.agent",
+   "com.termux",
+   "moe.shizuku.privileged.api",
+   "net.dinglisch.android.tasker",
+   "net.dinglisch.android.taskerm"
+  ],
+  "settings_app": "com.android.settings",
+  "telegram_apps": [
+   "com.exteragram.messenger",
+   "com.radolyn.ayugram",
+   "ir.ilmili.telegraph",
+   "nekox.messenger",
+   "org.telegram.messenger",
+   "org.telegram.messenger.web",
+   "org.telegram.plus",
+   "org.thunderdog.challegram",
+   "tw.nekomimi.nekogram",
+   "xyz.nextalone.nagram"
+  ]
+ },
+ "device_reads": [
+  "device.apps",
+  "device.events",
+  "device.find",
+  "device.info",
+  "device.screen",
+  "device.screenshot",
+  "device.state",
+  "device.wait",
+  "device.wake"
+ ],
+ "device_writes": [
+  "device.clear",
+  "device.install",
+  "device.key",
+  "device.open",
+  "device.permission",
+  "device.press",
+  "device.remove",
+  "device.settings",
+  "device.swipe",
+  "device.tap",
+  "device.type"
+ ],
+ "ops": {
+  "calendar.add": {
+   "card_label": null,
+   "critical": false,
+   "label": "Add event",
+   "level": "medium",
+   "note": "Adds an event to your calendar; guests get an email invitation from you"
+  },
+  "calendar.agenda": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "calendar.calendars": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "calendar.cancel": {
+   "card_label": null,
+   "critical": true,
+   "label": "CANCEL event",
+   "level": "high",
+   "note": "Deletes an event (in the calendar's trash for 30 days); guests get a cancellation email"
+  },
+  "calendar.change": {
+   "card_label": null,
+   "critical": true,
+   "label": "Change event",
+   "level": "medium",
+   "note": "Changes an event; its guests are told by email"
+  },
+  "calendar.event": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "calendar.free": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "calendar.respond": {
+   "card_label": null,
+   "critical": true,
+   "label": "Answer invitation",
+   "level": "medium",
+   "note": "Answers an invitation as you; the organizer is told"
+  },
+  "calendar.search": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "checkout.back": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "high",
+   "note": "Hard or impossible to undo"
+  },
+  "checkout.choose": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "high",
+   "note": "Hard or impossible to undo"
+  },
+  "checkout.click": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "high",
+   "note": "Hard or impossible to undo"
+  },
+  "checkout.close": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "high",
+   "note": "Hard or impossible to undo"
+  },
+  "checkout.fill": {
+   "card_label": null,
+   "critical": true,
+   "label": "Fill personal info",
+   "level": "high",
+   "note": "Gives personal details to a website"
+  },
+  "checkout.flow": {
+   "card_label": null,
+   "critical": true,
+   "label": "BOOK with a fixed script",
+   "level": "high",
+   "note": "Books something on a website in your name; may not be undoable"
+  },
+  "checkout.flows": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "checkout.open": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "high",
+   "note": "Hard or impossible to undo"
+  },
+  "checkout.pay": {
+   "card_label": null,
+   "critical": true,
+   "label": "PAY",
+   "level": "high",
+   "note": "Spends money; can't be undone here"
+  },
+  "checkout.snapshot": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "high",
+   "note": "Hard or impossible to undo"
+  },
+  "checkout.submit": {
+   "card_label": null,
+   "critical": true,
+   "label": "Press a button on a website",
+   "level": "high",
+   "note": "Sends or books something on a website in your name; may not be undoable"
+  },
+  "checkout.type": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "high",
+   "note": "Hard or impossible to undo"
+  },
+  "contacts.add": {
+   "card_label": null,
+   "critical": true,
+   "label": "Add contact",
+   "level": "medium",
+   "note": "Adds a contact to your Google Contacts; can be undone there"
+  },
+  "contacts.change": {
+   "card_label": null,
+   "critical": true,
+   "label": "Change contact",
+   "level": "medium",
+   "note": "Changes a contact; the old values are gone (Google Contacts can undo changes for 30 days)"
+  },
+  "contacts.search": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "contacts.show": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "device.adopt": {
+   "card_label": null,
+   "critical": true,
+   "label": "Adopt a phone as Ampi's phone",
+   "level": "high",
+   "note": "Takes over a freshly reset phone as Ampi's phone (only a factory reset undoes it)"
+  },
+  "device.apps": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "device.clear": {
+   "card_label": null,
+   "critical": true,
+   "label": "CLEAR app data on Ampi's phone",
+   "level": "high",
+   "note": "Wipes an app's data on Ampi's phone (signed out, its state gone)"
+  },
+  "device.events": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "device.find": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "device.info": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "device.install": {
+   "card_label": null,
+   "critical": false,
+   "label": "Play Store page on Ampi's phone",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "device.key": {
+   "card_label": null,
+   "critical": false,
+   "label": "Key on Ampi's phone",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "device.open": {
+   "card_label": null,
+   "critical": false,
+   "label": "Open app on Ampi's phone",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "device.permission": {
+   "card_label": null,
+   "critical": true,
+   "label": "Permission on Ampi's phone",
+   "level": "high",
+   "note": "Changes what an app on Ampi's phone may use (camera, microphone, location…)"
+  },
+  "device.phones": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "device.press": {
+   "card_label": null,
+   "critical": false,
+   "label": "Press on Ampi's phone",
+   "level": "medium",
+   "note": "Presses an element on Ampi's phone"
+  },
+  "device.remove": {
+   "card_label": null,
+   "critical": true,
+   "label": "REMOVE app from Ampi's phone",
+   "level": "high",
+   "note": "Removes an app and its data from Ampi's phone"
+  },
+  "device.screen": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "device.screenshot": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "device.settings": {
+   "card_label": null,
+   "critical": false,
+   "label": "Setting on Ampi's phone",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "device.state": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "device.stop": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "device.swipe": {
+   "card_label": null,
+   "critical": false,
+   "label": "Swipe on Ampi's phone",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "device.tap": {
+   "card_label": null,
+   "critical": false,
+   "label": "Tap on Ampi's phone",
+   "level": "medium",
+   "note": "Touches the screen of Ampi's phone"
+  },
+  "device.type": {
+   "card_label": null,
+   "critical": false,
+   "label": "Type on Ampi's phone",
+   "level": "medium",
+   "note": "Types into a field on Ampi's phone"
+  },
+  "device.wait": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "device.wake": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "docs.append": {
+   "card_label": null,
+   "critical": true,
+   "label": "Append to doc",
+   "level": "medium",
+   "note": "Adds text to a document; whoever shares it sees it (version history can undo it)"
+  },
+  "docs.create": {
+   "card_label": "New document",
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Creates a document only you can see"
+  },
+  "docs.read": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "drive.info": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "drive.list": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "drive.read": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "drive.search": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "feeds.add": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "feeds.items": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "feeds.list": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "feeds.new": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "feeds.remove": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "firefox.back": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "firefox.captcha": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "firefox.decline": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "firefox.follow": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "firefox.open": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "firefox.read": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "firefox.search": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "gmail.archive": {
+   "card_label": "Archive email",
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Takes email out of the inbox; can be undone"
+  },
+  "gmail.delete_label": {
+   "card_label": null,
+   "critical": true,
+   "label": "Delete label",
+   "level": "high",
+   "note": "Deletes a label; can't be undone"
+  },
+  "gmail.download": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "gmail.draft": {
+   "card_label": "Save email draft",
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Saves a draft; nothing is sent"
+  },
+  "gmail.drafts": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "gmail.files": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "gmail.ids": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "gmail.label": {
+   "card_label": "Change email labels",
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes labels on your email (it may leave the inbox); can be undone"
+  },
+  "gmail.labels": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "gmail.mark_read": {
+   "card_label": "Mark email as read",
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Marks email as read; can be undone"
+  },
+  "gmail.mark_unread": {
+   "card_label": "Mark email as unread",
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Marks email as unread; can be undone"
+  },
+  "gmail.meta": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "gmail.read": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "gmail.search": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "gmail.send": {
+   "card_label": null,
+   "critical": true,
+   "label": "SEND email",
+   "level": "high",
+   "note": "Sends an email as you; can't be undone"
+  },
+  "gmail.send_draft": {
+   "card_label": null,
+   "critical": true,
+   "label": "SEND draft",
+   "level": "high",
+   "note": "Sends an email as you; can't be undone"
+  },
+  "gmail.show": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "gmail.star": {
+   "card_label": "Star email",
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Stars email; can be undone"
+  },
+  "gmail.thread": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "gmail.trash": {
+   "card_label": null,
+   "critical": true,
+   "label": "Trash emails",
+   "level": "high",
+   "note": "Moves email to the trash; Gmail deletes it after 30 days"
+  },
+  "gmail.unstar": {
+   "card_label": "Unstar email",
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Removes stars; can be undone"
+  },
+  "gmail.untrash": {
+   "card_label": "Restore email from trash",
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Restores email from the trash; can be undone"
+  },
+  "igapp.comment": {
+   "card_label": null,
+   "critical": true,
+   "label": "COMMENT on Instagram",
+   "level": "high",
+   "note": "Hard or impossible to undo"
+  },
+  "igapp.dm": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "igapp.feed": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "igapp.follow": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "high",
+   "note": "Hard or impossible to undo"
+  },
+  "igapp.inbox": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "igapp.like": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "high",
+   "note": "Hard or impossible to undo"
+  },
+  "igapp.post": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "igapp.profile": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "igapp.search": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "igapp.send": {
+   "card_label": null,
+   "critical": true,
+   "label": "SEND Instagram DM",
+   "level": "high",
+   "note": "Hard or impossible to undo"
+  },
+  "igapp.unfollow": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "high",
+   "note": "Hard or impossible to undo"
+  },
+  "igapp.unlike": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "high",
+   "note": "Hard or impossible to undo"
+  },
+  "igweb.comment": {
+   "card_label": null,
+   "critical": true,
+   "label": "COMMENT on Instagram",
+   "level": "high",
+   "note": "Acts in your name on Instagram/Threads"
+  },
+  "igweb.delete_comment": {
+   "card_label": null,
+   "critical": true,
+   "label": "DELETE Instagram comment",
+   "level": "high",
+   "note": "Acts in your name on Instagram/Threads"
+  },
+  "igweb.dm": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Acts in your name on Instagram/Threads"
+  },
+  "igweb.feed": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Acts in your name on Instagram/Threads"
+  },
+  "igweb.follow": {
+   "card_label": null,
+   "critical": true,
+   "label": "FOLLOW on Instagram",
+   "level": "high",
+   "note": "Acts in your name on Instagram/Threads"
+  },
+  "igweb.inbox": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Acts in your name on Instagram/Threads"
+  },
+  "igweb.like": {
+   "card_label": null,
+   "critical": true,
+   "label": "Like on Instagram",
+   "level": "high",
+   "note": "Acts in your name on Instagram/Threads"
+  },
+  "igweb.post": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Acts in your name on Instagram/Threads"
+  },
+  "igweb.posts": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Acts in your name on Instagram/Threads"
+  },
+  "igweb.profile": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Acts in your name on Instagram/Threads"
+  },
+  "igweb.stories": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Acts in your name on Instagram/Threads"
+  },
+  "igweb.story": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Acts in your name on Instagram/Threads"
+  },
+  "igweb.unfollow": {
+   "card_label": null,
+   "critical": true,
+   "label": "UNFOLLOW on Instagram",
+   "level": "high",
+   "note": "Acts in your name on Instagram/Threads"
+  },
+  "igweb.unlike": {
+   "card_label": null,
+   "critical": true,
+   "label": "Unlike on Instagram",
+   "level": "high",
+   "note": "Acts in your name on Instagram/Threads"
+  },
+  "info.collect": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "high",
+   "note": "Hard or impossible to undo"
+  },
+  "info.fields": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "info.reveal": {
+   "card_label": null,
+   "critical": true,
+   "label": "SHOW personal info to Ampi",
+   "level": "high",
+   "note": "Shows personal info to the AI"
+  },
+  "info.revoke": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "info.save_place": {
+   "card_label": null,
+   "critical": true,
+   "label": "SAVE a place in personal info",
+   "level": "high",
+   "note": "Changes your personal info"
+  },
+  "instagram.comments": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Acts in your name on Instagram/Threads"
+  },
+  "instagram.delete_comment": {
+   "card_label": null,
+   "critical": true,
+   "label": "DELETE comment",
+   "level": "high",
+   "note": "Acts in your name on Instagram/Threads"
+  },
+  "instagram.hide": {
+   "card_label": null,
+   "critical": true,
+   "label": "Hide comment",
+   "level": "medium",
+   "note": "Acts in your name on Instagram/Threads"
+  },
+  "instagram.ids": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Acts in your name on Instagram/Threads"
+  },
+  "instagram.insights": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Acts in your name on Instagram/Threads"
+  },
+  "instagram.media": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Acts in your name on Instagram/Threads"
+  },
+  "instagram.post": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Acts in your name on Instagram/Threads"
+  },
+  "instagram.profile": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Acts in your name on Instagram/Threads"
+  },
+  "instagram.reply": {
+   "card_label": null,
+   "critical": true,
+   "label": "REPLY on Instagram",
+   "level": "high",
+   "note": "Acts in your name on Instagram/Threads"
+  },
+  "instagram.show": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Acts in your name on Instagram/Threads"
+  },
+  "instagram.unhide": {
+   "card_label": null,
+   "critical": true,
+   "label": "Unhide comment",
+   "level": "medium",
+   "note": "Acts in your name on Instagram/Threads"
+  },
+  "maps.link": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "maps.place": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "maps.route": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "maps.search": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "maps.status": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "maps.weather": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "payment.log": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "phone.alarm": {
+   "card_label": null,
+   "critical": false,
+   "label": "Set phone alarm",
+   "level": "medium",
+   "note": "Sets an alarm on your phone; can be undone there"
+  },
+  "phone.alarms": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "phone.cancel": {
+   "card_label": null,
+   "critical": false,
+   "label": "Cancel phone alarm",
+   "level": "medium",
+   "note": "Cancels an alarm on your phone: it won't ring"
+  },
+  "phone.notify": {
+   "card_label": null,
+   "critical": false,
+   "label": "Phone notification",
+   "level": "medium",
+   "note": "Shows a notification on your phone"
+  },
+  "phone.status": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "phone.timer": {
+   "card_label": null,
+   "critical": false,
+   "label": "Set phone timer",
+   "level": "medium",
+   "note": "Sets a timer on your phone; can be undone there"
+  },
+  "sheets.append": {
+   "card_label": null,
+   "critical": true,
+   "label": "Add rows",
+   "level": "medium",
+   "note": "Adds rows to a spreadsheet; whoever shares it sees them"
+  },
+  "sheets.create": {
+   "card_label": "New spreadsheet",
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Creates a spreadsheet only you can see"
+  },
+  "sheets.read": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "sheets.update": {
+   "card_label": null,
+   "critical": true,
+   "label": "OVERWRITE cells",
+   "level": "medium",
+   "note": "Overwrites cells; the old values stay in the sheet's version history"
+  },
+  "signin.app": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "signin.app_code": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "signin.code": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "signin.connect": {
+   "card_label": null,
+   "critical": true,
+   "label": "CONNECT ACCOUNT",
+   "level": "high",
+   "note": "Ampi's commands can use that account until you disconnect it"
+  },
+  "signin.connections": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "signin.disconnect": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "signin.fill": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "signin.session": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "signin.test": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "telegram.delete": {
+   "card_label": null,
+   "critical": true,
+   "label": "DELETE your Telegram messages",
+   "level": "high",
+   "note": "Deletes messages; can't be undone"
+  },
+  "telegram.edit": {
+   "card_label": null,
+   "critical": true,
+   "label": "EDIT your Telegram message",
+   "level": "medium",
+   "note": "Changes a message you sent"
+  },
+  "telegram.log": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "telegram.mark_read": {
+   "card_label": null,
+   "critical": false,
+   "label": "Mark Telegram chat as read",
+   "level": "medium",
+   "note": "Marks a channel or big group as read; nothing is sent"
+  },
+  "telegram.permissions": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "telegram.revoke": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "telegram.send": {
+   "card_label": null,
+   "critical": true,
+   "label": "SEND Telegram message as you",
+   "level": "medium",
+   "note": "Sends a message as you"
+  },
+  "thapp.feed": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "thapp.follow": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "high",
+   "note": "Hard or impossible to undo"
+  },
+  "thapp.like": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "high",
+   "note": "Hard or impossible to undo"
+  },
+  "thapp.post": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "thapp.profile": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "thapp.publish": {
+   "card_label": null,
+   "critical": true,
+   "label": "POST on Threads",
+   "level": "high",
+   "note": "Hard or impossible to undo"
+  },
+  "thapp.reply": {
+   "card_label": null,
+   "critical": true,
+   "label": "REPLY on Threads",
+   "level": "high",
+   "note": "Hard or impossible to undo"
+  },
+  "thapp.search": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "thapp.unfollow": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "high",
+   "note": "Hard or impossible to undo"
+  },
+  "thapp.unlike": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "high",
+   "note": "Hard or impossible to undo"
+  },
+  "threads.delete": {
+   "card_label": null,
+   "critical": true,
+   "label": "DELETE Threads post",
+   "level": "high",
+   "note": "Acts in your name on Instagram/Threads"
+  },
+  "threads.hide": {
+   "card_label": null,
+   "critical": true,
+   "label": "Hide reply",
+   "level": "medium",
+   "note": "Acts in your name on Instagram/Threads"
+  },
+  "threads.ids": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Acts in your name on Instagram/Threads"
+  },
+  "threads.insights": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Acts in your name on Instagram/Threads"
+  },
+  "threads.post": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Acts in your name on Instagram/Threads"
+  },
+  "threads.posts": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Acts in your name on Instagram/Threads"
+  },
+  "threads.profile": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Acts in your name on Instagram/Threads"
+  },
+  "threads.publish": {
+   "card_label": null,
+   "critical": true,
+   "label": "PUBLISH on Threads",
+   "level": "high",
+   "note": "Acts in your name on Instagram/Threads"
+  },
+  "threads.replies": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Acts in your name on Instagram/Threads"
+  },
+  "threads.show": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Acts in your name on Instagram/Threads"
+  },
+  "threads.unhide": {
+   "card_label": null,
+   "critical": true,
+   "label": "Unhide reply",
+   "level": "medium",
+   "note": "Acts in your name on Instagram/Threads"
+  },
+  "thweb.feed": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Acts in your name on Instagram/Threads"
+  },
+  "thweb.follow": {
+   "card_label": null,
+   "critical": true,
+   "label": "FOLLOW on Threads",
+   "level": "high",
+   "note": "Acts in your name on Instagram/Threads"
+  },
+  "thweb.like": {
+   "card_label": null,
+   "critical": true,
+   "label": "Like on Threads",
+   "level": "high",
+   "note": "Acts in your name on Instagram/Threads"
+  },
+  "thweb.post": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Acts in your name on Instagram/Threads"
+  },
+  "thweb.posts": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Acts in your name on Instagram/Threads"
+  },
+  "thweb.profile": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Acts in your name on Instagram/Threads"
+  },
+  "thweb.unfollow": {
+   "card_label": null,
+   "critical": true,
+   "label": "UNFOLLOW on Threads",
+   "level": "high",
+   "note": "Acts in your name on Instagram/Threads"
+  },
+  "thweb.unlike": {
+   "card_label": null,
+   "critical": true,
+   "label": "Unlike on Threads",
+   "level": "high",
+   "note": "Acts in your name on Instagram/Threads"
+  },
+  "todoist.add": {
+   "card_label": null,
+   "critical": false,
+   "label": "Add task",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "todoist.add_label": {
+   "card_label": "Add label",
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "todoist.add_project": {
+   "card_label": "Add project",
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "todoist.add_section": {
+   "card_label": null,
+   "critical": false,
+   "label": "Add section",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "todoist.attach": {
+   "card_label": null,
+   "critical": true,
+   "label": "ATTACH FILE",
+   "level": "medium",
+   "note": "Uploads a file to Todoist; whoever sees the task sees it"
+  },
+  "todoist.comment": {
+   "card_label": null,
+   "critical": true,
+   "label": "Comment",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "todoist.complete": {
+   "card_label": null,
+   "critical": true,
+   "label": "Complete task",
+   "level": "medium",
+   "note": "Completes tasks; can be undone"
+  },
+  "todoist.completed": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "todoist.delete": {
+   "card_label": null,
+   "critical": true,
+   "label": "DELETE task",
+   "level": "high",
+   "note": "Deletes tasks; can't be undone"
+  },
+  "todoist.ids": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "todoist.labels": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "todoist.move": {
+   "card_label": null,
+   "critical": true,
+   "label": "Move task",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "todoist.projects": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "todoist.reopen": {
+   "card_label": null,
+   "critical": true,
+   "label": "Reopen task",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "todoist.show": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "todoist.task": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "todoist.tasks": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "todoist.update": {
+   "card_label": null,
+   "critical": true,
+   "label": "Change task",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "wolt.add": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "wolt.cart": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "wolt.carts": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "wolt.checkout": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "wolt.item": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "wolt.menu": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "wolt.order": {
+   "card_label": null,
+   "critical": true,
+   "label": "PLACE WOLT ORDER",
+   "level": "high",
+   "note": "Places a Wolt order on Ampi's phone: that payment is charged"
+  },
+  "wolt.orders": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "wolt.remove": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "wolt.venue": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "wolt.venues": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "youtube.add": {
+   "card_label": null,
+   "critical": false,
+   "label": "Add to playlist",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "youtube.channel": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "youtube.comments": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "youtube.feed": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "youtube.ids": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "youtube.liked": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "youtube.new_playlist": {
+   "card_label": "New playlist",
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "youtube.playlist": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "youtube.playlists": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "youtube.remove": {
+   "card_label": null,
+   "critical": true,
+   "label": "REMOVE from playlist",
+   "level": "high",
+   "note": "Hard or impossible to undo"
+  },
+  "youtube.search": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "youtube.show": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "youtube.subscribe": {
+   "card_label": null,
+   "critical": true,
+   "label": "SUBSCRIBE",
+   "level": "high",
+   "note": "Hard or impossible to undo"
+  },
+  "youtube.subscriptions": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "youtube.unsubscribe": {
+   "card_label": null,
+   "critical": true,
+   "label": "UNSUBSCRIBE",
+   "level": "high",
+   "note": "Hard or impossible to undo"
+  },
+  "youtube.uploads": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  },
+  "youtube.video": {
+   "card_label": null,
+   "critical": false,
+   "label": "",
+   "level": "medium",
+   "note": "Changes something of yours"
+  }
+ },
+ "phone_ttl": 600,
+ "phone_writes": [
+  "phone.alarm",
+  "phone.cancel",
+  "phone.notify",
+  "phone.timer"
+ ],
+ "reaches_others": [
+  "calendar.add",
+  "calendar.cancel",
+  "calendar.change",
+  "calendar.respond"
+ ],
+ "telegram_writes": [
+  "telegram.send",
+  "telegram.edit",
+  "telegram.delete"
+ ],
+ "watcher_only": [
+  "gmail.meta",
+  "instagram.ids",
+  "instagram.show",
+  "threads.ids",
+  "threads.show",
+  "youtube.ids",
+  "youtube.show"
+ ]
+}

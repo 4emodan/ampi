@@ -435,7 +435,7 @@ def test_different_buttons_with_the_same_words(env):
 def test_groups_do_not_see_bookings(env):
     d, _, _, _ = env
     res = ask(d)
-    assert "#%d" % res["approval"] not in d.list_text("group:x") and "#%d" % res["approval"] in d.list_text("private")
+    assert "#%d" % res["approval"] not in run(d.list_text("group:x")) and "#%d" % res["approval"] in run(d.list_text("private"))
 
 
 @pytest.mark.parametrize("text,found", [("FREE SHIPPING OVER €80\nLog In", {"€80"}), ("Total: 0,00€ Tax €0.00", set()), ("EUR 25", {"EUR25"}), ("25 CHF", {"25CHF"}), ("at 6:30 pm", set())])

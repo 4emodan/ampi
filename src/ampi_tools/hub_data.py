@@ -6,10 +6,8 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from . import ops_flow, permissions as perms, watch_spec as ws
-from .cards import LABELS
-from .ops import ALWAYS_CRITICAL, OPS, clean_block
-from .ops_checkout import PRIVATE_ONLY
+from . import permissions as perms, watch_spec as ws
+from .ops import clean_block
 from .ops_social_session import is_social_request
 from .todoist import ToolError
 
@@ -24,7 +22,7 @@ ADAPTER_NAMES = {"todoist": "Todoist", "gmail": "Gmail", "youtube": "YouTube", "
 
 
 def critical_ops(d: Any) -> set[str]:
-    return {n for n in OPS if d.policy.critical(n)}
+    return {n for n in d.facts.ops if d._policy_critical(n)}
 
 
 def rule(d: Any, scope: str, op: str) -> str:
@@ -42,8 +40,8 @@ def rule(d: Any, scope: str, op: str) -> str:
             return "asks, unless allowed; with \"report\": 25 a request, 50 a day, new unimportant mail, never about security"
         return "asks, unless allowed for this watcher"
     kind = op.split(".", 1)[0]
-    if op in PRIVATE_ONLY or kind == "signin":
-        return "your private chat only; " + ("asks" if d.policy.critical(op) else "doesn't ask by itself")
+    if op in d.facts.checkout_private or kind == "signin":
+        return "your private chat only; " + ("asks" if d._policy_critical(op) else "doesn't ask by itself")
     if op == "telegram.mark_read":
         return "channels and groups of 100+ only; doesn't ask in your chat (nothing is sent)"
     if kind == "telegram" and ws.is_write(op):
@@ -59,10 +57,10 @@ def rule(d: Any, scope: str, op: str) -> str:
     if op == "todoist.attach":
         return "your private chat only; always asks"
     if op == "todoist.add":
-        return "your private chat freely; elsewhere asks when others would see it" if not d.policy.critical(op) else "asks"
+        return "your private chat freely; elsewhere asks when others would see it" if not d._policy_critical(op) else "asks"
     if op == "gmail.download":
         return "your private chat only"
-    if kind == "wolt" and op not in ALWAYS_CRITICAL and (ws.is_write(op) or op == "wolt.checkout"):
+    if kind == "wolt" and op not in d.facts.always_critical and (ws.is_write(op) or op == "wolt.checkout"):
         return "your private chat only; doesn't ask"
     if op in ("feeds.add", "feeds.remove"):
         return "your private chat only; doesn't ask (only feeds on your list are ever read)"
@@ -70,9 +68,9 @@ def rule(d: Any, scope: str, op: str) -> str:
         return "your private chat only"
     if kind == "phone":
         return "your chat freely; groups ask"
-    if op in ALWAYS_CRITICAL:
+    if op in d.facts.always_critical:
         return "always asks"
-    if d.policy.critical(op):
+    if d._policy_critical(op):
         return "asks"
     if ws.is_write(op):
         return "does it" if kind == "gmail" else "does it; asks when others would see it"
@@ -155,7 +153,7 @@ def check_changes(d: Any, scope: str, changes: Any) -> None:
     for op, pair in changes.items():
         if not (isinstance(pair, list) and len(pair) == 2 and all(m in perms.RANK for m in pair) and pair[0] != pair[1]):
             raise ToolError("bad change")
-        if pair[1] != "default" and pair[1] not in perms.allowed_modes(scope, op, OPS, critical_ops(d)):
+        if pair[1] != "default" and pair[1] not in perms.allowed_modes(scope, op, d.facts.ops, critical_ops(d)):
             raise ToolError(f"{op} can't be set to {pair[1]}")
 
 
@@ -194,15 +192,16 @@ def pending_extra(d: Any, key: str) -> dict[str, Any]:
     return out
 
 
-def ops_rows(d: Any, scope: str) -> list[dict]:
+def ops_rows(d: Any, scope: str, flow_list: list[dict]) -> list[dict]:
     now, crit, rows = d.permissions.all(scope), critical_ops(d), []
+    OPS = d.facts.ops
     watcher = perms.kind(scope) == "watcher"
-    extra = [] if watcher else [f"flow:{f['name']}" for f in flows(d) if f["ok"]]
+    extra = [] if watcher else [f"flow:{f['name']}" for f in flow_list if f["ok"]]
     for adapter in (*perms.ADAPTERS, *(k for k in perms.OUTSIDE_TOOLS if scope != "chat" and perms.allowed_modes(scope, f"{k}.*", OPS, crit))):
         mine = sorted(o for o in OPS if o.split(".", 1)[0] == adapter) + (extra if adapter == "checkout" else [])
         items = [{"op": o, "mode": now.get(o, "default"), "modes": perms.allowed_modes(scope, o, OPS, crit),
                   "write": ws.is_write(o) or o in crit or o in perms.CHANGES,
-                  "now": d.permissions.mode(scope, o, {"flow": o[5:]} if o.startswith("flow:") else {}) if o in OPS else None, "label": (LABELS.get(o) or OPS[o].label if o in OPS else "Booking script"),
+                  "now": d.permissions.mode(scope, o, {"flow": o[5:]} if o.startswith("flow:") else {}) if o in OPS else None, "label": (d.facts.label(o) if o in OPS else "Booking script"),
                   "rule": rule(d, scope, o) if o in OPS else "asks once, then runs"} for o in mine]
         rows.append({"adapter": adapter, "name": ADAPTER_NAMES[adapter], "mode": now.get(f"{adapter}.*", "default"),
                      "modes": perms.allowed_modes(scope, f"{adapter}.*", OPS, crit),
@@ -211,8 +210,10 @@ def ops_rows(d: Any, scope: str) -> list[dict]:
     return rows
 
 
-def flows(d: Any) -> list[dict]:
-    fl, out = d.services.flows, []
+def flows_of(services: Any) -> list[dict]:
+    """The booking scripts (the executor's: the folder is on its side)."""
+    from . import ops_flow
+    fl, out = services.flows, []
     if fl is None or not fl.folder.is_dir():
         return out
     for p in sorted(fl.folder.glob("*.json")):
@@ -224,41 +225,21 @@ def flows(d: Any) -> list[dict]:
     return out
 
 
-def overview(d: Any) -> dict:
-    s, p, side = d.services, d.policy, d.services.checkout_side
-    tg = s.telegram_side
-    on = lambda v: "on" if v else "off"  # noqa: E731
+def overview(d: Any, accounts: list[dict], tg_rows: list[dict], flow_list: list[dict]) -> dict:
+    p = d.policy
 
     def row(what: str, now: Any, where: str) -> dict:
         return {"what": what, "now": str(now), "where": where}
 
-    accounts = [
-        row("Todoist", on(s.todoist_client), "server: /home/ampitools/env"),
-        row("Gmail", on(s.gmail_client and s.gmail_client.auth.configured()), "server: ampi-tools gmail-login"),
-        row("YouTube", s.youtube_client.status() if s.youtube_client else "off", "server: ampi-tools youtube-login"),
-        row("Google Calendar, Contacts, Drive, Sheets, Docs",
-            s.google_client.status() if getattr(s, "google_client", None) else "off",
-            "server: ampi-tools google-login [--write]"),
-        row("Instagram session", on(s.igweb_client and s.igweb_client.configured()), "server: ampi-tools instagram-session"),
-        row("Threads session", on(s.thweb_client and s.thweb_client.configured()), "server: ampi-tools threads-session"),
-        row("Phone and saved logins", "see the app", "the companion app; server: ampi-phone"),
-    ]
     rules = [
         row("Actions allowed without asking in chat", ", ".join(sorted(p.auto_approve)) or "none", "server: config.toml auto_approve"),
         row("Harmless actions that ask anyway", ", ".join(sorted(p.require_approval)) or "none", "server: config.toml require_approval"),
         row("Your chats and groups: changed here", len(d.permissions.all("chat")), "Abilities"),
     ]
-    if tg is not None:
-        rules += [row("Telegram chats Ampi may write to", len(tg.rules.allow), "server: config.toml [telegram]"),
-                  row("Telegram permissions for 30 days", len(tg.store.grants()), "ask Ampi: telegram permissions"),
-                  row("Telegram chats never", len(tg.rules.never), "server: config.toml [telegram]")]
-    if side is not None:
-        rules += [row("Sites that may be filled without asking", len(side.vault.grants()), "Telegram: /info"),
-                  row("Payment limits", f"{side.rules.max_amount} {side.rules.currency} per purchase, {side.rules.max_per_day} a day",
-                      "server: config.toml [payment]")]
+    rules += tg_rows  # (the Telegram and personal-info rows: the integrations' own settings)
     auto = [row(f"Watcher {w['name']}", f"{w['status']}, {w['risk']} risk, {w['actions_today']} actions today", "Watchers")
             for w in (d.keeper.list_all() if d.keeper else [])]
-    auto += [row(f"Booking script {f['name']}", f["title"], "server: /home/ampitools/flows") for f in flows(d)]
+    auto += [row(f"Booking script {f['name']}", f["title"], "server: /home/ampitools/flows") for f in flow_list]
     chat = [row("Tone and character", "", "Telegram: /persona"), row("Answer only when tagged", "", "Telegram: /protect"),
             row("Model", "", "Telegram: /model"), row("Places", "", "Address book"),
             row("Personal info and cards", "", "server: ampi-tools info-set; Telegram: /info"),
@@ -298,34 +279,28 @@ def topics(d: Any) -> list[dict]:
              "waiting": waiting(d, t["scope"])} for t in p.topics()]
 
 
-def pending(d: Any) -> list[dict]:
+async def pending(d: Any) -> list[dict]:
     d.approvals.expire()
-    return [{"id": r["id"], "at": r["created"], "expires": r.get("expires"), "kind": r.get("kind") or "chat",
-             "summary": d._mask_obj((r["summary"] or "")[:400], "all")}
-            for r in d.approvals.recent(200) if r["status"] == "pending" and "info." not in (r.get("ops") or "")
+    rows = [r for r in d.approvals.recent(200) if r["status"] == "pending" and "info." not in (r.get("ops") or "")
             and not is_social_request(r)]
+    summaries = await d._mask_all([(r["summary"] or "")[:400] for r in rows])  # (cut first, then masked)
+    return [{"id": r["id"], "at": r["created"], "expires": r.get("expires"), "kind": r.get("kind") or "chat",
+             "summary": m} for r, m in zip(rows, summaries)]
 
 
-def home(d: Any) -> dict:
+async def home(d: Any) -> dict:
     ws_ = watchers(d)
     k = d.keeper
     today = k.today() if k else {}
-    return {"ok": True, "pending": pending(d), "stopped": bool(d.permissions.remembered("stopped")), "changes": d.permissions.get("chat", "changes.*"),
+    return {"ok": True, "pending": await pending(d), "stopped": bool(d.permissions.remembered("stopped")), "changes": d.permissions.get("chat", "changes.*"),
             "watchers": [{x: w[x] for x in ("scope", "name", "status", "actions_today", "last")} for w in ws_],
-            "today": today, "recent": activity_rows(d, 6),
+            "today": today, "recent": await activity_rows(d, 6),
             "limits": {"chat": len(d.permissions.all("chat")), "topics": sum(1 for t in topics(d) if t["set"] or t["role"])}}
 
 
-def given(d: Any) -> dict:
+async def given(d: Any) -> dict:
     """Standing permissions, each with what removes it."""
-    out = []
-    tg, side = d.services.telegram_side, d.services.checkout_side
-    for g in tg.store.grants() if tg is not None else []:
-        out.append({"kind": "telegram", "key": [g["peer_id"], g["action"]], "what": f"{g['action']} in {g['title']} as you",
-                    "until": g["expires"]})
-    for g in side.vault.grants() if side is not None else []:
-        out.append({"kind": "site", "key": [g["origin"], g["fields"]], "what": f"fill {g['fields']} on {g['origin']}",
-                    "until": g["expires"]})
+    out = list((await d.x.given())["given"])  # (Telegram's, then the sites')
     for w in d.keeper.list_all() if d.keeper else []:
         for g in d.keeper.grants(w["profile"], w["name"], w["hash"] or ""):
             to = " / ".join(str(v) for v in g["route"].values() if v not in (None, ""))
@@ -334,15 +309,13 @@ def given(d: Any) -> dict:
     return {"ok": True, "given": out}
 
 
-def revoke(d: Any, kind: Any, key: Any) -> dict:
+async def revoke(d: Any, kind: Any, key: Any) -> dict:
     ok = isinstance(key, list) and all(isinstance(x, (str, int)) and not isinstance(x, bool) for x in key)
     n = 0
-    if kind == "telegram" and ok and len(key) == 2 and isinstance(key[0], int) and d.services.telegram_side is not None:
-        n = d.services.telegram_side.store.revoke(key[0], str(key[1]))
-    elif kind == "site" and ok and len(key) == 2 and d.services.checkout_side is not None:
-        db = d.services.checkout_side.vault.db
-        n = db.execute("DELETE FROM grants WHERE origin=? AND fields=?", (str(key[0]), str(key[1]))).rowcount
-        db.commit()
+    if kind == "telegram" and ok and len(key) == 2 and isinstance(key[0], int) and d.hello["telegram"]:
+        n = (await d.x.revoke("telegram", key))["changed"]
+    elif kind == "site" and ok and len(key) == 2 and d.hello["vault"]:
+        n = (await d.x.revoke("site", key))["changed"]
     elif kind == "watcher" and ok and len(key) == 1 and isinstance(key[0], int) and d.keeper is not None:
         n = d.keeper.remove_grant(key[0])
     else:
@@ -413,15 +386,15 @@ def resume(d: Any, scopes: Any, everything: bool) -> dict:
     return {"ok": True, "changed": 0, "approval": d.ask_settings("chat", changes, extra)}
 
 
-def activity_rows(d: Any, limit: int, before: Any = None, name: Any = None, op: Any = None, status: Any = None) -> list[dict]:
+async def activity_rows(d: Any, limit: int, before: Any = None, name: Any = None, op: Any = None, status: Any = None) -> list[dict]:
     rows = d.keeper.activity(limit, before if isinstance(before, int) else None, *(x if isinstance(x, str) and x else None
                                                                                   for x in (name, op, status))) if d.keeper else []
+    shown = await d._mask_all([{"args_summary": (a["args_summary"] or "")[:600], "result": (a["result"] or "")[:200],
+                                "detail": [f"{i['subject']} · {i['who']}" for i in (_json(a["detail"]) or {}).get("items", [])]}
+                               for a in rows])
     return [{**{k: a[k] for k in ("id", "name", "op", "status", "at", "items", "approval_id")},
-             "label": LABELS.get(a["op"]) or a["op"],
-             "args_summary": d._mask_obj((a["args_summary"] or "")[:600], "all"),
-             "result": d._mask_obj((a["result"] or "")[:200], "all"),
-             "detail": d._mask_obj([f"{i['subject']} · {i['who']}" for i in (_json(a["detail"]) or {}).get("items", [])], "all")}
-            for a in rows]
+             "label": d.facts.ops[a["op"]]["card_label"] if a["op"] in d.facts.ops and d.facts.ops[a["op"]]["card_label"] else a["op"],
+             **m} for a, m in zip(rows, shown)]
 
 
 def _json(raw: Any) -> dict | None:
@@ -432,21 +405,46 @@ def _json(raw: Any) -> dict | None:
     return v if isinstance(v, dict) else None
 
 
-def phone(d: Any) -> dict:
+def base_value(d: Any, app: str) -> str:
+    """config.toml's own value for an app ("*": the default); "" when it has none."""
+    base = d.hello["device"]
+    return base["default"] if app == "*" else base["apps"].get(app, "")
+
+
+def hub_modes(d: Any) -> dict[str, str]:
+    """The hub's modes that still count: one set there is dropped once root changes config.toml's value for that app
+    (root's file has the last word)."""
+    modes = d.facts.device["modes"]
+    return {app: mode for app, (mode, base) in d.permissions.device_modes().items()
+            if mode in modes and base == base_value(d, app)}
+
+
+def phone_now(d: Any, app: str) -> str:
+    """An app's mode now: the front's own, from config.toml's values (in the first message) and its own rows."""
+    base, hub = d.hello["device"], hub_modes(d)
+    if app == "*":
+        return hub.get("*", base["default"])
+    apps = {**base["apps"], **{k: v for k, v in hub.items() if k != "*"}}
+    return apps.get(app, hub.get("*", base["default"]))
+
+
+async def phone(d: Any) -> dict:
     """Ampi's phone: each app's mode (config.toml's, or set here), and what can only be changed on the box."""
-    from . import ops_device as dev
-    side = d.services.device_side
-    if side is None:
+    base = d.hello["device"]
+    if base is None:
         return {"ok": True, "configured": False}
-    hub = dev.hub_modes(side, d.permissions.device_modes())
-    known = {a["app"]: a for a in side.known_apps}
-    names = sorted(set(side.base.apps) | (set(hub) - {"*"}) | set(known), key=lambda a: (known.get(a, {}).get("label") or a).casefold())
+    dev = d.facts.device
+    hub = hub_modes(d)
+    known = {a["app"]: a for a in (await d.x.phone_known())["known"]}
+    names = sorted(set(base["apps"]) | (set(hub) - {"*"}) | set(known), key=lambda a: (known.get(a, {}).get("label") or a).casefold())
+    explicit = {**base["apps"], **{k: v for k, v in hub.items() if k != "*"}}
+    is_tg = lambda app: app in dev["telegram_apps"] or "telegram" in app.lower()  # noqa: E731
     apps = [{"app": a, "label": known.get(a, {}).get("label", ""), "system": known.get(a, {}).get("system", False),
-             "mode": side.rules.mode(a), "explicit": a in side.rules.apps, "from": "hub" if a in hub else "box" if a in side.base.apps else "",
-             "never": a in dev.NEVER, "note": "always asks (Settings is never full)" if a == dev.SETTINGS_APP else
-             "Ampi's own chat there is never touched" if dev.is_telegram(a) else ""} for a in names]
-    return {"ok": True, "configured": True, "default": side.rules.default, "apps": apps, "waiting": phone_waiting(d),
-            "confirm_on_phone": side.rules.confirm_on_phone, "guard": list(side.rules.guard), "known": bool(known)}
+             "mode": phone_now(d, a), "explicit": a in explicit, "from": "hub" if a in hub else "box" if a in base["apps"] else "",
+             "never": a in dev["never"], "note": "always asks (Settings is never full)" if a == dev["settings_app"] else
+             "Ampi's own chat there is never touched" if is_tg(a) else ""} for a in names]
+    return {"ok": True, "configured": True, "default": phone_now(d, "*"), "apps": apps, "waiting": phone_waiting(d),
+            "confirm_on_phone": base["confirm_on_phone"], "guard": list(base["guard"]), "known": bool(known)}
 
 
 def phone_waiting(d: Any) -> dict[str, str]:
@@ -458,57 +456,51 @@ def phone_waiting(d: Any) -> dict[str, str]:
 
 
 def check_phone_changes(d: Any, changes: Any) -> None:
-    from . import ops_device as dev
-    side = d.services.device_side
-    if side is None:
+    import re
+    if d.hello["device"] is None:
         raise ToolError("Ampi's phone isn't set up ([device] in config.toml)")
+    dev = d.facts.device
     if not isinstance(changes, dict) or not 1 <= len(changes) <= 60:
         raise ToolError("no changes")
     for app, pair in changes.items():
-        if not (app == "*" or dev.APP_RE.fullmatch(str(app))) or not (isinstance(pair, list) and len(pair) == 2
-                                                                      and all(m in dev.MODES for m in pair) and pair[0] != pair[1]):
+        if not (app == "*" or re.fullmatch(dev["app_re"], str(app))) or not (isinstance(pair, list) and len(pair) == 2
+                                                                           and all(m in dev["modes"] for m in pair) and pair[0] != pair[1]):
             raise ToolError("bad change")
-        if app in dev.NEVER and pair[1] != "off":
+        if app in dev["never"] and pair[1] != "off":
             raise ToolError(f"{app} acts on its own later: it stays off for Ampi")
 
 
-def phone_now(d: Any, app: str) -> str:
-    side = d.services.device_side
-    return side.rules.default if app == "*" else side.rules.mode(app)
-
-
-def phone_set(d: Any, changes: Any) -> dict:
-    from . import ops_device as dev
+async def phone_set(d: Any, changes: Any) -> dict:
     check_phone_changes(d, changes)
     for app, (old, _) in changes.items():
         if phone_now(d, app) != old:
             raise ToolError("something was changed meanwhile; reload the page")
-    stricter = {a: c for a, c in changes.items() if dev.RANK[c[1]] < dev.RANK[c[0]]}
+    rank = {m: i for i, m in enumerate(d.facts.device["modes"])}
+    stricter = {a: c for a, c in changes.items() if rank[c[1]] < rank[c[0]]}
     looser = {a: c for a, c in changes.items() if a not in stricter}
-    side = d.services.device_side
     if stricter:  # first: a request still waiting for one of these apps is left out of the new one
-        d.permissions.set_device_modes(stricter, "hub", {a: dev.base_value(side, a) for a in stricter})
-        dev.apply_modes(side, d.permissions.device_modes())
+        d.permissions.set_device_modes(stricter, "hub", {a: base_value(d, a) for a in stricter})
+        await d.x.device_modes(d._device_rows())  # (the hub is answered once the executor has the new modes)
     approval = d.ask_device(looser) if looser else None
     return {"ok": True, "changed": len(stricter), "approval": approval}
 
 
-def answer(d: Any, cmd: str, req: dict) -> dict:
+async def answer(d: Any, cmd: str, req: dict) -> dict:
     scope = req.get("scope", "chat")
     if cmd == "hub.overview":
-        return overview(d)
+        return overview(d, (await d.x.hub_accounts())["rows"], (await d.x.hub_rules())["rows"], (await d.x.flows())["flows"])
     if cmd == "hub.home":
-        return home(d)
+        return await home(d)
     if cmd == "hub.topics":
         return {"ok": True, "topics": topics(d)}
     if cmd == "hub.given":
-        return given(d)
+        return await given(d)
     if cmd == "hub.phone":
-        return phone(d)
+        return await phone(d)
     if cmd == "hub.phoneset":
-        return phone_set(d, req.get("changes"))
+        return await phone_set(d, req.get("changes"))
     if cmd == "hub.revoke":
-        return revoke(d, req.get("kind"), req.get("key"))
+        return await revoke(d, req.get("kind"), req.get("key"))
     if cmd == "hub.pause":
         return {"ok": True, "changed": pause(d, req.get("scopes"))}
     if cmd == "hub.resume":
@@ -552,12 +544,14 @@ def answer(d: Any, cmd: str, req: dict) -> dict:
     if cmd == "hub.abilities":
         if not isinstance(scope, str) or not perms.SCOPE_RE.fullmatch(scope):
             raise ToolError("bad scope")
-        return {"ok": True, "scope": scope, "changes": d.permissions.get(scope, "changes.*"), "adapters": ops_rows(d, scope), "waiting": waiting(d, scope)}
+        return {"ok": True, "scope": scope, "changes": d.permissions.get(scope, "changes.*"),
+                "adapters": ops_rows(d, scope, (await d.x.flows())["flows"]), "waiting": waiting(d, scope)}
     if cmd == "hub.activity":
-        asked = [{"id": r["id"], "at": r["created"], "status": r["status"], "kind": r.get("kind") or "chat",
-                  "summary": d._mask_obj((r["summary"] or "")[:600], "all")}
-                 for r in d.approvals.recent(60) if r.get("kind") != "watch.action"
+        shown = [r for r in d.approvals.recent(60) if r.get("kind") != "watch.action"
                  and "info." not in (r.get("ops") or "") and not is_social_request(r)]
-        acts = activity_rows(d, 60, req.get("before"), req.get("name"), req.get("op"), req.get("status"))
-        return {"ok": True, "watchers": acts, "chat": asked, "changes": d.permissions.log(50), "pending": pending(d)}
+        summaries = await d._mask_all([(r["summary"] or "")[:600] for r in shown])
+        asked = [{"id": r["id"], "at": r["created"], "status": r["status"], "kind": r.get("kind") or "chat", "summary": m}
+                 for r, m in zip(shown, summaries)]
+        acts = await activity_rows(d, 60, req.get("before"), req.get("name"), req.get("op"), req.get("status"))
+        return {"ok": True, "watchers": acts, "chat": asked, "changes": d.permissions.log(50), "pending": await pending(d)}
     raise ToolError("unknown command")

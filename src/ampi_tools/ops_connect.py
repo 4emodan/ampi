@@ -10,6 +10,7 @@ outcome goes to the owner.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import re
 import time
@@ -238,13 +239,23 @@ class Connector:
             except ToolError:
                 pass  # (it closes by itself when the time is over)
 
+    async def _allowed(self, approval: int) -> None:
+        """The front's answer: raises when the owner switched it off meanwhile (an await, or a plain function)."""
+        done = self.allowed(approval)
+        if inspect.isawaitable(done):
+            await done
+
+    async def _asked(self, approval: int) -> float:
+        when = self.asked(approval)
+        return await when if inspect.isawaitable(when) else when
+
     async def _connect(self, s: Services, su: Setup, approval: int) -> str:
         start = self.clock()
-        since = min(start, max(self.asked(approval), start - WAIT))
+        since = min(start, max(await self._asked(approval), start - WAIT))
         seen: set[str] = set()
         odd, trouble, owner = "", "", ""
         while self.clock() < start + WAIT:
-            self.allowed(approval)
+            await self._allowed(approval)
             msgs = []
             try:
                 owner = owner or await s.gmail.address()
@@ -268,7 +279,7 @@ class Connector:
                 if not value:
                     odd = f"a mail came without the link I know; its links lead to {shown(hosts)}"
                     continue
-                self.allowed(approval)
+                await self._allowed(approval)
                 self.settled = True
                 register_secret(value)
                 await su.redeem(s, value)

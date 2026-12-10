@@ -18,6 +18,7 @@ from ampi_tools.ops_telegram import TelegramRules, TelegramSide, TelegramStore
 from ampi_tools.permissions import Permissions
 from ampi_tools.server import HUB, Daemon
 from ampi_tools.todoist import Todoist, ToolError
+from sync_call import run
 
 SORTER = '''
 name = "sorter"
@@ -96,9 +97,9 @@ def test_report_mode_does_it_and_reports(env, op):
     allow(d)
     out = agent(d, f"gmail.{op}", ids=["n1", "n2"])
     assert out["ok"] and "approval" not in out and writes(gm), out
-    assert not store.unsent_notices() and d.send_reports() == 0  # still busy
+    assert not store.unsent_notices() and run(d.send_reports()) == 0  # still busy
     d.keeper.clock = lambda: time.time() + 200
-    assert d.send_reports() == 1 and d.send_reports() == 0
+    assert run(d.send_reports()) == 1 and run(d.send_reports()) == 0
     (n,) = store.unsent_notices()
     assert "sorter" in n["text"] and "Weekly news" in n["text"] and ": 2" in n["text"]
 
@@ -174,7 +175,7 @@ def test_a_request_too_long_to_show_is_still_done_and_reported(env):
         gm.mail[f"m{i}"] = (f"{i} " + "long " * 30, ["INBOX"], 60)
     assert agent(d, "gmail.trash", ids=[f"m{i}" for i in range(25)])["ok"]
     d.keeper.clock = lambda: time.time() + 200
-    d.send_reports()
+    run(d.send_reports())
     text = "".join(n["text"] for n in store.unsent_notices())
     assert all(f"“{i} long" in text for i in range(25)) and all(len(n["text"]) < 4000 for n in store.unsent_notices())
 
@@ -322,7 +323,7 @@ def test_bad_rows_are_never_looser(env):
 
 def due(d, store):
     d.keeper.clock = lambda: time.time() + 200
-    d.send_reports()
+    run(d.send_reports())
     return "".join(n["text"] for n in store.unsent_notices())
 
 

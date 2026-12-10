@@ -17,6 +17,7 @@ from assistant_bridge.approvals import ApprovalRelay
 from assistant_bridge.services import ServiceError
 from assistant_bridge.telegram import TelegramError
 from assistant_bridge.topics import Info, Topics
+from sync_call import run
 
 T = "topic:personal/private/7"
 PID = 1
@@ -111,22 +112,22 @@ def test_settings_from_the_hub(topic):
 
 def test_a_role_from_the_hub_waits_for_approval(topic):
     d, *_ = topic
-    out = hub_data.answer(d, "hub.role", {"scope": T, "role": "Accountant.\nNever guess\u202e."})
+    out = run(hub_data.answer(d, "hub.role", {"scope": T, "role": "Accountant.\nNever guess\u202e."}))
     assert out["approval"] and d.permissions.role(T) == ""
     (item,) = pending(d)
     assert "│ Accountant." in item["summary"]
     call(d, {"cmd": "approvals.decide", "id": item["id"], "approve": True, "nonce": item["nonce"], "message_id": None})
     assert d.permissions.role(T).startswith("Accountant.\nNever guess") and "\u202e" not in d.permissions.role(T)
     with pytest.raises(ToolError):
-        hub_data.answer(d, "hub.role", {"scope": T, "role": "x" * 1001})
+        run(hub_data.answer(d, "hub.role", {"scope": T, "role": "x" * 1001}))
     with pytest.raises(ToolError):
-        hub_data.answer(d, "hub.role", {"scope": "chat", "role": "x"})
+        run(hub_data.answer(d, "hub.role", {"scope": "chat", "role": "x"}))
 
 
 def test_one_request_for_role_and_settings(topic):
     d, *_ = topic
     put(d, web___all="off")
-    hub_data.answer(d, "hub.role", {"scope": T, "role": "R"})
+    run(hub_data.answer(d, "hub.role", {"scope": T, "role": "R"}))
     hub_data.set_(d, T, {"web.*": ["off", "default"]})
     (item,) = pending(d)
     call(d, {"cmd": "approvals.decide", "id": item["id"], "approve": True, "nonce": item["nonce"], "message_id": None})
@@ -136,8 +137,8 @@ def test_one_request_for_role_and_settings(topic):
 def test_where_a_watcher_writes(topic):
     d, gm, store = topic
     with pytest.raises(ToolError):
-        hub_data.answer(d, "hub.deliver", {"scope": SCOPE, "topic": "topic:personal/somegroup/7"})
-    assert hub_data.answer(d, "hub.deliver", {"scope": SCOPE, "topic": T})["approval"]
+        run(hub_data.answer(d, "hub.deliver", {"scope": SCOPE, "topic": "topic:personal/somegroup/7"}))
+    assert run(hub_data.answer(d, "hub.deliver", {"scope": SCOPE, "topic": T}))["approval"]
     (item,) = pending(d)
     call(d, {"cmd": "approvals.decide", "id": item["id"], "approve": True, "nonce": item["nonce"], "message_id": None})
     assert call(d, {"cmd": "watch.settings", "profile": "personal", "name": "sorter"})["thread"] == 7
@@ -147,31 +148,31 @@ def test_where_a_watcher_writes(topic):
     agent(d, "gmail.star", id="n2")
     import time
     d.keeper.clock = lambda: time.time() + 300
-    d.send_reports()
+    run(d.send_reports())
     n = store.unsent_notices()[-1]
     assert (n["profile"], n["thread"]) == ("personal", 7)
-    assert hub_data.answer(d, "hub.deliver", {"scope": SCOPE})["changed"] == 1
+    assert run(hub_data.answer(d, "hub.deliver", {"scope": SCOPE}))["changed"] == 1
 
 
 def test_stop_everything_and_on_again(topic):
     d, gm, _ = topic
-    out = hub_data.answer(d, "hub.stop", {})
+    out = run(hub_data.answer(d, "hub.stop", {}))
     assert out["paused"] == 1 and d.keeper.watcher("personal", "sorter")["status"] == "paused"
     assert not agent(d, "gmail.star", pid=PID, id="n1")["ok"] and not agent(d, "gmail.star", id="n1")["ok"]
-    assert agent(d, "gmail.labels", pid=PID)["ok"] and hub_data.home(d)["stopped"]
-    hub_data.answer(d, "hub.stop", {})  # twice forgets nothing
-    assert hub_data.answer(d, "hub.resume", {"everything": True})["approval"]
+    assert agent(d, "gmail.labels", pid=PID)["ok"] and run(hub_data.home(d))["stopped"]
+    run(hub_data.answer(d, "hub.stop", {}))  # twice forgets nothing
+    assert run(hub_data.answer(d, "hub.resume", {"everything": True}))["approval"]
     assert d.keeper.watcher("personal", "sorter")["status"] == "paused"
     (item,) = pending(d)
     call(d, {"cmd": "approvals.decide", "id": item["id"], "approve": True, "nonce": item["nonce"], "message_id": None})
-    assert d.keeper.watcher("personal", "sorter")["status"] == "active" and not hub_data.home(d)["stopped"]
+    assert d.keeper.watcher("personal", "sorter")["status"] == "active" and not run(hub_data.home(d))["stopped"]
 
 
 def test_a_paused_watcher_isnt_turned_on_by_stopping(topic):
     d, *_ = topic
     d.keeper.set_status("personal", "sorter", "paused")
-    hub_data.answer(d, "hub.stop", {})
-    hub_data.answer(d, "hub.resume", {"everything": True})
+    run(hub_data.answer(d, "hub.stop", {}))
+    run(hub_data.answer(d, "hub.resume", {"everything": True}))
     (item,) = pending(d)
     call(d, {"cmd": "approvals.decide", "id": item["id"], "approve": True, "nonce": item["nonce"], "message_id": None})
     assert d.keeper.watcher("personal", "sorter")["status"] == "paused"
@@ -182,35 +183,35 @@ def test_removing_what_was_given(topic):
     store.grant(5, "send", "Anna")
     w = d.keeper.watcher("personal", "sorter")
     d.keeper.add_grant("personal", "sorter", w["hash"], "think", "gmail.star", {})
-    rows = hub_data.given(d)["given"]
+    rows = run(hub_data.given(d))["given"]
     assert {r["kind"] for r in rows} == {"telegram", "watcher"}
     for r in rows:
-        assert hub_data.revoke(d, r["kind"], r["key"])["changed"] == 1
+        assert run(hub_data.revoke(d, r["kind"], r["key"]))["changed"] == 1
         with pytest.raises(ToolError):
-            hub_data.revoke(d, r["kind"], r["key"])
-    assert hub_data.given(d)["given"] == [] and agent(d, "gmail.star", id="n1")["approval"]
+            run(hub_data.revoke(d, r["kind"], r["key"]))
+    assert run(hub_data.given(d))["given"] == [] and agent(d, "gmail.star", id="n1")["approval"]
     for bad in (("x", [1]), ("telegram", ["a", "b"]), ("watcher", "1"), ("watcher", [True])):
         with pytest.raises(ToolError):
-            hub_data.revoke(d, *bad)
+            run(hub_data.revoke(d, *bad))
 
 
 def test_forgetting_isnt_a_way_around(topic):
     d, *_ = topic
     put(d, web___all="off")
     with pytest.raises(ToolError):
-        hub_data.answer(d, "hub.forget", {"scope": T})
+        run(hub_data.answer(d, "hub.forget", {"scope": T}))
     put(d, web___all="default")
-    assert hub_data.answer(d, "hub.forget", {"scope": T})["changed"] == 1 and d.permissions.topics() == []
+    assert run(hub_data.answer(d, "hub.forget", {"scope": T}))["changed"] == 1 and d.permissions.topics() == []
 
 
 def test_activity_can_be_narrowed(topic):
     d, *_ = topic
     agent(d, "gmail.star", id="n1")
     agent(d, "gmail.mark_read", id="n1")
-    rows = hub_data.answer(d, "hub.activity", {"op": "gmail.star"})["watchers"]
+    rows = run(hub_data.answer(d, "hub.activity", {"op": "gmail.star"}))["watchers"]
     assert {r["op"] for r in rows} == {"gmail.star"}
-    assert hub_data.answer(d, "hub.activity", {"before": rows[0]["id"]})["watchers"] == []
-    assert hub_data.answer(d, "hub.activity", {"name": "nobody"})["watchers"] == []
+    assert run(hub_data.answer(d, "hub.activity", {"before": rows[0]["id"]}))["watchers"] == []
+    assert run(hub_data.answer(d, "hub.activity", {"name": "nobody"}))["watchers"] == []
 
 
 def test_only_the_bridge_sets_topics(topic):
@@ -371,17 +372,17 @@ def test_stop_remembers_what_was(topic):
     put(d, "chat", changes___all="ask")
     hub_data.set_(d, T, {"changes.*": ["default", "off"]})
     hub_data.set_(d, T, {"changes.*": ["off", "default"]})  # waits
-    hub_data.answer(d, "hub.stop", {})
+    run(hub_data.answer(d, "hub.stop", {}))
     assert not pending(d)
     d.keeper.set_status("personal", "sorter", "active")
-    hub_data.answer(d, "hub.stop", {})
+    run(hub_data.answer(d, "hub.stop", {}))
     assert d.permissions.remembered("stopped") == {"mode": "ask", "watchers": [SCOPE]}
-    hub_data.answer(d, "hub.resume", {"everything": True})
+    run(hub_data.answer(d, "hub.resume", {"everything": True}))
     (item,) = pending(d)
     call(d, {"cmd": "approvals.decide", "id": item["id"], "approve": True, "nonce": item["nonce"], "message_id": None})
-    assert d.permissions.get("chat", "changes.*") == "ask" and not hub_data.home(d)["stopped"]
+    assert d.permissions.get("chat", "changes.*") == "ask" and not run(hub_data.home(d))["stopped"]
     with pytest.raises(ToolError):
-        hub_data.answer(d, "hub.resume", {"everything": True})
+        run(hub_data.answer(d, "hub.resume", {"everything": True}))
 
 
 def test_two_requests_to_turn_on_are_one(topic):
@@ -390,9 +391,9 @@ def test_two_requests_to_turn_on_are_one(topic):
     d, *_ = topic
     activate(d, SORTER.replace('"sorter"', '"other"'), name="other")
     both = [SCOPE, "watcher:personal/other"]
-    hub_data.answer(d, "hub.pause", {"scopes": both})
+    run(hub_data.answer(d, "hub.pause", {"scopes": both}))
     for s in both:
-        hub_data.answer(d, "hub.resume", {"scopes": [s]})
+        run(hub_data.answer(d, "hub.resume", {"scopes": [s]}))
     (item,) = pending(d)
     call(d, {"cmd": "approvals.decide", "id": item["id"], "approve": True, "nonce": item["nonce"], "message_id": None})
     assert all(d.keeper.watcher("personal", n)["status"] == "active" for n in ("sorter", "other"))
@@ -400,13 +401,13 @@ def test_two_requests_to_turn_on_are_one(topic):
 
 def test_an_old_role_request_doesnt_undo_a_newer_role(topic):
     d, *_ = topic
-    hub_data.answer(d, "hub.role", {"scope": T, "role": "old"})
+    run(hub_data.answer(d, "hub.role", {"scope": T, "role": "old"}))
     call(d, {"cmd": "topic.set", "scope": T, "role": "new"})
     (item,) = pending(d)
     out = call(d, {"cmd": "approvals.decide", "id": item["id"], "approve": True, "nonce": item["nonce"], "message_id": None})
     assert out["status"] == "failed" and d.permissions.role(T) == "new"
     with pytest.raises(ToolError):
-        hub_data.answer(d, "hub.forget", {"scope": T})
+        run(hub_data.answer(d, "hub.forget", {"scope": T}))
 
 
 def test_an_adapter_that_asks(topic):
@@ -447,16 +448,16 @@ def test_a_run_that_may_not_start_is_forgotten():
 
 def test_a_second_stop_after_a_manual_change(topic):
     d, *_ = topic
-    hub_data.answer(d, "hub.stop", {})
+    run(hub_data.answer(d, "hub.stop", {}))
     put(d, "chat", changes___all="ask")
-    hub_data.answer(d, "hub.stop", {})
+    run(hub_data.answer(d, "hub.stop", {}))
     assert d.permissions.remembered("stopped")["mode"] == "ask"
 
 
 def test_a_stale_role_doesnt_spoil_the_next_request(topic):
     d, *_ = topic
     put(d, web___all="off")
-    hub_data.answer(d, "hub.role", {"scope": T, "role": "old"})
+    run(hub_data.answer(d, "hub.role", {"scope": T, "role": "old"}))
     call(d, {"cmd": "topic.set", "scope": T, "role": "new"})
     hub_data.set_(d, T, {"web.*": ["off", "default"]})
     (item,) = pending(d)

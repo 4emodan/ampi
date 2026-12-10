@@ -287,10 +287,16 @@ class TelegramStore:
 
     # writes
     def log_write(self, peer: int, title: str, action: str, ids: list[int], thash: str, auto: bool,
-                  status: str) -> None:
-        self.db.execute("INSERT INTO writes (ts, peer_id, title, action, message_ids, text_hash, auto, status) "
-                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                        (self.clock(), peer, title, action, json.dumps(ids), thash, int(auto), status))
+                  status: str) -> int:
+        cur = self.db.execute("INSERT INTO writes (ts, peer_id, title, action, message_ids, text_hash, auto, status) "
+                              "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                              (self.clock(), peer, title, action, json.dumps(ids), thash, int(auto), status))
+        self.db.commit()
+        return int(cur.lastrowid)
+
+    def forget_note(self, row_id: int) -> None:
+        """Takes back the note of a request that wasn't recorded after all (only a note still at "requested")."""
+        self.db.execute("DELETE FROM writes WHERE id=? AND status='requested'", (row_id,))
         self.db.commit()
 
     def auto_count(self, peer: int | None = None) -> int:
@@ -419,9 +425,7 @@ async def _resolve(s: Services, a: dict, op: str) -> dict:
             if not snap.get("exists"):
                 raise ToolError(f"message #{a['reply_to_msg']} isn't in that chat")
             r["reply"] = snap
-        if side.store.duplicate(chat["peer_id"], text_hash(chat["peer_id"], r["text"])):
-            raise ToolError("the same text went (or is waiting to go) to that chat in the last 10 minutes; check "
-                            "`tg-read history` before sending again")
+        check_duplicate(side, chat["peer_id"], r["text"])
     elif op == "telegram.edit":
         (snap,) = (await _ask(s, {"cmd": "messages", "peer_id": chat["peer_id"], "ids": [a["message"]]}))["messages"]
         _own(snap)
@@ -440,6 +444,12 @@ async def _resolve(s: Services, a: dict, op: str) -> dict:
             _own(snap)
         r["messages"] = snaps
     return r
+
+
+def check_duplicate(side: "TelegramSide", peer: int, text: str) -> None:
+    if side.store.duplicate(peer, text_hash(peer, text)):
+        raise ToolError("the same text went (or is waiting to go) to that chat in the last 10 minutes; check "
+                        "`tg-read history` before sending again")
 
 
 def _own(snap: dict) -> None:
@@ -535,10 +545,10 @@ def grant_offer(s: Services, ops: list[dict], origin: str) -> list[dict] | None:
     return [{"peer_id": chat["peer_id"], "action": "send", "title": safe_title(chat.get("title"))}]
 
 
-def note_requested(s: Services, o: dict) -> None:
+def note_requested(s: Services, o: dict) -> int:
     r = o["args"]["resolved"]
     chat = r["chat"]
-    _tg(s).store.log_write(chat["peer_id"], chat.get("title") or "", "send", [],
+    return _tg(s).store.log_write(chat["peer_id"], chat.get("title") or "", "send", [],
                            text_hash(chat["peer_id"], r["text"]), False, "requested")
 
 

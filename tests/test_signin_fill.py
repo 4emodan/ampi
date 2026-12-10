@@ -21,6 +21,7 @@ from ampi_tools import ops_checkout as oc
 from ampi_tools.ops import Approvals, Policy, Services, validate
 from ampi_tools.server import Daemon
 from ampi_tools.todoist import ToolError
+from sync_call import run
 
 SITE = "https://www.club.example"
 PW = "s3cret pa&ss"
@@ -1275,7 +1276,7 @@ def run_op(env, tmp_path, origin="private", service=None, **args):
     d = Daemon(Services(signin_client=fake, checkout_side=side), Approvals(tmp_path / "a.sqlite3"), Policy(), trusted)
     try:
         r = asyncio.run(d.run(validate([{"op": "signin.fill", "args": args}]), None, None, origin))
-        return fake, d._masked(r, [{"op": "signin.fill", "args": args}])
+        return fake, run(d._masked(r, [{"op": "signin.fill", "args": args}]))
     except ToolError as e:
         return fake, str(e)
 

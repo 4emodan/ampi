@@ -85,14 +85,27 @@ def drop(s: Services, all_ops: list[dict]) -> None:
             log.exception("a kept file couldn't be removed")
 
 
+def kept_tokens(rows: list[str]) -> set[str]:
+    """The files the stored requests (their ops, as JSON text) still wait for."""
+    kept: set[str] = set()
+    for text in rows:
+        kept.update(_tokens(json.loads(text)))
+    return kept
+
+
 def sweep(s: Services, approvals: Any) -> None:
     """Files of requests that were never recorded, expired or were answered."""
     if getattr(s, "attach_dir", None) is None or not s.attach_dir.is_dir():
         return
     approvals.expire()
-    kept: set[str] = set()
-    for (text,) in approvals.db.execute(f"SELECT ops FROM approvals WHERE status IN ('pending', 'approved') AND ops LIKE '%\"{OP}\"%'"):
-        kept.update(_tokens(json.loads(text)))
+    sweep_kept(s, kept_tokens([text for (text,) in approvals.db.execute(
+        f"SELECT ops FROM approvals WHERE status IN ('pending', 'approved') AND ops LIKE '%\"{OP}\"%'")]))
+
+
+def sweep_kept(s: Services, kept: set[str]) -> None:
+    """The same, with the tokens that are still waited for given (the executor doesn't see the approvals)."""
+    if getattr(s, "attach_dir", None) is None or not s.attach_dir.is_dir():
+        return
     for f in _folder(s).iterdir():
         try:
             if f.name not in kept and f.lstat().st_mtime < time.time() - GRACE:

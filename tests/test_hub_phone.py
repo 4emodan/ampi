@@ -7,6 +7,7 @@ from test_device import BRIDGE, SETTINGS, WOLT, ask, items, phone, run  # noqa: 
 
 from ampi_tools import hub_data
 from ampi_tools.todoist import ToolError
+from sync_call import run
 
 RULES = {"apps": {WOLT: "ask", SETTINGS: "ask"}}
 
@@ -18,28 +19,28 @@ def approve(d, item):
 
 def test_the_page_lists_config_apps_and_those_the_phone_has(phone):
     d, p = phone(rules=RULES)
-    page = hub_data.answer(d, "hub.phone", {})
+    page = run(hub_data.answer(d, "hub.phone", {}))
     assert page["configured"] and page["default"] == "ask" and not page["known"]
     assert [a["app"] for a in page["apps"]] == [SETTINGS, WOLT] and page["apps"][1]["from"] == "box"
     ask(d, "device.apps")  # `device apps` fills the list
-    page = hub_data.answer(d, "hub.phone", {})
+    page = run(hub_data.answer(d, "hub.phone", {}))
     assert page["known"] and {a["app"]: a["label"] for a in page["apps"]}[WOLT] == "Wolt"
 
 
 def test_stricter_applies_at_once_and_reaches_the_phones_rules(phone):
     d, p = phone(rules=RULES)
-    out = hub_data.answer(d, "hub.phoneset", {"changes": {WOLT: ["ask", "off"]}})
+    out = run(hub_data.answer(d, "hub.phoneset", {"changes": {WOLT: ["ask", "off"]}}))
     assert out == {"ok": True, "changed": 1, "approval": None}
     assert "off" in ask(d, "device.open", app=WOLT)["error"]
     with pytest.raises(ToolError, match="meanwhile"):
-        hub_data.answer(d, "hub.phoneset", {"changes": {WOLT: ["ask", "read"]}})
+        run(hub_data.answer(d, "hub.phoneset", {"changes": {WOLT: ["ask", "read"]}}))
 
 
 def test_looser_asks_in_telegram_and_applies_only_when_approved(phone):
     d, p = phone(rules=RULES)
-    out = hub_data.answer(d, "hub.phoneset", {"changes": {WOLT: ["ask", "full"], "*": ["ask", "read"]}})
+    out = run(hub_data.answer(d, "hub.phoneset", {"changes": {WOLT: ["ask", "full"], "*": ["ask", "read"]}}))
     assert out["approval"] and out["changed"] == 1  # "*": ask -> read is stricter
-    assert hub_data.answer(d, "hub.phone", {})["waiting"] == {WOLT: "full"}
+    assert run(hub_data.answer(d, "hub.phone", {}))["waiting"] == {WOLT: "full"}
     assert ask(d, "device.open", app=WOLT)["approval"]  # still asks
     (item,) = [i for i in items(d) if "Let Ampi do more" in i["summary"]]
     assert approve(d, item)["status"] == "done"
@@ -49,8 +50,8 @@ def test_looser_asks_in_telegram_and_applies_only_when_approved(phone):
 
 def test_a_second_request_replaces_the_first(phone):
     d, p = phone(rules=RULES)
-    hub_data.answer(d, "hub.phoneset", {"changes": {WOLT: ["ask", "full"]}})
-    hub_data.answer(d, "hub.phoneset", {"changes": {"com.news": ["ask", "full"]}})
+    run(hub_data.answer(d, "hub.phoneset", {"changes": {WOLT: ["ask", "full"]}}))
+    run(hub_data.answer(d, "hub.phoneset", {"changes": {"com.news": ["ask", "full"]}}))
     pending = [i for i in items(d) if "Let Ampi do more" in i["summary"]]
     assert len(pending) == 1 and WOLT in pending[0]["summary"] and "com.news" in pending[0]["summary"]
 
@@ -60,7 +61,7 @@ def test_bad_changes_are_refused(phone):
     for changes in ({}, {WOLT: ["ask", "maybe"]}, {"not a package": ["ask", "off"]}, {WOLT: ["ask", "ask"]},
                     {"com.termux": ["ask", "full"]}):
         with pytest.raises(ToolError):
-            hub_data.answer(d, "hub.phoneset", {"changes": changes})
+            run(hub_data.answer(d, "hub.phoneset", {"changes": changes}))
 
 
 def test_the_hub_modes_survive_a_restart(phone, tmp_path):
@@ -81,15 +82,15 @@ def test_an_approval_waiting_for_an_app_made_stricter_does_nothing(phone):
     d, p = phone(rules=RULES)
     assert ask(d, "device.clear", app=WOLT)["approval"]
     (item,) = items(d)
-    hub_data.answer(d, "hub.phoneset", {"changes": {WOLT: ["ask", "off"]}})
+    run(hub_data.answer(d, "hub.phoneset", {"changes": {WOLT: ["ask", "off"]}}))
     out = approve(d, item)
     assert out["status"] == "failed" and "off" in out["text"] and not [c for c in p.calls if c["cmd"] == "clear"]
 
 
 def test_a_stricter_save_leaves_its_app_out_of_a_waiting_request(phone):
     d, p = phone(rules=RULES)
-    hub_data.answer(d, "hub.phoneset", {"changes": {WOLT: ["ask", "full"], "com.news": ["ask", "full"]}})
-    hub_data.answer(d, "hub.phoneset", {"changes": {WOLT: ["ask", "read"], "com.other": ["ask", "full"]}})
+    run(hub_data.answer(d, "hub.phoneset", {"changes": {WOLT: ["ask", "full"], "com.news": ["ask", "full"]}}))
+    run(hub_data.answer(d, "hub.phoneset", {"changes": {WOLT: ["ask", "read"], "com.other": ["ask", "full"]}}))
     (item,) = [i for i in items(d) if "Let Ampi do more" in i["summary"]]
     assert WOLT not in item["summary"] and "com.news" in item["summary"] and "replaces request" in item["summary"]
     assert approve(d, item)["status"] == "done"

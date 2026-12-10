@@ -13,6 +13,7 @@ from ampi_tools import watch_spec as ws
 from ampi_tools.ops import OPS, Approvals, Policy, Services, validate
 from ampi_tools.server import Daemon
 from ampi_tools.todoist import ToolError
+from sync_call import run
 
 ZONE = "Europe/Helsinki"
 
@@ -98,7 +99,7 @@ def test_groups_and_forwarded_messages_ask_and_cannot_read(env, origin):
     assert 58 < end - time.time() <= 60  # from the request, not from the approval
     # Nothing reached the phone, and nothing about it came back.
     assert not phone.calls and ZONE not in r["text"]
-    assert d.list_text(origin) == "No approval requests yet." and "#3 pending" in d.list_text("private")
+    assert run(d.list_text(origin)) == "No approval requests yet." and "#3 pending" in run(d.list_text("private"))
 
 
 def test_a_flood_from_a_group_never_reaches_the_phone(env):

@@ -32,14 +32,14 @@ def col(db, table, column, writers, dumps_kwargs, searched=(), search="", note="
 COLUMNS = [
     # --- approvals.sqlite3 (ampi-tools) ---------------------------------------------------------------
     col("approvals.sqlite3", "approvals", "ops", ["src/ampi_tools/ops.py:1326"], {},
-        ["src/ampi_tools/ops.py:1354", "src/ampi_tools/ops.py:1362", "src/ampi_tools/ops_attach.py:94", "src/ampi_tools/server.py:1686"],
+        ["src/ampi_tools/ops.py:1354", "src/ampi_tools/ops.py:1362", "src/ampi_tools/ops_attach.py:102", "src/ampi_tools/server.py:1680"],
         "SQL LIKE '%\"op\": \"telegram.%' (expiry, pending count); LIKE '%\"<attach op>\"%' (file sweep); Python substring "
         "f'\"op\": \"{k}' in row['ops'] for phone./checkout.flow/checkout.submit/todoist.attach (_may_see)",
         "the list of {op, args}; the search patterns depend on `\"op\": \"` with one space after the colon"),
     col("approvals.sqlite3", "approvals", "grants", ["src/ampi_tools/ops.py:1327"], {}),
     col("approvals.sqlite3", "approvals", "choices", ["src/ampi_tools/ops.py:1327"], {}),
     col("approvals.sqlite3", "approvals", "confirm_keys", ["src/ampi_tools/ops.py:1328"], {}),
-    col("approvals.sqlite3", "approvals", "meta", ["src/ampi_tools/ops.py:1329", "src/ampi_tools/server.py:830"], {}, [],
+    col("approvals.sqlite3", "approvals", "meta", ["src/ampi_tools/ops.py:1329", "src/ampi_tools/server.py:775"], {}, [],
         "", "read with json.loads; kind='watch.action' rows are matched through meta['watcher'] in Python after loading"),
     col("approvals.sqlite3", "approvals", "card", ["src/ampi_tools/ops.py:1329"], {}),
     # --- watch.sqlite3 (keeper) -----------------------------------------------------------------------
@@ -73,8 +73,8 @@ NOT_JSON_LIKE = [
 LINE_PATTERNS = {  # what each "searched_at" line must contain
     "src/ampi_tools/ops.py:1354": "ops LIKE",
     "src/ampi_tools/ops.py:1362": "ops LIKE",
-    "src/ampi_tools/ops_attach.py:94": "ops LIKE",
-    "src/ampi_tools/server.py:1686": "\"op\": ",
+    "src/ampi_tools/ops_attach.py:102": "ops LIKE",
+    "src/ampi_tools/server.py:1680": "\"op\": ",
 }
 
 
