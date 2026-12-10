@@ -60,18 +60,31 @@ def _json(v: Any) -> Any:
     return json.loads(json.dumps(v))
 
 
+def _plain(v: Any) -> Any:
+    """`_json` without the copy of the strings (a downloaded file's data is one string of many MB): the same plain JSON
+    value, or the error `json.dumps` would give."""
+    if v is None or isinstance(v, (str, int, float, bool)):
+        return v
+    if isinstance(v, dict):
+        return {str(k) if not isinstance(k, str) else k: _plain(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [_plain(x) for x in v]
+    raise TypeError(f"Object of type {type(v).__name__} is not JSON serializable")
+
+
 def _view(ops: list[dict]) -> list[dict]:
     return _json([{"op": o["op"], "args": {k: v for k, v in o["args"].items() if k != "data"}} for o in ops])
 
 
 class Executor:
+    takes_lines = False  # (the proxy over a link takes the request line itself: link.py)
+
     def __init__(self, services: Services, policy: Policy, *, unit: str = "claude-assistant.service", web_url: str = ""):
         self.services = services
         self.policy = policy if policy is not None else Policy()  # (the vectors build a Daemon without one)
         self.unit = unit
         self.web_url = web_url
         self.jobs: dict[int, dict] = {}
-        self._next_job = 0
         self._tg_lock = asyncio.Lock()
         self.front: Any = None  # what the executor asks the front: `allowed(n)`, `asked(n)` (awaits)
         self._have_modes = services.device_side is None  # until the front has given the hub's modes, no change on the phone
@@ -149,10 +162,13 @@ class Executor:
 
     # --- jobs -------------------------------------------------------------------------------------------------
 
-    def _new_job(self, ops: list[dict]) -> dict:
-        self._next_job += 1
-        self.jobs[self._next_job] = {"ops": ops, "done": False, "notes": []}
-        return {"job": self._next_job, "view": _view(ops)}
+    def _new_job(self, job: int, ops: list[dict]) -> dict:
+        if not isinstance(job, int) or isinstance(job, bool):
+            raise ToolError("job")
+        if job in self.jobs:
+            raise ToolError("that job number is in use")
+        self.jobs[job] = {"ops": ops, "done": False, "notes": [], "judged": {}}
+        return {"job": job, "view": _view(ops)}
 
     def _ops(self, job: int) -> list[dict]:
         j = self.jobs.get(job)
@@ -160,16 +176,18 @@ class Executor:
             raise ToolError("no such job")
         return j["ops"]
 
-    async def validate(self, ops: Any = None, line: str | None = None) -> dict:
-        """The request's ops (or the raw request line) -> a job and its view, or today's error."""
+    async def validate(self, job: int, ops: Any = None, line: str | bytes | None = None) -> dict:
+        """The request's ops (or the raw request line) -> the job (its number chosen by the front, so that it can always end
+        it) and its view, or today's error."""
         if line is not None:
             parsed = json.loads(line)
             ops = parsed.get("ops") if isinstance(parsed, dict) else None
-        return self._new_job(validate_ops(ops))
+            del parsed, line
+        return self._new_job(job, validate_ops(ops))
 
-    async def adopt(self, ops: list[dict]) -> dict:
+    async def adopt(self, job: int, ops: list[dict]) -> dict:
         """Ops that were validated already (Daemon.run, which `reconnect` and the tests call with a list)."""
-        return self._new_job([{"op": o["op"], "args": dict(o["args"])} for o in ops])
+        return self._new_job(job, [{"op": o["op"], "args": dict(o["args"])} for o in ops])
 
     async def end(self, job: int) -> dict:
         self.jobs.pop(job, None)
@@ -299,9 +317,14 @@ class Executor:
         """Something only an integration knows, about one op of the job. Where today's code looks it up, and not otherwise."""
         o = self._ops(job)[index]
         if what == "needs_approval":  # (also refuses "never" chats)
-            return {"value": bool(needs_approval(self.services, o, origin))}
-        if what == "device_check":  # (raises when the app isn't allowed at all)
-            return {"value": bool(ops_device.check(self.services, o, origin, watcher=watcher))}
+            value = bool(needs_approval(self.services, o, origin))
+        elif what == "device_check":  # (raises when the app isn't allowed at all)
+            value = bool(ops_device.check(self.services, o, origin, watcher=watcher))
+        else:
+            value = None
+        if value is not None:  # what was asked and answered: `execute` asks again in its own stretch (a stricter setting wins)
+            self.jobs[job]["judged"][(what, index)] = (origin, watcher, value)
+            return {"value": value}
         if what == "shares_with_others":
             return {"value": bool(await shares_with_others(self.services, o))}
         raise ToolError(f"unknown fact {what!r}")
@@ -358,8 +381,7 @@ class Executor:
         card = cards.make_card(ops, actions, who or asker or ("Ampi, in your chat" if origin == "private" else
                                                               "an unidentified process"), OUTSIDE if who else None)
         # A phone action approved much later would do something else than meant (an alarm for tomorrow, a timer).
-        ttl = ops_phone.APPROVAL_TTL if any(o["op"] in ops_phone.WRITES | ops_device.WRITES | {"device.adopt"}
-                                            for o in ops) else \
+        ttl = ops_phone.APPROVAL_TTL if any(o["op"] in ops_phone.WRITES | ops_device.CHANGES for o in ops) else \
             ops_connect.APPROVAL_TTL if ops[0]["op"] == "signin.connect" else None
         return {"ops": json.dumps(ops), "summary": summary, "reason": reason, "grants": _json(grants), "card": _json(card),
                 "ttl": ttl, "view": _view(ops)}
@@ -506,9 +528,10 @@ class Executor:
                 raise ToolError("approval_id")
             for o in ops:  # ops that hand something back to Ampi later (info.reveal) key it by the request
                 o["args"]["approval_id"] = approval_id
-        if not self._have_modes and any(o["op"] in ops_device.WRITES for o in ops):
+        if not self._have_modes and any(o["op"] in ops_device.CHANGES for o in ops):
             raise ToolError("Ampi's phone isn't ready yet; try again shortly")
         ops_flow.check_busy(self.services, ops)  # (a scenario may have started since the caller looked)
+        judged = self.jobs[job]["judged"] if job is not None else {}
         telegram = [o for o in ops if o["op"] in WRITE_OPS]
         if mode == "auto" and telegram:
             for o in telegram:
@@ -520,23 +543,47 @@ class Executor:
             except asyncio.TimeoutError:
                 raise Busy(BUSY_TEXT) from None
             try:
+                self._rejudge(ops, mode, judged)
                 ok, text, extra = await run_ops(self.services, ops)
             finally:
                 self._tg_lock.release()
         else:
+            self._rejudge(ops, mode, judged)
             ok, text, extra = await run_ops(self.services, ops)
         reply = {"ok": ok, "text": text, **extra} if ok else {"ok": False, "error": text}
+        del extra
         return {"success": ok, "text": text,
-                "reply": self._mask_reply(_json(reply), [o["op"] for o in ops], bool(mask.get("clip")))
-                if mask is not None else _json(reply)}
+                "reply": self._mask_reply(_plain(reply), [o["op"] for o in ops], bool(mask.get("clip")))
+                if mask is not None else _plain(reply)}
+
+    def _rejudge(self, ops: list[dict], mode: str, judged: dict) -> None:
+        """Right before the ops run, in the same stretch (no await since): what the owner's settings said when the front
+        was told is said again, and a stricter answer refuses. `auto`: the facts the front was given for this job (the
+        device's mode, whether a Telegram write asks, a site's standing permission); `approved`: an app on the phone made
+        stricter since the owner was asked."""
+        s = self.services
+        if mode == "approved":
+            for o in ops:
+                if o["op"] in ops_device.WRITES and s.device_side is not None:
+                    ops_device.check(s, o, "private")
+            return
+        for (what, index), (origin, watcher, was) in judged.items():
+            o = ops[index]
+            now = bool(needs_approval(s, o, origin)) if what == "needs_approval" else \
+                bool(ops_device.check(s, o, origin, watcher=watcher))
+            if now and not was:  # (a watcher's True, which the keeper's grant went past, stays True: nothing changed)
+                raise ToolError("the owner's settings changed just now, so this one needs an answer; try again")
+        for o in ops:
+            r = o["args"].get("resolved") or {}
+            if o["op"] == "checkout.fill" and r.get("granted") and not (
+                    s.checkout_side is not None and s.checkout_side.vault.granted(r["origin"], r["fields"])):
+                raise ToolError("the owner's permission for this site is gone, so this one needs an answer; try again")
 
     # --- after the answer -------------------------------------------------------------------------------------
 
     async def device_check(self, stored: str) -> dict:
         """The stored ops: an app on Ampi's phone made stricter (the hub's Phone page) since it was asked."""
-        for o in json.loads(stored):
-            if o["op"] in ops_device.WRITES and self.services.device_side is not None:
-                ops_device.check(self.services, o, "private")
+        self._rejudge(json.loads(stored), "approved", {})
         return {}
 
     async def drop(self, stored: str) -> dict:

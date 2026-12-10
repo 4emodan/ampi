@@ -21,6 +21,7 @@ import argparse
 import asyncio
 import contextlib
 import hmac
+import itertools
 import json
 import logging
 import os
@@ -266,6 +267,7 @@ class Daemon:
         self._files = asyncio.Lock()  # gmail.download (see connection)
         self._paying: set[tuple[str, str]] = set()
         self._limits: dict[str, dict] = {}  # snapshot hash -> its [limits]
+        self._job_numbers = itertools.count(1)  # the front chooses a job's number, so that it can always end it
 
     @property
     def hello(self) -> dict:
@@ -306,7 +308,9 @@ class Daemon:
         """The executor's question: when was approval N asked for?"""
         return float((self.approvals.get(approval) or {}).get("created") or time.time())
 
-    async def handle(self, request: dict, pid: int, uid: int = -1) -> dict:
+    async def handle(self, request: dict, pid: int, uid: int = -1, line: bytes | None = None) -> dict:
+        """`line`: the request as it came (a connection has it; the tests give the dict only). A request with ops goes to
+        the executor as that line, so a large one is read once by the rules and not copied again."""
         try:
             cmd = request.get("cmd")
             if uid >= 0 and uid == dash_uid():
@@ -327,9 +331,12 @@ class Daemon:
                 # process that is cut off from its run in between is then "unknown", never a run without a topic.
                 topic = self.runs.topic_of(pid)
                 origin = self.runs.origin_of(pid)
-                made = await self.x.validate(ops=request.get("ops"))
-                job, ops = made["job"], made["view"]
+                job = next(self._job_numbers)
                 try:
+                    made = await (self.x.validate(job, line=line) if line is not None else
+                                  self.x.validate(job, ops=request.get("ops")))
+                    line = None  # (not kept: the job has the ops)
+                    ops = made["view"]
                     # The watchers' YouTube ops use their own reserve of quota and requests; only the bridge has it.
                     if any(o["op"] in self.facts.watcher_only for o in ops) and not await self.trusted(pid):
                         raise ToolError("youtube.ids/youtube.show are for watchers; use `youtube feed` / `youtube video`")
@@ -415,19 +422,22 @@ class Daemon:
     async def run(self, ops: list[dict], reason: Any, claimed_origin: Any = None, origin: str = "unknown",
                   own: bool = False, topic: str | None = None, asker: str = "") -> dict:
         """`ops`: parsed already (what `reconnect` and the tests have; `handle` gets its job from `validate`)."""
-        made = await self.x.adopt(ops)
+        job = next(self._job_numbers)
         try:
-            resp = await self._run_job(made["job"], made["view"], reason, claimed_origin, origin, own, topic, asker)
+            made = await self.x.adopt(job, ops)
+            return await self._run_job(job, made["view"], reason, claimed_origin, origin, own, topic, asker)
         finally:
-            await self.x.end(made["job"])
-        return resp
+            await self.x.end(job)
 
     def _kept_tokens(self) -> list[str]:
         """The files that requests still waiting (or approved) are waiting for."""
-        self.approvals.expire()
-        return sorted(ops_attach.kept_tokens([text for (text,) in self.approvals.db.execute(
-            "SELECT ops FROM approvals WHERE status IN ('pending', 'approved') AND "
-            f"ops LIKE '%\"{ops_attach.OP}\"%'")]))
+        query = ("SELECT ops FROM approvals WHERE status IN ('pending', 'approved') AND "
+                 f"ops LIKE '%\"{ops_attach.OP}\"%'")
+        rows = [text for (text,) in self.approvals.db.execute(query)]
+        if rows:  # (nothing to keep: nothing to expire, as before the split)
+            self.approvals.expire()
+            rows = [text for (text,) in self.approvals.db.execute(query)]
+        return sorted(ops_attach.kept_tokens(rows))
 
     def _uses_of(self, origin: str) -> list[str] | None:
         """What a watcher's spec says it may use (for the places of a search); None when it isn't an active watcher."""
@@ -560,12 +570,12 @@ class Daemon:
             grants = None if always_ask else fin["grants"]
             # (The checkout side's clock is only asked for the ops that wait one at a time.)
             now = (await self.x.now())["now"] if ops[0]["op"] in WAITS_ONE else 0.0
-            self._check_waiting(ops, now)
             sends = any(o["op"] == "telegram.send" for o in ops)
             if sends:  # the duplicate guard also sees requests that are waiting: checked and noted in one step (R5)
                 await self.x.requested(job)
             try:
-                # R2: every limit again, with no await between it and the insert it protects.
+                # R2: every limit, with no await between it and the insert it protects (the early check of "already
+                # waiting" is the one before the lookups above: same first error, no needless lookups).
                 self._check_caps(bool(telegram))
                 self._check_waiting(ops, now)
                 approval_id = self.approvals.add(
@@ -1177,9 +1187,10 @@ class Daemon:
             if isinstance(ttl, bool) or not isinstance(ttl, (int, float)) or not 60 <= ttl <= MAX_ACTION_TTL:
                 raise ToolError("ttl_seconds must be between 60 and 3 days")
             run_id = req.get("run") if isinstance(req.get("run"), str) else None
-            made = await self.x.validate(ops=req.get("ops"))
-            job, ops = made["job"], made["view"]
+            job = next(self._job_numbers)
             try:
+                made = await self.x.validate(job, ops=req.get("ops"))
+                ops = made["view"]
                 resp = await self.watcher_action(parsed[0], parsed[1], parsed[2], step, job, ops, req.get("reason"),
                                                  idem, float(ttl), run_id, agent=False)
                 return (await self.x.mask_reply(resp, [o["op"] for o in ops]))["reply"]
@@ -1699,13 +1710,13 @@ class Daemon:
             for r in rows
         ))
 
-    async def _while_there(self, request: dict, pid: int, rd: asyncio.StreamReader) -> dict | None:
+    async def _while_there(self, request: dict, pid: int, rd: asyncio.StreamReader, line: bytes | None = None) -> dict | None:
         """A sign-in asks the owner on their phone: it ends when the command that wanted it is gone (None). Everything else
         runs on as before."""
         ops = request.get("ops")
         if not (isinstance(ops, list) and any(isinstance(o, dict) and str(o.get("op")).startswith("signin.") for o in ops)):
-            return await self.handle(request, pid)
-        work, gone = asyncio.create_task(self.handle(request, pid)), asyncio.create_task(rd.read(1))
+            return await self.handle(request, pid, **({"line": line} if line is not None else {}))
+        work, gone = asyncio.create_task(self.handle(request, pid, **({"line": line} if line is not None else {}))), asyncio.create_task(rd.read(1))
         try:
             await asyncio.wait({work, gone}, return_when=asyncio.FIRST_COMPLETED)
             if work.done():
@@ -1724,9 +1735,12 @@ class Daemon:
     async def connection(self, rd: asyncio.StreamReader, wr: asyncio.StreamWriter) -> None:
         try:
             try:
-                request = json.loads(await asyncio.wait_for(rd.readline(), 10))
+                line = await asyncio.wait_for(rd.readline(), 10)
+                request = json.loads(line)
                 if not isinstance(request, dict):
                     raise ValueError
+                if not getattr(self.x, "takes_lines", False):
+                    line = None  # (one process: the ops are read from `request`, the line isn't kept)
             except (ValueError, asyncio.TimeoutError):
                 response = {"ok": False, "error": "bad request"}
             else:
@@ -1734,7 +1748,7 @@ class Daemon:
                 if self._brings_file(request) and self.runs.origin_of(pid) == "private":  # (anyone else is refused at once)
                     # One at a time from fetching it until it has been taken: each needs several times its size in memory.
                     async with self._files:
-                        response = await self.handle(request, pid)
+                        response = await self.handle(request, pid, **({"line": line} if line is not None else {}))
                         wr.write(json.dumps(response).encode() + b"\n")
                         response = None
                         try:
@@ -1744,7 +1758,7 @@ class Daemon:
                     return
                 uid = peer_uid(wr)
                 response = await (self.handle(request, pid, uid) if request.get("cmd") in HUB or uid == dash_uid() >= 0
-                                  else self._while_there(request, pid, rd))
+                                  else self._while_there(request, pid, rd, line))
                 if response is None:
                     return
             wr.write(json.dumps(response).encode() + b"\n")

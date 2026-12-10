@@ -38,6 +38,10 @@ READS = frozenset({"device.state", "device.apps", "device.screen", "device.scree
                    "device.find", "device.wait", "device.wake"})
 WRITES = frozenset({"device.open", "device.install", "device.tap", "device.press", "device.type", "device.swipe",
                     "device.key", "device.remove", "device.settings", "device.clear", "device.permission"})
+# Every op that changes something on Ampi's phone or its box, until the hub's modes are known (the executor refuses all of
+# these until then). `device.stop` is left out on purpose (it only takes Ampi's hands off the phone: stricter, and must
+# work at once); `device.wake` only turns the screen on and is listed among the reads.
+CHANGES = WRITES | {"device.adopt"}
 ALWAYS_ASK = frozenset({"device.remove", "device.clear", "device.permission"})  # whatever the app's mode
 # The phone's own settings Ampi may change (each asks: they are changes in Settings, which is never "full").
 SETTINGS = {"sound": "on or off (everything muted)", "volume_media": "0-100", "volume_ring": "0-100",
