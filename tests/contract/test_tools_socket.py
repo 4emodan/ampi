@@ -29,6 +29,10 @@ def test_socket_mode_is_0660(tools):
 
 def test_a_stale_file_at_the_socket_path_is_replaced(ct, targets):
     d = start_daemon(ct, targets, stale_socket=True)
+    # (the daemon binds the socket, then sets its mode: look for the mode for a few seconds, not at the first instant)
+    deadline = time.monotonic() + 5
+    while mode_of(d.sock) != 0o660 and time.monotonic() < deadline:
+        time.sleep(0.05)
     assert mode_of(d.sock) == 0o660
     assert d.call({"cmd": "x"}) == UNKNOWN_X
 

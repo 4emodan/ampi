@@ -15,6 +15,8 @@ class LinkedExecutor:
     """What `Daemon.x` is in link mode: the calls of the executor, over a link built in whatever loop is running (the
     tests use many `asyncio.run`s), serving the one local Executor at the other end."""
 
+    takes_lines = True
+
     def __init__(self, local: Executor):
         self.local = local
         self._tg_lock = local._tg_lock  # (the tests hold it to make a Telegram write wait: it is the executor's own)

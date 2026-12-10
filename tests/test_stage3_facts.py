@@ -4,7 +4,7 @@ import inspect
 import json
 from pathlib import Path
 
-from ampi_tools import keeper, server
+from ampi_tools import hub_data, keeper, permissions, server
 from ampi_tools.executor import Executor
 from ampi_tools.ops import Policy, Services
 
@@ -12,11 +12,30 @@ VECTORS = Path(__file__).with_name("vectors")
 
 # The generic rules of the Python front (R1-R5 of docs/rust/stage3-tools-front.md and what they read).
 RULE_FUNCTIONS = {
+    "Daemon.handle": server.Daemon.handle,
     "Daemon.run": server.Daemon.run,
     "Daemon._run_job": server.Daemon._run_job,
     "Daemon._check_caps": server.Daemon._check_caps,
     "Daemon._check_waiting": server.Daemon._check_waiting,
     "Daemon.decide": server.Daemon.decide,
+    "Daemon._decide_device": server.Daemon._decide_device,
+    "Daemon._decide_settings": server.Daemon._decide_settings,
+    "Daemon._decide_activate": server.Daemon._decide_activate,
+    "Daemon.ask_device": server.Daemon.ask_device,
+    "Daemon.ask_settings": server.Daemon.ask_settings,
+    "Daemon._ask_phone": server.Daemon._ask_phone,
+    "Daemon._await_phone": server.Daemon._await_phone,
+    "Daemon.watch_cmd": server.Daemon.watch_cmd,
+    "Daemon.watch_propose": server.Daemon.watch_propose,
+    "Daemon.web_cmd": server.Daemon.web_cmd,
+    "Daemon.topic_cmd": server.Daemon.topic_cmd,
+    "Daemon._uses_of": server.Daemon._uses_of,
+    "Daemon._kept_tokens": server.Daemon._kept_tokens,
+    "Daemon._where": server.Daemon._where,
+    "Daemon.status_of": server.Daemon.status_of,
+    "Daemon.list_text": server.Daemon.list_text,
+    "Daemon._while_there": server.Daemon._while_there,
+    "Daemon.connection": server.Daemon.connection,
     "Daemon._decide_watch_action": server.Daemon._decide_watch_action,
     "Daemon.watcher_action": server.Daemon.watcher_action,
     "Daemon._watcher_action": server.Daemon._watcher_action,
@@ -28,13 +47,29 @@ RULE_FUNCTIONS = {
     "Daemon._may_see": server.Daemon._may_see,
     "Daemon.still_allowed": server.Daemon.still_allowed,
     "Facts.critical": server.Facts.critical,
+    "Permissions.mode": permissions.Permissions.mode,
+    "Permissions._mode": permissions.Permissions._mode,
+    "Permissions._own_mode": permissions.Permissions._own_mode,
+    "Permissions.refuse": permissions.Permissions.refuse,
+    "Permissions.refuse_lost": permissions.Permissions.refuse_lost,
+    "Permissions.restricted": permissions.Permissions.restricted,
+    "hub_data.phone_now": hub_data.phone_now,
+    "hub_data.phone_set": hub_data.phone_set,
+    "hub_data.base_value": hub_data.base_value,
+    "hub_data.hub_modes": hub_data.hub_modes,
+    "hub_data.set_": hub_data.set_,
+    "hub_data.stop": hub_data.stop,
+    "hub_data.resume": hub_data.resume,
+    "hub_data.pause": hub_data.pause,
+    "Executor.finalize": Executor.finalize,
+    "Executor._rejudge": Executor._rejudge,
     "keeper.route_fits": keeper.route_fits,
     "keeper.actual_route": keeper.actual_route,
     "keeper.parse_origin": keeper.parse_origin,
 }
 # Fill in with the hash printed by test_rule_functions_are_unchanged when a rule is changed on purpose, after the
 # Rust front has been changed the same way.
-RULES_HASH = "425d2f13d8617da94df261a7128b6db54665ce8133bbcb1d2906fe164a2997a1"
+RULES_HASH = "8a7efbc733effd5b503dcd83fd0530a2c187eca81c4d7727b8405cdf78d5e5c8"
 
 
 def rules_hash() -> str:

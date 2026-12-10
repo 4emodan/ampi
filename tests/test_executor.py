@@ -19,7 +19,7 @@ def test_a_view_leaves_out_the_data_of_an_upload(tools):
     d, _, _ = tools()
     ops = [{"op": "todoist.attach", "args": {"id": "1", "name": "map.pdf", "path": "inbox/x/map.pdf",
                                              "data": base64.b64encode(b"%PDF-1.4").decode()}}]
-    made = go(d.x.validate(ops=ops))
+    made = go(d.x.validate(1, ops=ops))
     assert "data" not in made["view"][0]["args"] and made["view"][0]["args"]["name"] == "map.pdf"
 
 
@@ -27,7 +27,7 @@ def test_execute_needs_a_known_mode_and_runs_a_job_once(tools):
     d, td, _ = tools()
 
     async def main():
-        job = (await d.x.validate(ops=ADD))["job"]
+        job = (await d.x.validate(1, ops=ADD))["job"]
         for bad in (None, "", "manual"):
             with pytest.raises(ToolError, match="bad mode"):
                 await d.x.execute(job, mode=bad)
@@ -47,7 +47,7 @@ def test_a_finished_job_is_gone(tools):
     d, _, _ = tools()
 
     async def main():
-        job = (await d.x.validate(ops=ADD))["job"]
+        job = (await d.x.validate(1, ops=ADD))["job"]
         await d.x.end(job)
         with pytest.raises(ToolError):
             await d.x.execute(job, mode="auto")

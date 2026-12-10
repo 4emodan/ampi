@@ -17,7 +17,9 @@ class Hold:
     """`Hold(d, "finalize")`: the nth call of that executor call waits until `release.set()`. `entered` is set when it is
     held. Create it inside the running loop of the test."""
 
-    def __init__(self, d, name: str, nth: int = 1):
+    def __init__(self, d, name: str, nth: int = 1, after: bool = False):
+        """`after`: the call is made, and its answer is held back (the executor has done what it does; the front hasn't
+        heard yet), instead of the call itself."""
         self.entered = asyncio.Event()
         self.release = asyncio.Event()
         self.count = 0
@@ -26,10 +28,15 @@ class Hold:
 
         async def held(*args: Any, **kw: Any) -> Any:
             self.count += 1
-            if self.count == nth:
+            mine = self.count == nth
+            if mine and not after:
                 self.entered.set()
                 await self.release.wait()
-            return await original(*args, **kw)
+            result = await original(*args, **kw)
+            if mine and after:
+                self.entered.set()
+                await self.release.wait()
+            return result
 
         setattr(x, name, held)
 

@@ -217,7 +217,7 @@ def test_one_at_a_time_until_it_was_taken(tmp_path):
     d, log = daemon(tmp_path), []
     d.runs = type("R", (), {"origin_of": lambda self, pid: "private"})()
 
-    async def handle(req, pid):
+    async def handle(req, pid, line=None):
         log.append("start")
         await asyncio.sleep(0.05)
         return {"ok": True, "file": {"data": "x"}}
