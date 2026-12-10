@@ -60,12 +60,11 @@ def encode_parts(msg: dict) -> tuple[bytes, bytes | None]:
     if body is None:
         for key in SPILL:
             if key in head:
-                text = json.dumps(head[key], separators=(",", ":"), ensure_ascii=False)
-                if len(text) > INLINE:
-                    body = text.encode("utf-8", "surrogatepass")
+                data = json.dumps(head[key], separators=(",", ":"), ensure_ascii=False).encode("utf-8", "surrogatepass")
+                if len(data) > INLINE:  # (bytes, not characters: so does the header's own limit)
+                    body = data
                     del head[key]
                     head["in_body"] = key
-                    break
                 break
     elif not isinstance(body, bytes):
         body = bytes(body)

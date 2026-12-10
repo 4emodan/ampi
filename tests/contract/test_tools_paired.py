@@ -33,7 +33,8 @@ while True:
         while part := s.recv(65536):
             raw += part
     reply = json.loads(raw)
-    if reply.get("status") != "pending" or time.monotonic() > deadline:
+    # ("approved" is a moment, between the tap and the work being done; `request --wait` waits through it too)
+    if reply.get("status") not in ("pending", "approved") or time.monotonic() > deadline:
         print(json.dumps(reply))
         break
     time.sleep(0.1)

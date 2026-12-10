@@ -52,6 +52,10 @@ def test_large_arguments_results_and_a_raw_request_go_in_the_body_not_the_header
     assert read_one(line + body) == {"id": 3, "call": "finalize", "args": {"job": 1, "ops": big}}
     line, body = link.encode_parts({"re": 3, "ok": True, "result": {"ops": big}})
     assert json.loads(line)["in_body"] == "result" and read_one(line + body)["result"] == {"ops": big}
+    # what counts is bytes: just under INLINE characters of emoji are four times that, more than a header may have
+    emoji = "😀" * (link.INLINE - 20)
+    line, body = link.encode_parts({"re": 3, "ok": True, "result": {"text": emoji}})
+    assert json.loads(line)["in_body"] == "result" and read_one(line + body)["result"] == {"text": emoji}
     # the request line of `validate` is the body as it is (no second encoding), and comes back as the argument
     raw = ('{"cmd": "run", "ops": "' + big + '"}').encode("utf-8")
     line, body = link.encode_parts({"id": 4, "call": "validate", "args": {"job": 9}, "raw": "line", "body": raw})
