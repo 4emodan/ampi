@@ -99,8 +99,8 @@ guard = ["Ampi", "@your_ampi_bot"]              # how Ampi's bot chat is titled 
   (numbered elements, as `device screen`), `device wait TEXT` (reads about once a second, 30 s at most) and `device
   wake` (screen on). Same rules as reading the screen.
 - **The hub's Phone page** shows each app's mode (from config.toml, from the phone's last `device apps`, and those set
-  there) and changes it: stricter at once, looser only after the owner's Approve in Telegram (and their fingerprint
-  when `confirm_on_phone` is on). What is set there is kept in ampi-tools' database over config.toml's; `guard` and
+  there) and changes it, at once; looser only after the owner's Approve in Telegram and their fingerprint when
+  `confirm_on_phone` is on. What is set there is kept in ampi-tools' database over config.toml's; `guard` and
   `confirm_on_phone` stay config.toml's only.
 - **guard**: Telegram on the phone is signed in as the owner, so a press on an Approve button in Ampi's own chat would
   count as theirs. Whenever a Telegram app shows a title (top fifth of the screen) equal to one of these names, or

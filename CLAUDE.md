@@ -84,7 +84,7 @@ src/ampi_tools/         optional Todoist, Gmail, YouTube, Threads, Instagram wit
   permissions.py, report.py, hub_data.py
                         the owner's settings per action, adapter and watcher (off / ask / built-in / report), checked in
                         server.py; the report of what watchers did without asking; what the hub's pages show and change
-                        (looser: only after approval in Telegram)
+                        (at once, looser too: docs/adr/0001), and Ampi's requests answered there
   hub.py, hub_static/   the Ampi hub: overview, abilities, watchers, activity, address book (over SSH)
   ops_phone.py          the owner's phone: notifications, alarms, timers (private chat; groups and forwarded messages ask)
   ops_signin.py         logins saved on the phone (private chat only): asks ampi-signin, gets only the outcome

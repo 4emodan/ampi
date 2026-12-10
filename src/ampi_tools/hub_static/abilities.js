@@ -62,7 +62,7 @@
       const c = Object.values(changes());
       save.disabled = !c.length;
       hint.textContent = !c.length ? "" : c.some(([a, b]) => RANK[b] > RANK[a])
-        ? `${c.length} changed. What is looser waits for your Approve in Telegram.` : `${c.length} changed. Takes effect at once.`;
+        ? `${c.length} changed. Some of it is looser than now.` : `${c.length} changed. Takes effect at once.`;
     };
     out.append(box, el("div", { class: "bar" }, save, button("Undo", async () => { want = {}; draw(opened(box)); }), hint));
     bar();
@@ -97,7 +97,7 @@
     try {
       const r = await api("POST", "api/set", { scope, changes: c });
       await load(open);
-      say([r.changed ? `${r.changed} made stricter.` : "", r.approval ? `Request #${r.approval} waits for your Approve in Telegram (30 minutes), then reload.` : ""].join(" ").trim());
+      say([r.changed ? `${r.changed} changed.` : "", r.approval ? `Request #${r.approval} waits for your Approve in Telegram (30 minutes), then reload.` : ""].join(" ").trim());
     } catch (e) { await load(open).catch(() => {}); say(e.message, true); }
   }
   window.addEventListener("beforeunload", (e) => { if (Object.keys(changes()).length) e.preventDefault(); });

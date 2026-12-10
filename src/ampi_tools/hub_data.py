@@ -1,5 +1,7 @@
 """What the Ampi hub's pages show and change. Runs in the ampi-tools daemon (the only writer); the hub asks over its socket,
-checked by user id. Anything looser than now is only requested here: the owner approves it in Telegram."""
+checked by user id. The dashboard is the owner (docs/adr/0001): what they save applies at once and is reported in
+Telegram, and Ampi's requests can be answered there. Only while approvals need the owner's fingerprint (confirm_on_phone)
+is anything looser still asked for first."""
 
 from __future__ import annotations
 
@@ -166,10 +168,55 @@ def set_(d: Any, scope: Any, changes: Any) -> dict:
             raise ToolError("something was changed meanwhile; reload the page")
     stricter = {op: c for op, c in changes.items() if perms.RANK[c[1]] < perms.RANK[c[0]]}
     looser = {op: c for op, c in changes.items() if op not in stricter}
+    if not d.owner_edits_ask():
+        d.permissions.apply(scope, changes, "dashboard")
+        return {"ok": True, "changed": len(changes), "approval": None}
     approval = d.ask_settings(scope, looser) if looser else None
     if stricter:
         d.permissions.apply(scope, stricter, "hub")
     return {"ok": True, "changed": len(stricter), "approval": approval}
+
+
+def loosen(d: Any, scope: str, changes: dict, extra: dict) -> dict:
+    """The owner's own change: applied now, or asked for first while approvals need their fingerprint."""
+    if d.owner_edits_ask():
+        return {"ok": True, "changed": 0, "approval": d.ask_settings(scope, changes, extra)}
+    check_extra(d, scope, extra)
+    if changes:
+        check_changes(d, scope, changes)
+        d.permissions.apply(scope, changes, "dashboard")
+    apply_extra(d, scope, extra, "dashboard")
+    return {"ok": True, "changed": 1, "approval": None}
+
+
+TOLD_LINES = 25
+
+
+def told(d: Any, cmd: str, req: dict, out: dict) -> str:
+    """What the owner's change in the dashboard was, for the notice in Telegram."""
+    scope, lines = str(req.get("scope") or "chat"), []
+    names = ", ".join(str(s).split("/", 1)[-1] for s in req.get("scopes") or [])
+    if cmd in ("hub.set", "hub.phoneset"):
+        from . import ops_device as dev
+        rank = perms.RANK if cmd == "hub.set" else dev.RANK
+        pairs = {k: c for k, c in req["changes"].items() if not out.get("approval") or rank[c[1]] < rank[c[0]]}
+        what = f"what {perms.words(scope)} may do" if cmd == "hub.set" else "what Ampi may do on her phone"
+        lines = [f"• {'every app not listed' if k == '*' else k}: {old} → {new}" for k, (old, new) in pairs.items()]
+    elif cmd == "hub.role":
+        what, role = f"the role of {perms.words(scope)}", d.permissions.role(scope)
+        lines = [clean_block(role[:600]) + (" …(cut)" if len(role) > 600 else "") if role else "(none)"]
+    elif cmd == "hub.deliver":
+        what = f"messages of {perms.words(scope)} go to {perms.words(req['topic']) if req.get('topic') else 'the main chat'}"
+    elif cmd == "hub.pause":
+        what = f"paused {names}"
+    elif cmd == "hub.resume":
+        what = "everything is on again" if req.get("everything") is True else f"turned on {names}"
+    else:
+        what = {"hub.stop": "everything was stopped", "hub.revoke": "a permission was removed",
+                "hub.forget": "a topic was forgotten"}.get(cmd, "something was changed")
+    if len(lines) > TOLD_LINES:
+        lines = [*lines[:TOLD_LINES], f"… and {len(lines) - TOLD_LINES} more (Log in the dashboard)"]
+    return "\n".join([f"🔧 Dashboard: {what}", *lines, "Not you? Send /dashboard off"])
 
 
 def waiting(d: Any, scope: str) -> dict[str, str]:
@@ -302,8 +349,41 @@ def pending(d: Any) -> list[dict]:
     d.approvals.expire()
     return [{"id": r["id"], "at": r["created"], "expires": r.get("expires"), "kind": r.get("kind") or "chat",
              "summary": d._mask_obj((r["summary"] or "")[:400], "all")}
-            for r in d.approvals.recent(200) if r["status"] == "pending" and "info." not in (r.get("ops") or "")
-            and not is_social_request(r)]
+            for r in d.approvals.recent(200) if r["status"] == "pending" and on_pages(r)]
+
+
+def on_pages(r: dict) -> bool:
+    """Personal info and social-mode requests stay in Telegram: the pages never show them."""
+    return "info." not in (r.get("ops") or "") and not is_social_request(r)
+
+
+def request_row(d: Any, rid: Any) -> dict:
+    d.approvals.expire()
+    r = d.approvals.get(rid) if isinstance(rid, int) and not isinstance(rid, bool) else None
+    if r is None or not on_pages(r):
+        raise ToolError("there is no such request here; some can only be answered in Telegram")
+    return r
+
+
+def buttons(r: dict) -> list[dict]:
+    """The request's buttons, as in Telegram (approvals.buttons_for). `confirm`: high risk, asked twice."""
+    if r["status"] != "pending" or json.loads(r.get("meta") or "{}").get("confirming"):
+        return []
+    twice = json.loads(r.get("confirm_keys") or "null") or []
+    choices = json.loads(r.get("choices") or "null")
+    if not choices:
+        choices = [{"key": "approve", "label": "✅ Approve"}, {"key": "reject", "label": "❌ Reject"}]
+        if json.loads(r.get("grants") or "null"):
+            choices.insert(1, {"key": "always", "label": "✅ + always here (30 days)"})
+    return [{"key": c["key"], "label": c["label"], "confirm": c["key"] in twice} for c in choices]
+
+
+def request(d: Any, rid: Any) -> dict:
+    """One request in full."""
+    r = request_row(d, rid)
+    return {"ok": True, "id": r["id"], "at": r["created"], "expires": r.get("expires"), "kind": r.get("kind") or "chat",
+            "status": r["status"], "buttons": buttons(r),
+            **{k: d._mask_obj(r.get(k) or "", "all") for k in ("summary", "reason", "result")}}
 
 
 def home(d: Any) -> dict:
@@ -410,7 +490,7 @@ def resume(d: Any, scopes: Any, everything: bool) -> dict:
             return {"ok": True, "changed": 1}
         raise ToolError("nothing to turn on")
     extra = {**({"resume": again} if again else {}), **({"unstop": True} if everything else {})}
-    return {"ok": True, "changed": 0, "approval": d.ask_settings("chat", changes, extra)}
+    return loosen(d, "chat", changes, extra)
 
 
 def activity_rows(d: Any, limit: int, before: Any = None, name: Any = None, op: Any = None, status: Any = None) -> list[dict]:
@@ -483,11 +563,12 @@ def phone_set(d: Any, changes: Any) -> dict:
     for app, (old, _) in changes.items():
         if phone_now(d, app) != old:
             raise ToolError("something was changed meanwhile; reload the page")
-    stricter = {a: c for a, c in changes.items() if dev.RANK[c[1]] < dev.RANK[c[0]]}
+    asks = d.owner_edits_ask()
+    stricter = {a: c for a, c in changes.items() if not asks or dev.RANK[c[1]] < dev.RANK[c[0]]}
     looser = {a: c for a, c in changes.items() if a not in stricter}
     side = d.services.device_side
-    if stricter:  # first: a request still waiting for one of these apps is left out of the new one
-        d.permissions.set_device_modes(stricter, "hub", {a: dev.base_value(side, a) for a in stricter})
+    if stricter:  # (all of it, unless looser modes ask) first: a request still waiting for one of these is left out of the new one
+        d.permissions.set_device_modes(stricter, "hub" if asks else "dashboard", {a: dev.base_value(side, a) for a in stricter})
         dev.apply_modes(side, d.permissions.device_modes())
     approval = d.ask_device(looser) if looser else None
     return {"ok": True, "changed": len(stricter), "approval": approval}
@@ -499,6 +580,8 @@ def answer(d: Any, cmd: str, req: dict) -> dict:
         return overview(d)
     if cmd == "hub.home":
         return home(d)
+    if cmd == "hub.request":
+        return request(d, req.get("id"))
     if cmd == "hub.topics":
         return {"ok": True, "topics": topics(d)}
     if cmd == "hub.given":
@@ -522,7 +605,7 @@ def answer(d: Any, cmd: str, req: dict) -> dict:
         role = check_role(req.get("role"))
         if role == d.permissions.role(scope):
             raise ToolError("that is the role now")
-        return {"ok": True, "changed": 0, "approval": d.ask_settings(scope, {}, {"role": [d.permissions.role(scope), role]})}
+        return loosen(d, scope, {}, {"role": [d.permissions.role(scope), role]})
     if cmd == "hub.forget":
         check_scope(d, scope)
         if perms.kind(scope) != "topic" or d.permissions.all(scope) or d.permissions.role(scope) \
@@ -537,7 +620,7 @@ def answer(d: Any, cmd: str, req: dict) -> dict:
             extra = {"deliver": [d.permissions.delivery(scope), topic]}
             check_extra(d, scope, extra)
             check_scope(d, topic)
-            return {"ok": True, "changed": 0, "approval": d.ask_settings(scope, {}, extra)}
+            return loosen(d, scope, {}, extra)
         for r in d.approvals.recent(100):
             if r["status"] == "pending" and r.get("kind") == "settings.change":
                 m = json.loads(r.get("meta") or "{}")
@@ -556,8 +639,7 @@ def answer(d: Any, cmd: str, req: dict) -> dict:
     if cmd == "hub.activity":
         asked = [{"id": r["id"], "at": r["created"], "status": r["status"], "kind": r.get("kind") or "chat",
                   "summary": d._mask_obj((r["summary"] or "")[:600], "all")}
-                 for r in d.approvals.recent(60) if r.get("kind") != "watch.action"
-                 and "info." not in (r.get("ops") or "") and not is_social_request(r)]
+                 for r in d.approvals.recent(60) if r.get("kind") != "watch.action" and on_pages(r)]
         acts = activity_rows(d, 60, req.get("before"), req.get("name"), req.get("op"), req.get("status"))
         return {"ok": True, "watchers": acts, "chat": asked, "changes": d.permissions.log(50), "pending": pending(d)}
     raise ToolError("unknown command")
