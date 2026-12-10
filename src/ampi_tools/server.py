@@ -44,7 +44,7 @@ from .ops import (
     prepare, shares_with_others, summarize, validate,
 )
 from . import web_sessions
-from . import cards, hub_data, permissions as perms, report, watch_spec as ws
+from . import cards, hub_data, hub_info, permissions as perms, report, watch_spec as ws
 from .keeper import (
     ACTIVATE_TTL, ALL_WATCHERS_PENDING_CAP, DEFAULT_ACTION_TTL, MAX_ACTION_TTL, ORIGIN_RE, WATCHER_PENDING_CAP, Keeper,
     actual_route, b64decode_files, b64encode_files, parse_origin, resolve_routes, route_fits,
@@ -81,7 +81,8 @@ ADMIN = {"approvals.pending", "approvals.notified", "approvals.decide", "notices
 # The hub (the same user as this service; Ampi and the bridge run as another).
 HUB = {"hub.overview", "hub.activity", "hub.abilities", "hub.watchers", "hub.set", "hub.home", "hub.topics", "hub.role", "hub.pause",
        "hub.resume", "hub.stop", "hub.forget", "hub.deliver", "hub.given", "hub.revoke", "hub.phone", "hub.phoneset",
-       "hub.request", "hub.decide"}
+       "hub.request", "hub.decide", "hub.info", "hub.infosave", "hub.infodelete"}
+HUB_ASYNC = {"hub.decide", "hub.infosave"}
 WATCHER_ONLY = {"youtube.ids", "youtube.show", "gmail.meta"} | ops_social.WATCHER_ONLY
 ACTIVATE_CHOICES = [{"key": "all", "label": "✅ Turn on and allow all"},
                     {"key": "ask", "label": "▶️ Turn on, ask each time"},
@@ -234,15 +235,15 @@ class Daemon:
         try:
             cmd = request.get("cmd")
             if uid >= 0 and uid == dash_uid():
-                if cmd == "hub.decide":
+                if cmd in HUB_ASYNC:
                     self.web.check(request.get("session"))
-                    return await self.hub_decide(request)
+                    return await self.hub_async(cmd, request)
                 return self.web_cmd(cmd, request)  # (nothing else for that user)
             if cmd in HUB:
                 if uid < 0 or uid != os.geteuid():
                     raise ToolError("only for the Ampi hub")
-                if cmd == "hub.decide":
-                    return await self.hub_decide(request)
+                if cmd in HUB_ASYNC:
+                    return await self.hub_async(cmd, request)
                 return self.hub_cmd(cmd, request)
             if cmd in ADMIN and not await self.trusted(pid):
                 raise ToolError("only the owner can answer approval requests (Telegram buttons)")
@@ -886,7 +887,15 @@ class Daemon:
 
     def hub_cmd(self, cmd: str, req: dict) -> dict:
         """One page or change of the dashboard. The owner hears of every change in Telegram."""
-        out = hub_data.answer(self, cmd, req)
+        return self._hub_tell(cmd, req, hub_data.answer(self, cmd, req))
+
+    async def hub_async(self, cmd: str, req: dict) -> dict:
+        """The dashboard's commands that wait for something (HUB_ASYNC)."""
+        if cmd == "hub.decide":
+            return await self.hub_decide(req)
+        return self._hub_tell(cmd, req, await hub_info.save(self, req))
+
+    def _hub_tell(self, cmd: str, req: dict, out: dict) -> dict:
         if out.get("changed") and self.tg_store:
             self.tg_store.notice(hub_data.told(self, cmd, req, out))
         return out

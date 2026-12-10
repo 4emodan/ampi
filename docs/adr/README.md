@@ -26,3 +26,4 @@ What follows, the bad included, and what is still open.
 | | |
 |---|---|
 | [0001](0001-dashboard-is-the-owner.md) | The dashboard counts as the owner |
+| [0002](0002-personal-info-in-the-dashboard.md) | Personal info is shown and changed in the dashboard |

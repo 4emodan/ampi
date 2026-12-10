@@ -34,5 +34,6 @@ Whoever is signed in to the dashboard is the owner and may change anything it of
   What protects it: a link that works once and for 5 minutes, sessions of at most 12 hours (one hour without use), the
   report of every sign-in and change, and `/dashboard off`.
 - Requests about personal info and from social mode are still only in Telegram: the pages never show their content.
+  (Personal info: changed by [ADR 0002](0002-personal-info-in-the-dashboard.md).)
 - A request answered in the dashboard keeps its buttons in Telegram; a tap there says it was already answered.
 - The older pages (the hub over SSH, dash.py) apply edits at once too, but can't answer requests.

@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from . import ops_flow, permissions as perms, watch_spec as ws
+from . import hub_info, ops_flow, permissions as perms, watch_spec as ws
 from .cards import LABELS
 from .ops import ALWAYS_CRITICAL, OPS, clean_block
 from .ops_checkout import PRIVATE_ONLY
@@ -211,6 +211,8 @@ def told(d: Any, cmd: str, req: dict, out: dict) -> str:
         what = f"paused {names}"
     elif cmd == "hub.resume":
         what = "everything is on again" if req.get("everything") is True else f"turned on {names}"
+    elif cmd in ("hub.infosave", "hub.infodelete"):
+        what = out["what"]
     else:
         what = {"hub.stop": "everything was stopped", "hub.revoke": "a permission was removed",
                 "hub.forget": "a topic was forgotten"}.get(cmd, "something was changed")
@@ -307,8 +309,7 @@ def overview(d: Any) -> dict:
             for w in (d.keeper.list_all() if d.keeper else [])]
     auto += [row(f"Booking script {f['name']}", f["title"], "server: /home/ampitools/flows") for f in flows(d)]
     chat = [row("Tone and character", "", "Telegram: /persona"), row("Answer only when tagged", "", "Telegram: /protect"),
-            row("Model", "", "Telegram: /model"), row("Places", "", "Address book"),
-            row("Personal info and cards", "", "server: ampi-tools info-set; Telegram: /info"),
+            row("Model", "", "Telegram: /model"), row("Personal info: you, places, cards, notes", "", "Info; server: ampi-tools info-set"),
             row("Groups and profiles", "", "server: /home/assistant/config.toml")]
     return {"ok": True, "sections": [
         {"title": "Accounts", "rows": accounts}, {"title": "What Ampi may do", "rows": rules},
@@ -349,18 +350,19 @@ def pending(d: Any) -> list[dict]:
     d.approvals.expire()
     return [{"id": r["id"], "at": r["created"], "expires": r.get("expires"), "kind": r.get("kind") or "chat",
              "summary": d._mask_obj((r["summary"] or "")[:400], "all")}
-            for r in d.approvals.recent(200) if r["status"] == "pending" and on_pages(r)]
+            for r in d.approvals.recent(200) if r["status"] == "pending" and on_pages(d, r)]
 
 
-def on_pages(r: dict) -> bool:
-    """Personal info and social-mode requests stay in Telegram: the pages never show them."""
-    return "info." not in (r.get("ops") or "") and not is_social_request(r)
+def on_pages(d: Any, r: dict) -> bool:
+    """Social-mode requests stay in Telegram: the pages never show them. Those about personal info too while the pages don't
+    show that either (hub_info.vault_of)."""
+    return not is_social_request(r) and ("info." not in (r.get("ops") or "") or not d.owner_edits_ask())
 
 
 def request_row(d: Any, rid: Any) -> dict:
     d.approvals.expire()
     r = d.approvals.get(rid) if isinstance(rid, int) and not isinstance(rid, bool) else None
-    if r is None or not on_pages(r):
+    if r is None or not on_pages(d, r):
         raise ToolError("there is no such request here; some can only be answered in Telegram")
     return r
 
@@ -584,6 +586,10 @@ def answer(d: Any, cmd: str, req: dict) -> dict:
         return request(d, req.get("id"))
     if cmd == "hub.topics":
         return {"ok": True, "topics": topics(d)}
+    if cmd == "hub.info":
+        return hub_info.show(d)
+    if cmd == "hub.infodelete":
+        return hub_info.delete(d, req)
     if cmd == "hub.given":
         return given(d)
     if cmd == "hub.phone":
@@ -639,7 +645,7 @@ def answer(d: Any, cmd: str, req: dict) -> dict:
     if cmd == "hub.activity":
         asked = [{"id": r["id"], "at": r["created"], "status": r["status"], "kind": r.get("kind") or "chat",
                   "summary": d._mask_obj((r["summary"] or "")[:600], "all")}
-                 for r in d.approvals.recent(60) if r.get("kind") != "watch.action" and on_pages(r)]
+                 for r in d.approvals.recent(60) if r.get("kind") != "watch.action" and on_pages(d, r)]
         acts = activity_rows(d, 60, req.get("before"), req.get("name"), req.get("op"), req.get("status"))
         return {"ok": True, "watchers": acts, "chat": asked, "changes": d.permissions.log(50), "pending": pending(d)}
     raise ToolError("unknown command")

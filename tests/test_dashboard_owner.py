@@ -132,9 +132,13 @@ def test_the_fingerprint_is_never_skipped(web):
     assert shown == [item["id"]] and not writes(gm) and len(store.unsent_notices()) == before
 
 
-def test_personal_info_and_social_requests_stay_in_telegram(web):
+def test_social_requests_stay_in_telegram_and_info_ones_while_the_fingerprint_is_on(web):
     d, _, _, ask = web
-    for ops, meta in (([{"op": "info.collect", "args": {}}], None), ([{"op": "igweb.like", "args": {}}], {"origin": "forwarded:social"})):
+    info = [{"op": "info.reveal", "args": {"fields": ["me.email"]}}]
+    aid = d.approvals.add(info, "Show Ampi your me.email", None)
+    assert "me.email" in run(ask("hub.request", id=aid))["summary"]
+    d.owner_edits_ask = lambda: True
+    for ops, meta in ((info, None), ([{"op": "igweb.like", "args": {}}], {"origin": "forwarded:social"})):
         aid = d.approvals.add(ops, "secret", None, meta=meta)
         for cmd in ("hub.request", "hub.decide"):
             out = run(ask(cmd, id=aid, choice="approve"))
