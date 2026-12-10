@@ -98,10 +98,12 @@ Where a call splits something that is atomic today:
 | 366→391 mode check, then the module checks | a mode gets stricter meanwhile | R4 (527 does this today too) |
 | 417→509 connect; 460→509 caps | two requests pass the same cap | R2 |
 | ops_telegram 422→513 duplicate text | two identical messages wait | R5 |
-| 420→422 attach cap, then the sweep | a file is deleted before its row exists | the sweep spares files younger than 600 s; saving a file and adding its row must take less. `finalize` for attachments therefore has a limit of 300 s |
-| 435-458 "does it ask" | a mode or grant changes | the loop changes nothing; R4. A Telegram grant is checked again by the writer's own caps |
+| 420→422 attach cap, then the sweep | a file is deleted before its row exists | the sweep spares files younger than 600 s; saving a file and adding its row must take less. `finalize` for attachments therefore gets a limit of 300 s **in the Rust front (3b)**; the Python front of 3a has no such limit and nothing in 3a depends on one |
+| 435-458 "does it ask" | a permission mode changes | the loop changes nothing; R4 |
+| 435-458→530 `fact` says an app is on full, a Telegram write needs no asking, or a site may be filled; then the owner makes it stricter (app off or on ask, a grant revoked, a site grant taken away) | on main the check and the run were one stretch, so the stricter setting won | `execute` judges again in the same synchronous stretch as the run (for an automatic Telegram write: after the lock is taken). `auto`: it repeats the `fact` calls this job was asked (what, index, origin, watcher), refuses with their error if one raises, and refuses ("the owner's settings changed just now") if an answer that was False is now True; a True that stays True (a watcher's, granted by the keeper) goes on working. For `checkout.fill` that ran on `resolved.granted` the site grant must still exist. `approved`: `ops_device.check(..., "private")` on the stored ops again. Nothing is recorded as done and nothing sent. The Telegram writer's own caps re-check counts and duplicates only, **not a grant**: the re-judging is what covers a revoked grant |
+| the caller of a request leaves between `validate` and its answer (a sign-in's command) | the job is left behind in the executor | the front chooses the job number and sends it with `validate` and `adopt`, so `finally: end(job)` covers every case; a cancelled call waits until the other side says it has stopped (4.6), so `end` can't overtake its `validate` |
 | 695→696, 1105→1106 busy, then claim | a scenario starts in between | `execute` checks busy again and refuses; the request is then finished as failed with today's text |
-| 696→719 claim, device check, execute | "stop everything" lands after `refuse` | R4: order is claim, device check, `refuse`, `execute` |
+| 696→719 claim, device check, execute | "stop everything" lands after `refuse`; an app on the phone is made stricter after the device check | R4: order is claim, device check, `refuse`, `execute`; `execute` (mode `approved`) checks the device mode of the stored ops again |
 | 1439/1448→1552, 1591→1614 key and limits of a watcher | limit exceeded, same key twice | R2 |
 | 1614→1622 approval, note, audit row | a second approval for one key; an audit row stuck at "requested" | R3, with R5 first |
 | 1247, 1259-1340 proposal | proposal replaced twice | lookups first; caps, claim of the old and insert of the new in one lock |
@@ -111,18 +113,25 @@ Where a call splits something that is atomic today:
 
 A split that isn't in this table is a review finding.
 
+Two re-checks are kept because the design lists them, but nothing can get between them and what they repeat, so they have
+no test of their own: the weekly and monthly payment counts before an automatic payment's audit row (a watcher pays one
+purchase at a time, `_paying`, and the counts change only with a payment of that very watcher; a test shows the guard), and
+`refuse` directly before a watcher's automatic action (the comparison of the mode with the mode it was judged by, one line
+earlier in the same stretch, catches every change `refuse` could). The Rust front keeps both; each costs a line.
+
 ## 4. The call points
 
-The front drives. `J` is the request's job: `validate` leaves the parsed ops in the executor under a number, the
-front gets a **view** (the ops without `data`), and later calls name the job. So a 25 MB attachment crosses once, and
-what is executed is the very object that was judged. The front always ends the job.
+The front drives. `J` is the request's job: `validate` leaves the parsed ops in the executor under a number **that the
+front chose** (and sends with `validate`/`adopt`; a number in use is refused), the front gets a **view** (the ops
+without `data`), and later calls name the job. So a 25 MB attachment crosses once, and what is executed is the very
+object that was judged. The front always ends the job, in a `finally` that starts before `validate` is called.
 
 ### 4.1 `run` (247-260, then 361-543)
 
 | # | Lines | Who | What |
 |---|---|---|---|
 | 1 | 253-254 | front | topic, then origin, from `/proc`, before any call (today right after `validate`; earlier is stricter) |
-| 2 | 247 | **call `validate`** | the raw request line → job and view, or today's error |
+| 2 | 247 | **call `validate`** | the job number and the raw request line (as a body, never parsed twice) → view, or today's error |
 | 3 | 249, 256 | front | watcher-only ops; `own` |
 | 4 | 366-371 | front | social origin; `refuse`; `refuse_lost` |
 | 5 | 372-382 | **call `checks`** | phone, device, wolt, meta app, feeds, firefox, signin, attach; then `free` if needed; then busy. One call: nothing of the front's is between them |
@@ -226,33 +235,60 @@ What is stored in the databases is never masked. One test checks each row of thi
 
 A client that leaves cancels its request only if an op starts with `signin.` (1700). The front runs every other
 request in its own task, so a dropped connection doesn't stop it. A cancelled one sends `cancel` for the open
-call and waits until the executor has stopped it. The single-file lock for email downloads, with its 60 s limit for
-taking the reply, stays in the front.
+call and **waits until the other side says it has stopped it** (`{"re": n, "ok": false, "kind": "stopped"}`), or the link
+closes: only then does the front go on (it ends the job), so an `end` can't overtake the `validate` it gave up. The
+other side sends that answer from the end of the cancelled task, also when the task never got to start. The single-file
+lock for email downloads, with its 60 s limit for taking the reply, stays in the front.
 
 ## 5. The link
 
-One socketpair, many calls at once, both directions. A message is one JSON header line and, if the header has
-`"body": N`, N bytes after it. Bodies carry what the front doesn't need to read: the request line, stored ops,
-finished replies.
+One socketpair, many calls at once, both directions. A message is one JSON header line (at most 1 MiB) and, if the
+header has `"body": N`, N bytes after it (at most 64 MiB). **Large content is always a body, never part of the
+header:**
+- the request line of `validate` and the stored ops of `execute`, `busy`, `device_check` and `drop` are the body as it is,
+  UTF-8, with `"raw": "<argument name>"` in the header (no second encoding: a Cyrillic request would otherwise grow
+  six-fold as `\uXXXX` text);
+- any other `args`, `result` or `hello` whose JSON is over 256 KiB is the body (UTF-8 JSON) with `"in_body": "args" |
+  "result" | "hello"` in the header: finished replies, the ops' JSON text from `finalize` and `prepare`.
+
+**Size rule.** A frame whose body is over 64 MiB is not sent: the call fails with a `ToolError`, and an answer that is too
+big is sent as an error answer instead (`kind: "tool"`). One oversized request or reply never ends the link for the
+others. A request line of the daemon's largest size (32 MB, of any characters) must get through.
+
+**A write that fails** (the other side stopped listening) stops the writing only. The reading goes on to the end of what the
+other side sent, every complete frame is handled (an answer that has arrived is not lost), and only then do the calls
+still waiting fail with a closed link. A call made after the failed write gets a closed link at once. A closed link is
+the front's exit(1), never an error value a rule reads.
+
+**A malformed frame** (header too long, not JSON, not an object, a wrong id, an unknown kind, a bad body length, a body
+that isn't JSON where it should be): the reason is logged (fixed text, never the content) and the link is closed.
+
+The executor's end (`ampi-tools execute`) takes the link from fd 0 and accepts only a **connected `AF_UNIX` stream socket
+with no name at either end** (a socketpair); a named, datagram, TCP, unconnected or listening socket, a pipe or a
+terminal is refused. It moves it to a close-on-exec descriptor and puts /dev/null on fd 0.
 
 ```
-→ {"id": 7, "call": "resolve_run", "job": 3, "origin": "private", "uses": null, "keep": []}
-← {"re": 7, "ok": true, "ops": [...]}
+→ {"id": 7, "call": "resolve_run", "args": {"job": 3, "origin": "private", "uses": null, "keep": []}}
+← {"re": 7, "ok": true, "result": {"view": [...]}}
 ← {"re": 7, "ok": false, "error": "…", "kind": "tool"}
 → {"cancel": 7}
-← {"id": 2, "call": "allowed", "approval": 41}
+← {"re": 7, "ok": false, "kind": "stopped"}
+→ {"id": 8, "call": "validate", "args": {"job": 4}, "raw": "line", "body": 31044213}   (then the request line)
+← {"id": 2, "call": "allowed", "args": {"approval": 41}}
 ```
 
 `kind` is `tool` for a `ToolError`, `busy` for the Telegram lock and `crash` for anything else, because today's replies
 differ (354-359). Request lines are parsed with `pyjson`, as `serde_json` refuses lone surrogates and loses big
-integers that Python accepts. Header lines may be as long as a request (asyncio's default limit is 64 KB). The first message is the executor's `hello`: protocol number, op facts, policy, trusted unit, web address, whether
+integers that Python accepts. The first message is the executor's `hello`: protocol number, op facts, policy, trusted unit, web address, whether
 the Telegram store, phone and vault are set up, and config.toml's phone modes. The config file is read and checked by Python only; a bad one ends
 both with today's message.
 
 Start: spawn → `hello` → open the databases (Python's migrations, same SQL) → `device_modes`, the modes set in the hub
 → `recover` and lost confirmations, with their notices → `start` (background work) → the public socket. So nobody can
 connect before the state is sane. **The executor refuses every `device.*` change until it has the hub's modes:** without
-them an app made stricter in the hub would fall back to config.toml. A restart test covers it.
+them an app made stricter in the hub would fall back to config.toml. "Every change" is one named set,
+`ops_device.CHANGES`: the writes and `device.adopt` (`device.stop` is left out on purpose: it only takes Ampi's hands off
+the phone). A restart test covers it.
 
 ## 6. Where the code goes
 
