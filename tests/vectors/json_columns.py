@@ -32,7 +32,7 @@ def col(db, table, column, writers, dumps_kwargs, searched=(), search="", note="
 COLUMNS = [
     # --- approvals.sqlite3 (ampi-tools) ---------------------------------------------------------------
     col("approvals.sqlite3", "approvals", "ops", ["src/ampi_tools/ops.py:1326"], {},
-        ["src/ampi_tools/ops.py:1354", "src/ampi_tools/ops.py:1362", "src/ampi_tools/ops_attach.py:102", "src/ampi_tools/server.py:1680"],
+        ["src/ampi_tools/ops.py:1354", "src/ampi_tools/ops.py:1362", "src/ampi_tools/ops_attach.py:102", "src/ampi_tools/server.py:1688"],
         "SQL LIKE '%\"op\": \"telegram.%' (expiry, pending count); LIKE '%\"<attach op>\"%' (file sweep); Python substring "
         "f'\"op\": \"{k}' in row['ops'] for phone./checkout.flow/checkout.submit/todoist.attach (_may_see)",
         "the list of {op, args}; the search patterns depend on `\"op\": \"` with one space after the colon"),
@@ -74,7 +74,7 @@ LINE_PATTERNS = {  # what each "searched_at" line must contain
     "src/ampi_tools/ops.py:1354": "ops LIKE",
     "src/ampi_tools/ops.py:1362": "ops LIKE",
     "src/ampi_tools/ops_attach.py:102": "ops LIKE",
-    "src/ampi_tools/server.py:1680": "\"op\": ",
+    "src/ampi_tools/server.py:1688": "\"op\": ",
 }
 
 
