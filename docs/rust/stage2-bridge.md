@@ -1760,3 +1760,31 @@ engine per profile and binds the control socket before the brokers.
 
 **Not ported / different, with reasons:** nothing of the watchers' behaviour is left out except the three cuts above
 (`/cancel` extra, migration, `cli.py`). Times use wall-clock (civil) arithmetic as B1 does.
+
+## 25. S22: the switch-over, 2f (overrides section 13 where it says so)
+
+**Pieces**
+- `scripts/rust-release.sh bridge` builds `ampi-bridge` and `permission-mcp` (glibc target, S15; feature `switchable`),
+  checks that they need only glibc's libraries and nothing newer than the server's 2.39, and writes their lines in
+  `rust/dist/manifest.txt`. There is no `social-mcp` binary: social stays Python (S7).
+- `deploy/install-bridge.sh --rust DIR | --python | --status`. Order for `--rust`: verify the hashes, refuse if a run is
+  going on (any child of the bridge; `--force` overrides), install to `/usr/local/lib/ampi-bridge/`, `--check` with the
+  Rust binary, stop, copy the database, write the drop-in, start, watch for 30 s. A bridge whose process ends in that
+  time is taken back to Python by the script. `--python` also copies the database first.
+- The drop-in sets `AMPI_PYTHON` and the new `ExecStart=`. `install.sh` (an ordinary deploy) leaves it alone, so a deploy
+  keeps the bridge in use; the Rust binaries change only through `install-bridge.sh`.
+- The database copies are in `/root/ampi-bridge-backups/` (root only). They hold conversations: delete them after the soak.
+- The runtime's blocking pool is capped at 32 threads (13.1).
+
+**Why the other daemons accept it.** `ampi-tools` and `ampi-pkg` know the bridge by the unit's `MainPID`; the drop-in runs
+the binary directly, so that is the Rust process.
+
+**Tests**
+- `tests/contract/test_switch_back.py`: Python, Rust, Python on one config and database. One conversation goes on with the
+  same session id, `/model` is kept, no update is run twice, the tables do not change.
+- `scripts/test-install-bridge.sh` (as root, in a mount namespace of its own): wrong hash, failed check, a bridge that
+  does not stay up, no database, the switch, a run going on, the way back.
+- The bridge contract files run against the release binaries, not only a debug build.
+
+**On the server, in this order:** the regex pre-flight again (S14, 6); `install-bridge.sh --rust`; a message round trip, a
+permission card and a watcher run; the soak and the switch-back drill (13.5).

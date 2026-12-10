@@ -15,4 +15,6 @@ device/out/
 hands/out/
 .worktrees/
 rust/dist/ampi-dash
+rust/dist/ampi-bridge
+rust/dist/permission-mcp
 rust/target/

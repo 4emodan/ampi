@@ -1,1 +1,5 @@
 8f59315c515548278e98bea14f3054618aa414167ad83fa81bbd1fc8fc761f60  ampi-dash
+# needs glibc 2.29 or newer: ampi-bridge
+a7aaffa41122a7bc304bd65f4d43b38249e122556aa806f04da6337da4254cf4  ampi-bridge
+# needs glibc 2.28 or newer: permission-mcp
+4cac4842fa90b782f8636166b88f723e6d7dcf233f18ac59622980c3e8a076da  permission-mcp

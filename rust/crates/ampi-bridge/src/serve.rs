@@ -84,6 +84,7 @@ pub fn run(config: Config, env: &LoadEnv, undumpable: bool) -> ExitCode {
     }
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
+        .max_blocking_threads(32) // (the unit's TasksMax=256 is shared with the claude runs; tokio's default is 512)
         .enable_all()
         .build()
     {
