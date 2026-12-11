@@ -61,7 +61,7 @@ COLUMNS = [
     col("bridge.sqlite3", "wt_parked", "ctx", ["src/assistant_bridge/watch/db.py:217"], NA),
     # --- permissions.sqlite3 / telegram.sqlite3 -------------------------------------------------------
     col("permissions.sqlite3", "notes", "value", ["src/ampi_tools/permissions.py:237"], {}),
-    col("telegram.sqlite3", "writes", "message_ids", ["src/ampi_tools/ops_telegram.py:293"], {}),
+    col("telegram.sqlite3", "writes", "message_ids", ["src/ampi_tools/ops_telegram.py:315"], {}),
 ]
 
 # SQL LIKE on a non-JSON column that looks similar, listed so nobody mistakes it for one:

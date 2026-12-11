@@ -242,7 +242,7 @@
    "db": "telegram.sqlite3",
    "table": "writes",
    "column": "message_ids",
-   "writer": "src/ampi_tools/ops_telegram.py:293",
+   "writer": "src/ampi_tools/ops_telegram.py:315",
    "also_written_at": [],
    "dumps_kwargs": {},
    "text_searched": false,
