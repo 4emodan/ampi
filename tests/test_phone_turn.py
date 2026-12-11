@@ -8,8 +8,8 @@ import time
 import types
 
 import pytest
-from test_device import BRIDGE, WOLT, FakePhone, items, phone, run  # noqa: F401 (fixture)
-from test_meta_app import IG, TH, MetaPhone, meta  # noqa: F401 (fixture)
+from test_device import BRIDGE, WOLT, phone, run  # noqa: F401 (fixture)
+from test_meta_app import TH, meta  # noqa: F401 (fixture)
 
 from ampi_tools import ops_captcha as oc
 from ampi_tools import ops_device as dev
@@ -27,14 +27,11 @@ def let_others_run():
     yield
 
 
-def slow(p, d=None):
+def slow(p):
     """The same phone, but every command gives the other requests a chance to go in between (as the real one does)."""
     call = p.call
-    p.unheld = []
 
     async def slowly(req, acts=False):
-        if d is not None and not d.services.device_side.turn_held():
-            p.unheld.append(req["cmd"])
         for _ in range(5):
             await let_others_run()
         return await call(req, acts)
@@ -85,20 +82,18 @@ def test_between_the_commands_of_an_operation_nothing_else_goes_to_the_phone(bus
     call = p.call
 
     async def noted(req, acts=False):
-        who.append(asyncio.current_task().get_name())
+        who.append(asyncio.current_task())  # (over the link: the executor's own task for that call)
         return await call(req, acts)
 
     p.call = noted
 
     async def go():
-        tasks = [asyncio.create_task(req(d, "thapp.profile", user="demo_user"), name="a"),
-                 asyncio.create_task(req(d, "igapp.profile", user="demo_user"), name="b"),
-                 asyncio.create_task(req(d, "thapp.like", app_post="@demo_user#1"), name="c")]
-        return await asyncio.gather(*tasks)
+        return await asyncio.gather(req(d, "thapp.profile", user="demo_user"), req(d, "igapp.profile", user="demo_user"),
+                                    req(d, "thapp.like", app_post="@demo_user#1"))
 
     assert all(out["ok"] for out in run(go()))
     runs = [x for i, x in enumerate(who) if not i or who[i - 1] != x]
-    assert runs == ["a", "b", "c"]
+    assert len(runs) == 3 == len(set(runs))  # each one's commands in one piece
 
 
 def test_who_takes_turns():
