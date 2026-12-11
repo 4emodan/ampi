@@ -98,6 +98,9 @@ guard = ["Ampi", "@your_ampi_bot"]              # how Ampi's bot chat is titled 
 - Reads besides the screen: `device info` (battery, storage, Wi-Fi, sound, Android and its patch), `device find TEXT`
   (numbered elements, as `device screen`), `device wait TEXT` (reads about once a second, 30 s at most) and `device
   wake` (screen on). Same rules as reading the screen.
+- **One operation at a time**: an operation on the phone (reading the screen, a press, a post, a Wolt checkout) has the
+  phone to itself from its first command to its last; another waits up to 30 s for its turn, then says the phone is busy
+  and does nothing. `device stop` never waits; `device wait` and a check shown to the owner let others in between.
 - **The hub's Phone page** shows each app's mode (from config.toml, from the phone's last `device apps`, and those set
   there) and changes it, at once; looser only after the owner's Approve in Telegram and their fingerprint when
   `confirm_on_phone` is on. What is set there is kept in ampi-tools' database over config.toml's; `guard` and

@@ -277,7 +277,7 @@ async def _in_app(s: Services, a: dict, code: bool) -> Result:
     app, = need(a, "signin_app")
     client = _client(s)
     d = dev.side(s)
-    # While the phone types it in, nothing else from here acts on it.
+    # While the phone types it in, no command at all goes there from here (those of one command don't wait for a turn).
     async with d.client.lock:
         r = await client.call({"cmd": "app_code" if code else "app", "app": app, "press": a.get("press_button") is True},
                               timeout=CODE_TIMEOUT if code else FILL_TIMEOUT)

@@ -1109,3 +1109,4 @@ OPS.update({
     "wolt.order": Op("wolt.order", True, app_order, describe_order, "PLACE WOLT ORDER"),
 })
 PRE_RESOLVE["wolt.order"] = resolve_order
+dev.TURN_OPS.update(READ_OPS | CHANGE_OPS)

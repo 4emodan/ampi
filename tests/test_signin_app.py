@@ -12,7 +12,7 @@ import time
 import pytest
 
 from ampi_phone import admin, hands, signin
-from ampi_tools import client, ops_signin, permissions
+from ampi_tools import client, ops_device, ops_signin, permissions
 from ampi_tools import watch_spec as ws
 from ampi_tools.ops import Approvals, Policy, Services, validate
 from ampi_tools.server import Daemon
@@ -331,9 +331,8 @@ class FakeSignin:
         return self.reply
 
 
-class Side:
-    def __init__(self):
-        self.client = type("C", (), {"lock": asyncio.Lock()})()
+def side():
+    return ops_device.DeviceSide(type("C", (), {"lock": asyncio.Lock()})(), ops_device.DeviceRules())
 
 
 def run_op(tmp_path, reply, op, args, origin="private"):
@@ -343,7 +342,7 @@ def run_op(tmp_path, reply, op, args, origin="private"):
         return False
     services = Services(signin_client=svc)
     d = Daemon(services, Approvals(tmp_path / "a.sqlite3"), Policy(), trusted)
-    services.device_side = Side()  # (after: the daemon would read its modes)
+    services.device_side = side()  # (after: the daemon would read its modes)
 
     async def go():
         services.device_side.client.lock = asyncio.Lock()

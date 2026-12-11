@@ -387,7 +387,8 @@ async def _report(s: Services, st: Stream) -> str:
     if o not in ("done",):
         return text + (" (Touches replayed: %d.)" % st.touches if st.touches else "")
     with contextlib.suppress(ToolError):
-        return await ff.read_page(s, 1, note=text + " Firefox now:")
+        async with d.turn():
+            return await ff.read_page(s, 1, note=text + " Firefox now:")
     return text
 
 
@@ -416,19 +417,22 @@ async def ff_captcha(s: Services, a: dict) -> Result:
     ff.allowed(s, True)
     if s.phone_client is None or not getattr(s.phone_client, "path", None):
         raise ToolError("no phone of the owner's is paired (docs/COMPANION.md); tell them here instead")
-    layout = await ff.screen(s)
-    if layout.get("app") != ff.FF or ff.web(layout)[0] is None:
-        raise ToolError(ff.what_is_there(layout) + "; a check is shown from a page open in Firefox")
-    layout, addr = await ff.shown_address(s, layout)
-    site = ff.host_of(addr)
-    if not site:
-        raise ToolError("Firefox's address isn't readable now; read the page (`device firefox read`) and try again")
-    why = ff.refused_address(addr)
-    if why:
-        raise ToolError(f"{site} isn't a page Ampi opens ({why})")
-    st = Stream(PhoneSource(s), s.phone_client.path, site, clean(ff.title(layout), 80))
-    d.stream = st
-    st.start()
+    async with d.turn():  # until the stream has the screen (from then on _act refuses everyone else)
+        if d.stream is not None:  # (another request started one while this one waited)
+            raise ToolError("a check is being shown to the owner already; `device firefox captcha --wait` waits for it")
+        layout = await ff.screen(s)
+        if layout.get("app") != ff.FF or ff.web(layout)[0] is None:
+            raise ToolError(ff.what_is_there(layout) + "; a check is shown from a page open in Firefox")
+        layout, addr = await ff.shown_address(s, layout)
+        site = ff.host_of(addr)
+        if not site:
+            raise ToolError("Firefox's address isn't readable now; read the page (`device firefox read`) and try again")
+        why = ff.refused_address(addr)
+        if why:
+            raise ToolError(f"{site} isn't a page Ampi opens ({why})")
+        st = Stream(PhoneSource(s), s.phone_client.path, site, clean(ff.title(layout), 80))
+        d.stream = st
+        st.start()
     return await _wait(s, st)
 
 

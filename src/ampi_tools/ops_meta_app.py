@@ -1145,5 +1145,6 @@ OPS.update({
     "thapp.publish": Op("thapp.publish", True, th_publish, describe_th_publish, "POST on Threads"),
     "thapp.reply": Op("thapp.reply", True, th_reply, describe_th_reply, "REPLY on Threads"),
 })
+dev.TURN_OPS.update(ALL_OPS)
 PRE_RESOLVE.update({"igapp.comment": ig_resolve_comment, "igapp.send": ig_resolve_send,
                     "thapp.publish": th_resolve_publish, "thapp.reply": th_resolve_reply})

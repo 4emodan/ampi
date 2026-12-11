@@ -286,7 +286,8 @@ class Executor:
         if any(o["op"] == ops_attach.OP for o in ops):
             ops_attach.sweep_kept(self.services, set(keep))
         self._add_places(ops, origin, uses)
-        ops = await pre_resolve(self.services, ops)
+        async with ops_device.turn(self.services, ops):
+            ops = await pre_resolve(self.services, ops)
         for o in ops:
             if o["op"] == "telegram.revoke":
                 o["args"]["origin_checked"] = origin
@@ -297,13 +298,16 @@ class Executor:
         """A watcher's read: the places from `uses`, then what the ops resolve."""
         ops = self._ops(job)
         self._add_places(ops, origin, uses)
-        ops = await pre_resolve(self.services, ops)
+        async with ops_device.turn(self.services, ops):
+            ops = await pre_resolve(self.services, ops)
         self.jobs[job]["ops"] = ops
         return {"view": _view(ops)}
 
     async def resolve_write(self, job: int) -> dict:
         """A watcher's change: only what the ops resolve (no places, no time zone refresh)."""
-        ops = await pre_resolve(self.services, self._ops(job))
+        ops = self._ops(job)
+        async with ops_device.turn(self.services, ops):
+            ops = await pre_resolve(self.services, ops)
         self.jobs[job]["ops"] = ops
         return {"view": _view(ops)}
 
@@ -533,23 +537,24 @@ class Executor:
         ops_flow.check_busy(self.services, ops)  # (a scenario may have started since the caller looked)
         judged = self.jobs[job]["judged"] if job is not None else {}
         telegram = [o for o in ops if o["op"] in WRITE_OPS]
-        if mode == "auto" and telegram:
-            for o in telegram:
-                o["args"]["resolved"]["auto"] = True
-            # One automatic write at a time, so the caps can't be raced past; a short wait keeps the caller's
-            # deadline, and a request that never got its turn sent nothing.
-            try:
-                await asyncio.wait_for(self._tg_lock.acquire(), TG_LOCK_WAIT)
-            except asyncio.TimeoutError:
-                raise Busy(BUSY_TEXT) from None
-            try:
+        async with ops_device.turn(self.services, ops):  # (first: the owner's settings are judged after the waiting)
+            if mode == "auto" and telegram:
+                for o in telegram:
+                    o["args"]["resolved"]["auto"] = True
+                # One automatic write at a time, so the caps can't be raced past; a short wait keeps the caller's
+                # deadline, and a request that never got its turn sent nothing.
+                try:
+                    await asyncio.wait_for(self._tg_lock.acquire(), TG_LOCK_WAIT)
+                except asyncio.TimeoutError:
+                    raise Busy(BUSY_TEXT) from None
+                try:
+                    self._rejudge(ops, mode, judged)
+                    ok, text, extra = await run_ops(self.services, ops)
+                finally:
+                    self._tg_lock.release()
+            else:
                 self._rejudge(ops, mode, judged)
                 ok, text, extra = await run_ops(self.services, ops)
-            finally:
-                self._tg_lock.release()
-        else:
-            self._rejudge(ops, mode, judged)
-            ok, text, extra = await run_ops(self.services, ops)
         reply = {"ok": ok, "text": text, **extra} if ok else {"ok": False, "error": text}
         del extra
         return {"success": ok, "text": text,

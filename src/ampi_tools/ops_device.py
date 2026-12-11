@@ -17,6 +17,7 @@ The phone decides nothing. Here:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import re
 import secrets
@@ -51,6 +52,12 @@ SETTINGS = {"sound": "on or off (everything muted)", "volume_media": "0-100", "v
 PERMISSIONS = ("camera", "microphone", "location", "notifications", "photos", "contacts")
 WAIT_MAX = 30
 OWNER_ONLY = frozenset({"device.stop", "device.phones", "device.adopt"})
+# The ops that take the phone for themselves from their first command to their last (turn); other modules add theirs
+# (ops_wolt_app, ops_meta_app, ops_firefox). Not: those of one command (state, apps, info, events, wake), the
+# ones that wait for long (device.wait and firefox.captcha take turns themselves), and device.stop, which never waits.
+TURN_OPS: set[str] = {"device.screen", "device.screenshot", "device.find", "signin.app", "signin.app_code"} | WRITES
+TURN_WAIT = 30  # seconds an operation waits for its turn (`device` commands give up at 110)
+PHONE_BUSY = "the phone is busy with another request; nothing was done, try again"
 # Telegram apps: Ampi's own bot chat is off limits in them (an Approve press there would count as the owner's).
 TELEGRAM_APPS = frozenset({"org.telegram.messenger", "org.telegram.messenger.web", "org.thunderdog.challegram",
                            "tw.nekomimi.nekogram", "nekox.messenger", "xyz.nextalone.nagram", "com.exteragram.messenger",
@@ -226,7 +233,7 @@ class DeviceClient:
 
     def __init__(self, address: str, timeout: float = 20):
         self.address, self.timeout = address, timeout
-        self.lock = asyncio.Lock()  # the phone does one thing at a time; a queue there would act late
+        self.lock = asyncio.Lock()  # one command at a time (a queue there would act late); whole operations: DeviceSide.turn
         self.unsure = False  # an action got no answer: it may still happen (device.quiet stays at 0 until the phone answers)
         self.unsure_since = 0.0
 
@@ -242,7 +249,7 @@ class DeviceClient:
             async with asyncio.timeout(30):  # (not wait_for: on 3.11 it could leave the lock taken)
                 await self.lock.acquire()
         except TimeoutError:
-            raise ToolError("the phone is busy with another request; nothing was done, try again") from None
+            raise ToolError(PHONE_BUSY) from None
         try:
             return await self._call({**req, "until": int((time.time() + REQUEST_LIFE) * 1000)}, acts)
         finally:
@@ -321,6 +328,8 @@ class DeviceSide:
     base: DeviceRules | None = None  # config.toml's; `rules` is it with the modes set in the hub on top
     known_apps: list = field(default_factory=list)  # from the last `device apps`, for the hub's page
     stream: Any = None  # ops_captcha.Stream: a check on the screen, shown to the owner, who touches it from their phone
+    _turn: asyncio.Lock = field(default_factory=asyncio.Lock)
+    _turn_of: Any = None  # the task whose turn it is
 
     def __post_init__(self) -> None:
         if self.base is None:
@@ -330,6 +339,28 @@ class DeviceSide:
                 self.last_act = float(self.state.read_text().strip())
             except (OSError, ValueError):
                 self.last_act = time.time()  # unknown after a restart: as if it had just acted
+
+    def turn_held(self) -> bool:
+        return self._turn_of is not None and self._turn_of is asyncio.current_task()
+
+    @contextlib.asynccontextmanager
+    async def turn(self):
+        """The phone for one whole operation: between its commands (open an app, read, type, press) another operation's
+        would move the app away under it. Inside a turn of the same task it is that same turn."""
+        if self.turn_held():
+            yield
+            return
+        try:
+            async with asyncio.timeout(TURN_WAIT):
+                await self._turn.acquire()
+        except TimeoutError:
+            raise ToolError(PHONE_BUSY) from None
+        self._turn_of = asyncio.current_task()
+        try:
+            yield
+        finally:
+            self._turn_of = None
+            self._turn.release()
 
     def acting(self) -> None:
         self.last_act = time.time()
@@ -391,6 +422,14 @@ def side(s: Services) -> DeviceSide:
     if d is None:
         raise ToolError("Ampi's phone isn't set up ([device] in the tools' config.toml, docs/DEVICE.md)")
     return d
+
+
+def turn(s: Services, ops: list[dict]) -> Any:
+    """The phone for a request's ops (DeviceSide.turn), when any of them needs it for itself."""
+    d = s.device_side
+    if d is None or not any(o["op"] in TURN_OPS for o in ops):
+        return contextlib.nullcontext()
+    return d.turn()
 
 
 # --- the guard -------------------------------------------------------------------------------------------------
@@ -692,7 +731,8 @@ async def dev_wait(s: Services, a: dict) -> str:
         raise ToolError("wait for what? look_for (text on screen) and/or app (on top)")
     deadline = time.monotonic() + (a.get("within") or 10)
     while True:
-        layout = await _readable(s)
+        async with side(s).turn():  # (each look; others may act between them)
+            layout = await _readable(s)
         hits = _matches(layout, a["look_for"]) if a.get("look_for") else []
         if (not a.get("app") or layout.get("app") == a["app"]) and (hits or not a.get("look_for")):
             sid = side(s).keep(layout)

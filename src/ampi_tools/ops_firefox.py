@@ -664,3 +664,4 @@ OPS.update({
     "firefox.back": Op("firefox.back", False, ff_back),
     "firefox.decline": Op("firefox.decline", False, ff_decline),
 })
+dev.TURN_OPS.update(o for o in OPS_HERE if o != "firefox.captcha")  # (it waits for the owner: takes turns itself)
