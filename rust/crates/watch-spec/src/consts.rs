@@ -216,6 +216,7 @@ pub static WRITE_OPS: &[(&str, OpInfo)] = &[
     ("instagram.unhide", op(M, &[], &["id"])),
     ("telegram.send", op(M, &["chat"], &[])),
     ("telegram.edit", op(M, &[], &["chat", "message"])),
+    ("telegram.annotate", op(M, &["chat"], &["message"])),
     (
         "telegram.delete",
         op(H, &[], &["chat", "message", "messages"]),

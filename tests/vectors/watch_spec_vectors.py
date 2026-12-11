@@ -1170,6 +1170,7 @@ def manifest_inputs() -> list[dict]:
     add(_mk("todoist.add medium, project templated -> high", doc(steps=(ad("todoist.add", 'args = { content = "x", project = "{{item.p}}" }'),))))
     add(_mk("todoist.add with no project given: not variable by the manifest", doc(steps=(ad("todoist.add", 'args = { content = "x" }'),))))
     add(_mk("telegram.mark_read: route and subject", doc(steps=(ad("telegram.mark_read", 'args = { chat = 5, up_to = "{{item.id}}" }'),))))
+    add(_mk("telegram.annotate: route and subject", doc(steps=(ad("telegram.annotate", 'args = { chat = 5, message = "{{item.id}}", text = "n" }'),))))
     add(_mk("calendar.change: attendees and event", doc(steps=(ad("calendar.change", 'args = { attendees = ["a@x"], event = "e1" }'),))))
     add(_mk("device ops", doc(steps=(ad("device.open", 'args = { app = "com.x.y" }'), ad("device.tap", 'args = { app = "com.x.y", x = 1, y = 2 }', "t"), ad("device.remove", 'args = { app = "com.x.y" }', "r")))))
     add(_mk("args with a route given as a list or table", doc(steps=(ad("youtube.add", 'args = { playlist = ["a", "b"], playlist_name = { x = 1 } }'),))))

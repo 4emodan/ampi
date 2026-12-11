@@ -13,7 +13,10 @@ This layer keeps the hard limits that hold whatever ampi-tools asks:
   Telegram signals spam limits, so the account stays clear of flood restrictions;
 - marking as read only in channels and in groups of more than 100 members, not forums (in chats with people and
   smaller groups they would see it), never in the chats that are always off limits, with a budget of its own.
-  Watched chats may be marked: nothing is sent there.
+  Watched chats may be marked: nothing is sent there;
+- adding a note under one of the account's own posts ("annotate", for the owner's watchers) works in watched chats
+  too: it is an edit, so no new message appears and no trigger fires. What the owner wrote stays as it was, word for
+  word and with its formatting; only text after it is new, once per post.
 
 Everything goes through the Reader's lock and client, so reads and writes never interleave. Message text,
 chat names and ids are never logged.
@@ -46,6 +49,8 @@ MAX_SENT_KEPT = 5000
 SPAM_ERRORS = {"PeerFloodError", "FloodWaitError", "FloodPremiumWaitError"}
 READ_MARKS_PER_MINUTE = 10
 READ_MARKS_PER_DAY = 200
+MAX_CAPTION = 1024  # the text under a photo, video or file (without Premium)
+NOTES_PER_MINUTE = 15
 LOCK_WAIT = 20  # seconds to wait behind a read before answering "busy, nothing was sent"
 
 
@@ -59,6 +64,16 @@ def message_hash(peer: int, msg: Any) -> str:
     parts = [str(peer), str(msg.id), "out" if getattr(msg, "out", False) else "in",
              getattr(msg, "message", None) or "", _media_note(msg) or "", edit.isoformat() if edit else ""]
     return hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:32]
+
+
+def _forwarded(msg: Any | None) -> bool:
+    return bool(getattr(msg, "forward", None) or getattr(msg, "fwd_from", None))
+
+
+def has_file(msg: Any) -> bool:
+    """A photo, video, file...: its text is a caption. A link preview is not one."""
+    media = type(getattr(msg, "media", None)).__name__
+    return media in ("MessageMediaPhoto", "MessageMediaDocument")
 
 
 def snapshot(peer: int, msg: Any | None, wanted_id: int) -> dict:
@@ -111,11 +126,12 @@ class Writer:
         self._members: dict[int, tuple[float, int | None]] = {}
         self._marks: list[float] = []  # marking as read (not kept on disk: it sends nothing)
         reader.ampi_sent = {(int(p), int(i)) for p, i in self.state["sent"]}
+        reader.ampi_noted = {(int(p), int(i)) for p, i in self.state["noted"]}
 
     # --- persisted limits ---------------------------------------------------------------------
 
     def _load(self) -> dict:
-        state = {"writes": [], "chats": [], "blocked_until": 0.0, "sent": []}
+        state = {"writes": [], "chats": [], "blocked_until": 0.0, "sent": [], "noted": []}
         if self.state_path and self.state_path.is_file():
             try:
                 raw = json.loads(self.state_path.read_text())
@@ -133,7 +149,7 @@ class Writer:
         tmp.write_text(json.dumps(self.state))
         os.replace(tmp, self.state_path)
 
-    def _charge(self, peer: int) -> None:
+    def _charge(self, peer: int, per_minute: int = WRITES_PER_MINUTE) -> None:
         now = self.clock()
         if now < self.state["blocked_until"]:
             left = int(self.state["blocked_until"] - now) // 60 + 1
@@ -143,8 +159,8 @@ class Writer:
             raise UserError("Telegram asked to slow down; try again in a minute")
         self.state["writes"] = [t for t in self.state["writes"] if now - t < 86400]
         self.state["chats"] = [[t, p] for t, p in self.state["chats"] if now - t < 86400]
-        if sum(now - t < 60 for t in self.state["writes"]) >= WRITES_PER_MINUTE:
-            raise UserError(f"at most {WRITES_PER_MINUTE} Telegram writes a minute; try again shortly")
+        if sum(now - t < 60 for t in self.state["writes"]) >= per_minute:
+            raise UserError(f"at most {per_minute} Telegram writes a minute; try again shortly")
         if len(self.state["writes"]) >= WRITES_PER_DAY:
             raise UserError(f"at most {WRITES_PER_DAY} Telegram writes a day, to keep your account safe")
         chats = {p for _, p in self.state["chats"]}
@@ -158,6 +174,11 @@ class Writer:
     def _record_sent(self, peer: int, mid: int) -> None:
         self.state["sent"] = (self.state["sent"] + [[peer, mid]])[-MAX_SENT_KEPT:]
         self.reader.ampi_sent.add((peer, mid))
+        self._save()
+
+    def _record_noted(self, peer: int, mid: int) -> None:
+        self.state["noted"] = (self.state["noted"] + [[peer, mid]])[-MAX_SENT_KEPT:]
+        self.reader.ampi_noted.add((peer, mid))
         self._save()
 
     def _telegram_error(self, e: Exception, writing: bool) -> dict:
@@ -214,7 +235,7 @@ class Writer:
         except UserError as e:
             return {"ok": False, "error": str(e), "not_sent": True}
         except Exception as e:  # Telethon errors
-            return self._telegram_error(e, writing=request.get("cmd") in ("send", "edit", "delete"))
+            return self._telegram_error(e, writing=request.get("cmd") in ("send", "edit", "annotate", "delete"))
         finally:
             self.reader._lock.release()
 
@@ -238,7 +259,7 @@ class Writer:
             if not isinstance(chat, str) or not chat.strip() or len(chat) > 300:
                 raise UserError("chat must be a name, @username or id")
             found = await self.resolve(chat)
-            if request.get("purpose") == "read":  # only to mark it as read: watched chats are fine
+            if request.get("purpose") in ("read", "annotate"):  # mark as read, or a note: watched chats are fine
                 self._markable(found["peer_id"])
             else:
                 self._allowed(found["peer_id"], protected_ids)
@@ -248,7 +269,10 @@ class Writer:
             up_to = request.get("up_to")
             return {"ok": True, **await self.mark_read(peer, await self._dialog(peer),
                                                          None if up_to is None else _msg_id(up_to))}
-        peer = self._allowed(_peer(request), protected_ids)
+        if cmd == "annotate" or (cmd == "messages" and request.get("purpose") == "annotate"):
+            peer = self._markable(_peer(request))
+        else:
+            peer = self._allowed(_peer(request), protected_ids)
         d = await self._dialog(peer)
         if cmd == "messages":
             self.reader._admit({"cmd": "messages"})
@@ -260,6 +284,9 @@ class Writer:
         if cmd == "edit":
             return {"ok": True, **await self.edit(peer, d, _msg_id(request.get("message_id")),
                                                   _text(request.get("text")), request.get("expect"))}
+        if cmd == "annotate":
+            return {"ok": True, **await self.annotate(peer, d, _msg_id(request.get("message_id")),
+                                                      _text(request.get("note")), request.get("expect"))}
         if cmd == "delete":
             return {"ok": True, **await self.delete(peer, d, _msg_ids(request.get("ids")), request.get("expect"))}
         raise UserError(f"unknown command {cmd!r}")
@@ -395,7 +422,8 @@ class Writer:
         by_id = {m.id: m for m in found or [] if m is not None}
         if any(self.reader._own_text(m) for m in by_id.values()):
             raise UserError("that message was forwarded from Ampi's own chat; it isn't shown or changed")
-        return [{**snapshot(peer, by_id.get(i), i), "by_ampi": (peer, i) in self.reader.ampi_sent} for i in ids]
+        return [{**snapshot(peer, by_id.get(i), i), "by_ampi": (peer, i) in self.reader.ampi_sent,
+                 "noted": (peer, i) in self.reader.ampi_noted, "forwarded": _forwarded(by_id.get(i))} for i in ids]
 
     async def send(self, peer: int, d: Any, text: str, reply_to: int | None) -> dict:
         if reply_to is not None:
@@ -430,6 +458,34 @@ class Writer:
         self._charge(peer)
         msg = await self.client.edit_message(entity, mid, text, parse_mode=None, link_preview=False)
         return {"message_id": mid, "hash": message_hash(peer, msg) if msg is not None else None}
+
+    async def annotate(self, peer: int, d: Any, mid: int, note: str, expect: Any) -> dict:
+        """Adds `note` under the owner's own post. The new text is put together here, from the message as it is now,
+        so nothing a caller says can change what the owner wrote."""
+        await self._own_unchanged(peer, d, [mid], expect, text_only=False)
+        if (peer, mid) in self.reader.ampi_noted:
+            raise UserError(f"message #{mid} already has a note; it is added once")
+        entity = await self._entity(peer, d)
+        (msg,) = await self.client.get_messages(entity, ids=[mid])
+        if msg is None or message_hash(peer, msg) != expect.get(str(mid)):
+            raise UserError(f"message #{mid} changed just now; nothing was done")
+        if _forwarded(msg):
+            raise UserError(f"message #{mid} is a forward; Telegram doesn't allow changing those")
+        old = getattr(msg, "message", None) or ""
+        text = f"{old}\n\n{note}" if old else note
+        limit = MAX_CAPTION if has_file(msg) else MAX_TEXT
+        if utf16_len(text) > limit:
+            raise UserError(f"message #{mid} would be too long with the note ({utf16_len(text)} characters, "
+                            f"max {limit})")
+        self._charge(peer, NOTES_PER_MINUTE)
+        # The old entities (bold, links behind words) keep their places: the old text is the start of the new one.
+        done = await self.client.edit_message(entity, mid, text, parse_mode=None, link_preview=True,
+                                              formatting_entities=list(getattr(msg, "entities", None) or []))
+        try:
+            self._record_noted(peer, mid)
+        except Exception:  # the edit went through; bookkeeping trouble must not make it look failed
+            log.exception("could not record an added note")
+        return {"message_id": mid, "hash": message_hash(peer, done) if done is not None else None}
 
     async def delete(self, peer: int, d: Any, ids: list[int], expect: Any) -> dict:
         await self._own_unchanged(peer, d, ids, expect, text_only=False)

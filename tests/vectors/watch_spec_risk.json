@@ -154,6 +154,7 @@
   {"input": {"fn": "is_write", "op": "sheets.append"}, "output": true},
   {"input": {"fn": "is_write", "op": "sheets.create"}, "output": true},
   {"input": {"fn": "is_write", "op": "sheets.update"}, "output": true},
+  {"input": {"fn": "is_write", "op": "telegram.annotate"}, "output": true},
   {"input": {"fn": "is_write", "op": "telegram.delete"}, "output": true},
   {"input": {"fn": "is_write", "op": "telegram.edit"}, "output": true},
   {"input": {"fn": "is_write", "op": "telegram.mark_read"}, "output": true},

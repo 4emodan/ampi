@@ -28,3 +28,4 @@ What follows, the bad included, and what is still open.
 | [0001](0001-dashboard-is-the-owner.md) | The dashboard counts as the owner |
 | [0002](0002-personal-info-in-the-dashboard.md) | Personal info is shown and changed in the dashboard |
 | [0003](0003-tools-daemon-front-and-executor.md) | The tools daemon splits into a front and an executor (stage 3) |
+| [0004](0004-notes-under-the-owners-posts.md) | A watcher may add a note under the owner's own posts |

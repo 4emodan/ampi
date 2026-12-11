@@ -104,6 +104,7 @@ WRITE_OPS: dict[str, OpInfo] = {
     "instagram.unhide": OpInfo("medium", subject=("id",)),
     "telegram.send": OpInfo("medium", route=("chat",)),
     "telegram.edit": OpInfo("medium", subject=("chat", "message")),
+    "telegram.annotate": OpInfo("medium", route=("chat",), subject=("message",)),  # a note under the owner's own post
     "telegram.delete": OpInfo("high", subject=("chat", "message", "messages")),
     "telegram.mark_read": OpInfo("medium", route=("chat",), subject=("up_to",)),  # sends nothing; channels and groups of 100+
     "wolt.add": OpInfo("medium", route=("venue",)),  # the cart on Ampi's phone: the owner's chat only

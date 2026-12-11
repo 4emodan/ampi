@@ -27,6 +27,7 @@ NOTES = {
     "todoist.delete": "Deletes tasks; can't be undone",
     "telegram.send": "Sends a message as you",
     "telegram.edit": "Changes a message you sent",
+    "telegram.annotate": "Adds a note under a post of yours; your text stays",
     "telegram.delete": "Deletes messages; can't be undone",
     "telegram.mark_read": "Marks a channel or big group as read; nothing is sent",
     "device.remove": "Removes an app and its data from Ampi's phone",

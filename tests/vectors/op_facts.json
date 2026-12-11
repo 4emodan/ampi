@@ -1223,6 +1223,13 @@
    "level": "medium",
    "note": "Changes something of yours"
   },
+  "telegram.annotate": {
+   "card_label": null,
+   "critical": true,
+   "label": "ADD a note to your Telegram post",
+   "level": "medium",
+   "note": "Adds a note under a post of yours; your text stays"
+  },
   "telegram.delete": {
    "card_label": null,
    "critical": true,

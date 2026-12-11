@@ -139,6 +139,8 @@ checks the caller is the `ampitools` user).
 - **Never possible**: writing to bots, to chats outside your chat list, to Telegram's login-code chat, or to
   the chats Ampi reads itself (its groups and watched chats: a message from you there would count as your
   command); formatting, files, forwarding, reactions, moderating other people's messages.
+- **Notes under your own posts**: a watcher can add text, such as a summary and tags, under posts you write in a chat you
+  approved with it, watched chats included. Your own text stays. Not on forwards: Telegram doesn't allow changing those.
 - **Account safety**: at most 10 writes a minute, 150 a day and 10 different chats a day. If Telegram signals
   spam or flood limits, writing pauses (24 hours after a spam signal) and you're told.
 - Ampi's messages show as "Me (sent by Ampi)" when it reads chats, so it never mistakes them for yours.

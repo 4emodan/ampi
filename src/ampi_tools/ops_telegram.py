@@ -2,6 +2,10 @@
 marking a channel or a big group as read (it sends nothing and nobody sees it, so it doesn't ask in the owner's
 own chat).
 
+`telegram.annotate` adds a note under one of the owner's own posts (for a watcher that summarizes what they save).
+What the owner wrote stays, and no new message appears. It asks every time, except in the chat the owner approved
+with that watcher (the keeper's grant, as for any watcher action); watched chats are fine for it.
+
 The owner's Telegram login lives with tg-reader; ampi-tools reaches its write socket (/run/tg-writer), which
 answers only this user. Everything Ampi writes goes out from the owner's own account, so:
 
@@ -42,6 +46,7 @@ MAX_APPROVAL_EDIT = 2000     # the old text is shown too
 AUTO_PER_CHAT_DAY = 10
 AUTO_PER_DAY = 20
 AUTO_GROUP_MAX_MEMBERS = 50
+MAX_NOTE = 1500
 SELF_EDIT_WINDOW = 600       # a message Ampi sent can be corrected without asking for 10 minutes
 DUPLICATE_WINDOW = 600
 GRANT_DAYS = 30
@@ -84,6 +89,23 @@ def check_message(text: str) -> str:
     check_text(text, 100_000, False)
     if utf16_len(text) > MAX_TELEGRAM:
         raise ToolError(f"the message is too long for Telegram ({utf16_len(text)} characters, max {MAX_TELEGRAM})")
+    return text
+
+
+_NOTE_REFUSED = re.compile(r"[a-z][a-z0-9+.-]*://|\bwww\.|\bt\.me\b|\btelegram\.(?:me|dog)\b|(?<![\w.])@\w",
+                           re.IGNORECASE)
+
+
+def check_note(text: str) -> str:
+    """A note is written from outside pages and shows under the owner's name: plain text and #tags, with no links,
+    nobody mentioned and no bot command."""
+    text = check_message(text)
+    if utf16_len(text) > MAX_NOTE:
+        raise ToolError(f"the note is too long ({utf16_len(text)} characters, max {MAX_NOTE})")
+    if _NOTE_REFUSED.search(text):
+        raise ToolError("a note has no links and no @mentions (the post already has its link)")
+    if any(line.lstrip().startswith("/") for line in text.split("\n")):
+        raise ToolError("a line of the note starts with /, which would be a bot command; rephrase")
     return text
 
 
@@ -346,7 +368,7 @@ class TgWriterClient:
         refuses without them). A write that times out or gets no answer has an unknown outcome."""
         if not plain:
             payload = {**payload, "protected": self.store.protected()}
-        writes = payload.get("cmd") in ("send", "edit", "delete")
+        writes = payload.get("cmd") in ("send", "edit", "annotate", "delete")
         try:
             rd, wr = await asyncio.wait_for(asyncio.open_unix_connection(self.path, limit=4 * 1024 * 1024), 10)
         except (FileNotFoundError, ConnectionRefusedError, asyncio.TimeoutError):
@@ -497,6 +519,26 @@ async def pre_resolve_mark(s: Services, a: dict) -> dict:
 
 
 PRE_RESOLVE["telegram.mark_read"] = pre_resolve_mark
+
+
+async def pre_resolve_annotate(s: Services, a: dict) -> dict:
+    if not a.get("chat") or not a.get("message"):
+        raise ToolError("which post? Give the chat (exact name, @username or id) and the message id")
+    chat = await _ask(s, {"cmd": "resolve", "chat": a["chat"], "purpose": "annotate"})
+    chat = {k: chat.get(k) for k in ("peer_id", "title", "kind", "username", "members", "admin", "forum", "contact")}
+    _check_never(_tg(s), chat)
+    note = check_note(a.get("text") or "")
+    (snap,) = (await _ask(s, {"cmd": "messages", "purpose": "annotate", "peer_id": chat["peer_id"],
+                              "ids": [a["message"]]}))["messages"]
+    _own(snap)
+    if snap.get("noted"):
+        raise ToolError(f"message #{snap['id']} already has a note; it is added once")
+    if snap.get("forwarded"):
+        raise ToolError(f"message #{snap['id']} is a forward; Telegram doesn't allow changing those")
+    return {"resolved": {"chat": chat, "message": snap, "text": note}}
+
+
+PRE_RESOLVE["telegram.annotate"] = pre_resolve_annotate
 
 
 # --- deciding: automatic or a one-time request ---------------------------------------------------
@@ -742,6 +784,32 @@ async def tg_mark_read(s: Services, a: dict) -> str:
     return f"Marked as read ({upto}) in {chat_line(chat)}."
 
 
+async def describe_annotate(s: Services, a: dict) -> str:
+    r = a["resolved"]
+    old = r["message"]
+    shown = old["text"] if utf16_len(old["text"]) <= 600 else old["text"][:600] + " […]"
+    return (f"ADD a note to your own Telegram post #{old['id']} (from {old['date'][:16].replace('T', ' ')} UTC) in "
+            f"{chat_line(r['chat'])}.\nYour text stays:\n{exact_block(shown) if shown else '(no text)'}\n"
+            f"Added under it:\n{exact_block(r['text'])}{_extras(r['text'])}")
+
+
+async def tg_annotate(s: Services, a: dict) -> str:
+    side, r = _tg(s), a["resolved"]
+    chat, old = r["chat"], r["message"]
+    _check_never(side, chat)
+    reply = await side.client.call({"cmd": "annotate", "peer_id": chat["peer_id"], "message_id": old["id"],
+                                    "note": r["text"], "expect": {str(old["id"]): old["hash"]}})
+    status = "unknown" if reply.get("unknown") else "done" if reply.get("ok") else "failed"
+    side.store.log_write(chat["peer_id"], chat.get("title") or "", "annotate", [old["id"]],
+                         text_hash(chat["peer_id"], r["text"]), False, status)
+    if status == "unknown":
+        raise _unknown(chat)
+    if status == "failed":
+        _blocked(side, reply)
+        raise ToolError(reply.get("error", "Telegram refused"))
+    return f"Added the note under message #{old['id']} in {chat_line(chat)}."
+
+
 async def tg_permissions(s: Services, a: dict) -> str:
     side = _tg(s)
     lines = ["Telegram writing (always from the owner's own account):",
@@ -794,6 +862,7 @@ async def tg_revoke(s: Services, a: dict) -> str:
 TELEGRAM_OPS = [
     Op("telegram.send", True, tg_send, describe_send, "SEND Telegram message as you"),
     Op("telegram.edit", True, tg_edit, describe_edit, "EDIT your Telegram message"),
+    Op("telegram.annotate", True, tg_annotate, describe_annotate, "ADD a note to your Telegram post"),
     Op("telegram.delete", True, tg_delete, describe_delete, "DELETE your Telegram messages"),
     Op("telegram.mark_read", False, tg_mark_read, describe_mark, "Mark Telegram chat as read"),
     Op("telegram.permissions", False, tg_permissions),

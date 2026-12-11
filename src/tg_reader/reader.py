@@ -141,7 +141,8 @@ def _hidden_links(msg: Any) -> list[str]:
     return urls
 
 
-def format_message(msg: Any, chat_name: str | None = None, by_ampi: bool = False) -> str:
+def format_message(msg: Any, chat_name: str | None = None, by_ampi: bool = False,
+                   noted: bool = False) -> str:
     when = msg.date.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M")
     who = ("Me (sent by Ampi)" if by_ampi else "Me") if getattr(msg, "out", False) else (
         getattr(msg, "post_author", None) or display_name(getattr(msg, "sender", None))
@@ -154,6 +155,8 @@ def format_message(msg: Any, chat_name: str | None = None, by_ampi: bool = False
     reply_to = getattr(msg, "reply_to_msg_id", None)
     if reply_to:
         notes.append(f"reply to #{reply_to}")
+    if noted:
+        notes.append("the last part, after the owner's own text, was added by Ampi from what the post links to")
     if notes:
         lines.append(f"({'; '.join(notes)})")
     text = getattr(msg, "message", None)
@@ -205,6 +208,7 @@ class Reader:
         self._resolves: deque[float] = deque()
         self._resolved: dict[str, int] = {}  # @username -> peer id, so repeat lookups cost nothing
         self.ampi_sent: set[tuple[int, int]] = set()  # (peer id, message id) the assistant sent (writer.py)
+        self.ampi_noted: set[tuple[int, int]] = set()  # the owner's own posts it added a note to
         self.self_id: int | None = None  # the account's own id (Saved Messages)
         # The bridge's own bots: their chats with the owner hold social-mode replies, approval requests and message
         # summaries (other people's text), which must not come back into runs that have the web.
@@ -260,6 +264,10 @@ class Reader:
     def _by_ampi(self, peer_id: int | None, msg: Any) -> bool:
         peer = self.self_id if peer_id is None else peer_id
         return (peer, msg.id) in self.ampi_sent
+
+    def _marks(self, peer_id: int | None, msg: Any) -> dict[str, bool]:
+        peer = self.self_id if peer_id is None else peer_id
+        return {"by_ampi": self._by_ampi(peer_id, msg), "noted": (peer, msg.id) in self.ampi_noted}
 
     async def handle(self, request: dict) -> dict:
         """Never raises: errors come back as {"ok": False, "error": ...}."""
@@ -455,7 +463,7 @@ class Reader:
         body = [header]
         if more:
             body.append(f"(limit {n} reached; for older ones run again with --before-id {messages[0].id})")
-        body += [self._format(m, by_ampi=self._by_ampi(peer_id, m)) for m in messages]
+        body += [self._format(m, **self._marks(peer_id, m)) for m in messages]
         return "\n\n".join(body)
 
     async def since(self, chat: str, after_id: Any = None, limit: int = SINCE_BATCH) -> dict:
@@ -472,7 +480,7 @@ class Reader:
         more = len(fetched) > limit
         messages = fetched[:limit]
         last_id = max([after] + [m.id for m in messages])
-        text = "\n\n".join(self._format(m, by_ampi=self._by_ampi(peer_id, m)) for m in messages)
+        text = "\n\n".join(self._format(m, **self._marks(peer_id, m)) for m in messages)
         return {"text": text, "count": len(messages), "last_id": last_id, "chat": name, "peer_id": peer_id,
                 "more": more}
 
@@ -488,7 +496,7 @@ class Reader:
             if peer in self.deny or (peer is None and self.own_bots):  # an unknown chat could be the own bot's
                 continue
             found.append(self._format(m, chat_name=display_name(getattr(m, "chat", None)),
-                                        by_ampi=self._by_ampi(getattr(m, "chat_id", None), m)))
+                                        **self._marks(getattr(m, "chat_id", None), m)))
         if not found:
             return f'Nothing found for "{query}".'
         return "\n\n".join([f'# {len(found)} messages matching "{query}" (newest first)'] + found)

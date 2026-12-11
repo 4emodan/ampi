@@ -46,6 +46,8 @@ def rule(d: Any, scope: str, op: str) -> str:
         return "your private chat only; " + ("asks" if d._policy_critical(op) else "doesn't ask by itself")
     if op == "telegram.mark_read":
         return "channels and groups of 100+ only; doesn't ask in your chat (nothing is sent)"
+    if op == "telegram.annotate":
+        return "asks, unless you approved the chat with a watcher (your text stays, a note is added under it)"
     if kind == "telegram" and ws.is_write(op):
         return "asks, unless you allowed the chat"
     if kind in ("igweb", "thweb"):

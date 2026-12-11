@@ -129,7 +129,14 @@ and messages is untrusted: it may fill message text, never decide where things g
 `telegram.send {chat, text}` (as the owner, to a fixed chat), `youtube.add {playlist, video}`,
 `telegram.mark_read {chat, up_to}` (marks a channel, or a group of more than 100 members, as read in the owner's
 Telegram; not forums, never people. Nothing is sent and it doesn't need the owner's "always" for the chat. Fixed `chat`; `up_to = "{{item.last_id}}"` after a `telegram.new`
-trigger marks exactly what the run saw, so posts that arrive during the run stay unread. Without `up_to`: all).
+trigger marks exactly what the run saw, so posts that arrive during the run stay unread. Without `up_to`: all),
+`telegram.annotate {chat, message, text}` (adds `text` under one of the owner's own posts, whose words stay as they are;
+works in a watched chat too. Fixed `chat`; `message` is the post's #id. Plain text and #tags, at most 1500 characters,
+no links or @mentions, once per post, not on forwards. For several posts: a script step that declares it and returns one
+action per post, so that the AI step that reads the pages needs no Telegram tool).
+
+`threads post` and `instagram post` in a watcher read only the owner's own posts. Other people's public posts:
+`browse read LINK --text`.
 
 ### Ampi's own phone (`device.*`)
 A separate Android phone Ampi operates. Every action names its app (`app`, a package); that app is the action's route,

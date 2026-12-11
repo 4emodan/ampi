@@ -459,9 +459,11 @@ async def resolve_routes(services: Any, entries: list[dict]) -> list[dict]:
                 values = v if isinstance(v, list) else [v]
                 ids, titles = [], []
                 from .ops_telegram import _ask
+                # (these two may go to a chat that is watched)
+                purpose = {"telegram.mark_read": "read", "telegram.annotate": "annotate"}.get(e["op"])
                 for name in values:
                     chat = await _ask(services, {"cmd": "resolve", "chat": str(name),
-                                                 **({"purpose": "read"} if e["op"] == "telegram.mark_read" else {})})
+                                                 **({"purpose": purpose} if purpose else {})})
                     if "peer_id" not in chat:
                         raise ToolError(f"can't find the Telegram chat {name!r}")
                     ids.append(chat["peer_id"])
